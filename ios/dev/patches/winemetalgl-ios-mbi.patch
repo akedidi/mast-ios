@@ -1,0 +1,56 @@
+diff --git a/mast/CMakeLists.txt b/mast/CMakeLists.txt
+index 0f9c746..6847299 100644
+--- a/mast/CMakeLists.txt
++++ b/mast/CMakeLists.txt
+@@ -1,13 +1,20 @@
+ # Copyright 2026 MetalSharp
+ # SPDX-License-Identifier: LGPL-3.0-or-later
+ #
+-# Mast's bridge libwinemetalgl.dylib: the driver as ../CMakeLists.txt lists it, for arm64 macOS 27 and with WMGL_MAST
++# Mast's bridge libwinemetalgl.dylib: the driver as ../CMakeLists.txt lists it, for arm64 with WMGL_MAST
+ # set, and the files in this folder, as one library. Nothing is fetched. tools/build-mast-bridge.sh runs this.
+ cmake_minimum_required(VERSION 3.24)
+ set(CMAKE_OSX_ARCHITECTURES arm64)
+-set(CMAKE_OSX_DEPLOYMENT_TARGET 27.0)
++if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
++    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++        set(CMAKE_OSX_DEPLOYMENT_TARGET 17.4)
++    else()
++        set(CMAKE_OSX_DEPLOYMENT_TARGET 27.0)
++    endif()
++endif()
+ project(WineMetalGLBridge LANGUAGES C CXX OBJC OBJCXX)
+ set(MBI_FOLDER "" CACHE PATH "the folder with Mast's mbi.h")
++set(MAST_IOS_LIFECYCLE_SOURCE "" CACHE FILEPATH "Mast's iOS bridge lifetime implementation")
+ if(NOT EXISTS "${MBI_FOLDER}/mbi.h")
+     message(FATAL_ERROR "MBI_FOLDER has no mbi.h")
+ endif()
+@@ -53,3 +60,12 @@ target_compile_options(mastbridge PRIVATE -fobjc-arc -fvisibility=hidden -Wall -
+ target_link_libraries(mastbridge PRIVATE ${libraries})
+ target_link_options(mastbridge PRIVATE $<$<CONFIG:Release>:-flto=thin> -Wl,-no_deduplicate -Wl,-dead_strip
+     "-Wl,-exported_symbol,_mbi_bridge_entry")
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++    if(NOT EXISTS "${MAST_IOS_LIFECYCLE_SOURCE}")
++        message(FATAL_ERROR "Set MAST_IOS_LIFECYCLE_SOURCE to Mast's ios/ends.c")
++    endif()
++    target_sources(mastbridge PRIVATE "${MAST_IOS_LIFECYCLE_SOURCE}")
++    set_source_files_properties("${MAST_IOS_LIFECYCLE_SOURCE}" PROPERTIES COMPILE_OPTIONS "-fblocks")
++    target_link_options(mastbridge PRIVATE -Wl,-exported_symbol,_mast_engine_begin
++        -Wl,-exported_symbol,_mast_engine_leave -Wl,-exported_symbol,_mast_engine_end)
++endif()
+diff --git a/src/core/program.mm b/src/core/program.mm
+index 1a9690a..c5a057a 100644
+--- a/src/core/program.mm
++++ b/src/core/program.mm
+@@ -139,7 +139,10 @@ void prewarmFunctions(std::shared_ptr<LinkedProgram> program) {
+     options.languageVersion = MTLLanguageVersion3_1;  // texture atomics
+     // Emulated 64-bit atomics (shader::kSlotAtomic64Locks) take MSL 3.2's
+     // device-scope fences.
+-    if (msl.find("spvAtomic64Locks") != std::string::npos) options.languageVersion = MTLLanguageVersion3_2;
++    if (msl.find("spvAtomic64Locks") != std::string::npos) {
++        if (@available(macOS 15.0, iOS 18.0, *)) options.languageVersion = MTLLanguageVersion3_2;
++        else return nil;
++    }
+ #if defined(__MAC_26_0) || defined(__IPHONE_26_0)
+     // vertex_value (GL_NV_fragment_shader_barycentric).
+     if (@available(macOS 26.0, iOS 26.0, *))

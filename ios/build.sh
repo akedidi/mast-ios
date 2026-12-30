@@ -202,6 +202,7 @@ bridge() { # bridge NAME TIMES CONF FILE [OPTION OF THE LINKER]...
   local name=$1 times=$2 conf=$3 log=$out/bridge-$1 n file any with argument inputs
   shift 3
   local lld=("${dynamic[@]}" -exported_symbol _mbi_bridge_entry -exported_symbol _mast_engine_begin -exported_symbol _mast_engine_leave -exported_symbol _mast_engine_end)
+  if [ "$name" = ddraw ]; then lld+=(-exported_symbol '_mast_DirectDraw*'); fi
   if { [ "$name" = input ] || [ "$name" = mullion ]; } && [ -n "${IOS_SDK:-}" ]; then lld+=(-exported_symbol _mast_engine_quiesce); fi
   mkdir -p "$log" "$out/Frameworks" "$out/resources/bridges/$name"
   c -fblocks -fvisibility=hidden ${IOS_SDK:+-DMAST_IOS_END_TRACE} -c ios/ends.c -o "$out/ends.o"
@@ -262,6 +263,12 @@ opencl() {
   python3 ios/tools/external-graphics.py opencl --stage "$out" --jobs "${JOBS:-2}" \
     --compiler-framework "${METALCL_COMPILER_FRAMEWORK:?path to the matching iOS MetalCLCompiler.framework}"
 }
+legacy() {
+  python3 ios/tools/external-graphics.py legacy --stage "$out" --jobs "${JOBS:-2}"
+}
+opengl() {
+  python3 ios/tools/external-graphics.py opengl --stage "$out" --jobs "${JOBS:-2}"
+}
 # Mast's own bridges with what iOS has otherwise. mullion makes C++'s library for them, so it runs first. A file in ios/NAME goes in
 # place of the one in bridges/NAME that has its name.
 native() { # native NAME TIMES [OPTION OF THE COMPILER]...
@@ -283,6 +290,8 @@ native() { # native NAME TIMES [OPTION OF THE COMPILER]...
 native_apple() {
   local name=$1 times=$2 log=$out/native-$1 file compiler classes class n rename
   shift 2
+  local headers=(-I "ios/$name/include")
+  if [ "$name" = media ]; then headers=(-idirafter ios/media/include -idirafter ios/audio/include); fi
   rm -rf "$log" && mkdir -p "$log"
   for file in bridges/common/*.cpp bridges/"$name"/*.{cpp,mm} ios/"$name"/*.{c,m,cpp,mm}; do
     [ -e "$file" ] || continue
@@ -292,7 +301,7 @@ native_apple() {
     [[ $file != *.mm ]] || compiler+=(-fobjc-arc)
     "${compiler[@]}" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "$IOS_SDK" -O2 -fblocks -fvisibility=hidden \
       -DMAST_IOS -DMAST_APPLE_SDK -DMBI_STRICT -Wall -Werror -Wno-nullability-completeness -Wno-multichar -Wno-four-char-constants \
-      -Wno-objc-root-class -Wno-objc-property-no-attribute -I "ios/$name/include" "$@" -c "$file" -o "$log/${file##*/}.o"
+      -Wno-objc-root-class -Wno-objc-property-no-attribute "${headers[@]}" "$@" -c "$file" -o "$log/${file##*/}.o"
   done
   # Objective-C classes are process-global even with RTLD_LOCAL. Each engine
   # copy must have its own implementations, or callbacks use another guest's
@@ -310,7 +319,7 @@ native_apple() {
         [[ $file != *.mm ]] || compiler=("$LLVM/clang++" -std=c++20)
         "${compiler[@]}" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "$IOS_SDK" -O2 -fblocks -fobjc-arc -fvisibility=hidden \
           -DMAST_IOS -DMAST_APPLE_SDK -DMBI_STRICT -Wall -Werror -Wno-nullability-completeness -Wno-multichar -Wno-four-char-constants \
-          -Wno-objc-root-class -Wno-objc-property-no-attribute -I "ios/$name/include" "$@" "${rename[@]}" -c "$file" -o "$log/copy-$n/${file##*/}.o"
+          -Wno-objc-root-class -Wno-objc-property-no-attribute "${headers[@]}" "$@" "${rename[@]}" -c "$file" -o "$log/copy-$n/${file##*/}.o"
       done
     done
   fi
@@ -338,9 +347,10 @@ media() {
   if [ -n "${IOS_SDK:-}" ]; then
     "${dynamic[@]}" -syslibroot "$IOS_SDK" -adhoc_codesign -o "$out/Frameworks/libffmpeg.dylib" "${keep[@]}" \
       -lSystem -framework AudioToolbox -framework CoreFoundation -framework CoreMedia \
+      -framework CoreVideo -framework QuartzCore -framework VideoToolbox \
       "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
     cp "$ffmpeg"/licences/*.txt "$out/licences/media/"
-    native media "${ENGINES:-4}" -I "$ffmpeg/include" -I ios/audio/include
+    native media "${ENGINES:-4}" -I "$ffmpeg/include"
     return
   fi
   "${dynamic[@]}" -undefined dynamic_lookup -o "$log/first" "${keep[@]}"

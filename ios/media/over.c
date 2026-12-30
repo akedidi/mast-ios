@@ -128,6 +128,9 @@ static void close_one(Kind kind, void *what) {
     }
 }
 // None of the engine's threads is left, so nobody uses any of it.
+#ifdef MAST_APPLE_SDK
+extern int mast_movie_engine_over(void);
+#endif
 int mast_engine_over(void) {
     for (Kind kind = 0; kind < KINDS; kind++)
         for (int i = 0; i < ROWS; i++)
@@ -138,5 +141,9 @@ int mast_engine_over(void) {
                 close_one(kind, o->what);
                 free(o);
             }
+#ifdef MAST_APPLE_SDK
+    return mast_movie_engine_over();
+#else
     return 1;
+#endif
 }

@@ -421,6 +421,10 @@ typedef struct mbi_host {
     // NULL outside of one. In a 64-bit process that is `at` itself.
     void *(*structures_from_program)(const char *name, mbi_addr at, uint32_t count);
     mbi_status (*structures_to_program)(const char *name, const void *from, mbi_addr to, uint32_t count);
+    // During process_attach, returns the host's attached image of another
+    // bundled bridge by its configuration directory name. NULL if unavailable.
+    // The host owns the returned dlopen handle.
+    void *(*bridge_dependency)(const char *name);
 } mbi_host;
 
 // What the bridge provides.

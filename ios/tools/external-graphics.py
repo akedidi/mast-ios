@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 MetalSharp
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Build iOS Vulkan/OpenCL MBI bridges; stage only complete device inputs."""
+"""Build iOS Vulkan, OpenGL, OpenCL and legacy Direct3D bridges."""
 import argparse
 import json
 import os
@@ -33,11 +33,12 @@ def check_platform(binary, simulator=False):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("engine", choices=["vulkan", "opencl", "legacy"])
+    p.add_argument("engine", choices=["vulkan", "opengl", "opencl", "legacy"])
     p.add_argument("--simulator", action="store_true")
     p.add_argument("--runtime-only", action="store_true", help="OpenCL diagnostic build without the compiler; cannot be staged")
     p.add_argument("--compiler-framework", type=Path)
     p.add_argument("--stage", type=Path, help="Explicit Mast iOS build output receiving the bridge/resources; no app installation")
+    p.add_argument("--build-dir", type=Path, help="Reuse a bridge build directory for this SDK")
     p.add_argument("--cmake", default=shutil.which("cmake"))
     p.add_argument("--ninja", default=shutil.which("ninja"))
     p.add_argument("--meson", default=shutil.which("meson"))
@@ -54,8 +55,6 @@ def main():
         p.error("--runtime-only is specific to OpenCL")
     if a.stage and (a.simulator or a.runtime_only):
         p.error("Only complete device builds may be staged into Mast")
-    if a.stage and a.engine == "legacy":
-        p.error("Legacy D3D currently supports build/probe only; shared Vulkan dependency ownership must be validated before staging")
     if a.engine == "legacy" and (not a.meson or not a.glslang):
         p.error("Legacy D3D requires --meson and --glslang, or both in PATH")
     if a.compiler_framework:
@@ -69,10 +68,19 @@ def main():
 
     sdk = "iphonesimulator" if a.simulator else "iphoneos"
     out = MAST / "build/ios-graphics-bridges/integrated" / f"{a.engine}-{'simulator' if a.simulator else 'device'}"
+    if a.build_dir:
+        out = a.build_dir.resolve()
     options = ["-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={Path(a.ninja).resolve()}",
                "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_SYSTEM_NAME=iOS", f"-DCMAKE_OSX_SYSROOT={sdk}",
                "-DCMAKE_OSX_ARCHITECTURES=arm64", "-DCMAKE_OSX_DEPLOYMENT_TARGET=17.4"]
     if a.engine == "legacy":
+        if a.stage:
+            for library, function in (("libmetalvulkan.dylib", "metalvulkan_get_instance_proc_addr"),
+                                      ("libmast-ddraw.dylib", "mast_DirectDrawCreateEx")):
+                dependency = a.stage / "Frameworks" / library
+                check_platform(dependency)
+                if not re.search(rf"\b_{function}$", capture("xcrun", "nm", "-gU", dependency), re.M):
+                    p.error(f"{dependency} does not export {function}")
         source = MAST / "src/metalvulkan"
         prepared = source / "build/mast-sources-ios"
         run("bash", source / "mast/prepare-dxvk.sh", prepared)
@@ -101,9 +109,13 @@ def main():
         run(*setup, env=env)
         run(a.ninja, "-C", out / "build", "-j", a.jobs, "src/mast/libdxvk.dylib", env=env)
         binary = out / "build/src/mast/libdxvk.dylib"
-        descriptor = None
-        folder = "DXVK-Legacy"
-        licenses = []
+        descriptor = MAST / "ios/legacy.conf"
+        folder = "DXVK"
+        dxvk = prepared / "dxvk"
+        licenses = [dxvk / "LICENSE", dxvk / "include/native/directx/COPYING.MinGW-w64.txt",
+                    dxvk / "include/spirv/LICENSE", dxvk / "include/vulkan/LICENSE.md",
+                    *sorted((dxvk / "include/vulkan/LICENSES").glob("*.txt")),
+                    dxvk / "subprojects/libdisplay-info/LICENSE", dxvk / "subprojects/dxbc-spirv/LICENSE"]
     elif a.engine == "vulkan":
         source = MAST / "src/metalvulkan"
         prepared = source / "build/mast-sources-ios"
@@ -120,6 +132,14 @@ def main():
         licenses = [source / "LICENSE", mvk / "LICENSE", mvk / "External/SPIRV-Cross/LICENSE",
                     mvk / "External/Vulkan-Headers/LICENSE.md", mvk / "External/Vulkan-Headers/LICENSES/MIT.txt",
                     mvk / "External/cereal/LICENSE"]
+    elif a.engine == "opengl":
+        source = MAST / "src/winemetalgl"
+        cmake_source = source / "mast"
+        options += [f"-DMBI_FOLDER={MAST / 'include'}", f"-DMAST_IOS_LIFECYCLE_SOURCE={MAST / 'ios/ends.c'}"]
+        binary = out / "libwinemetalgl.dylib"
+        descriptor = source / "mast/bridge.conf"
+        folder = "WineMetalGL"
+        licenses = [source / "LICENSE", *sorted((source / "LICENSES").glob("*.txt"))]
     else:
         source = MAST / "src/metalcl"
         cmake_source = MAST / "ios/metalcl"
@@ -133,7 +153,8 @@ def main():
                     source / "vendor/libclc/CREDITS.TXT", source / "vendor/llvm-downgrade/LICENSE.TXT"]
     if a.engine != "legacy":
         run(a.cmake, "-S", cmake_source, "-B", out, *options)
-        run(a.cmake, "--build", out, "-j", a.jobs)
+        target_args = ["--target", "mastbridge"] if a.engine == "opengl" else []
+        run(a.cmake, "--build", out, "-j", a.jobs, *target_args)
     check_platform(binary, a.simulator)
     symbols = capture("xcrun", "nm", "-gU", binary)
     for name in ["mbi_bridge_entry", "mast_engine_begin", "mast_engine_leave", "mast_engine_end"]:

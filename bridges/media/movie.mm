@@ -65,6 +65,11 @@ class Writer final : public Movie {
     std::vector<Track> tracks;
     std::mutex lock;
     bool begun = false, timed = false, over = false;
+#ifdef MAST_IOS
+    Writer *next = nullptr;
+    static Writer *live;
+    static std::mutex live_lock;
+#endif
     // Both kinds may be written from threads of their own: the first time of either begins the film.
     void time(int64_t t) { std::lock_guard hold(lock); if (!timed) { timed = true; [writer startSessionAtSourceTime:at(t)]; } }
     // The encoder says when it has room.
@@ -74,6 +79,15 @@ class Writer final : public Movie {
             usleep(1000);
         }
         return writer.status == AVAssetWriterStatusWriting;
+    }
+    void close() {
+        @autoreleasepool {
+            if (writer.status == AVAssetWriterStatusWriting)
+                @try { [writer cancelWriting]; } @catch (NSException *) {}
+            for (auto &track : tracks) if (track.form) CFRelease(track.form);
+            tracks.clear();
+            writer = nil;
+        }
     }
     int add(AVMediaType kind, NSDictionary *how, Track t) {
         if (begun) return -1;
@@ -91,13 +105,31 @@ class Writer final : public Movie {
         return static_cast<int>(tracks.size()) - 1;
     }
 public:
-    explicit Writer(AVAssetWriter *w) : writer(w) {}
-    ~Writer() override {
-        @autoreleasepool {
-            if (begun && !over) @try { [writer cancelWriting]; } @catch (NSException *) {}
-            for (auto &t : tracks) if (t.form) CFRelease(t.form);
-        }
+    explicit Writer(AVAssetWriter *w) : writer(w) {
+#ifdef MAST_IOS
+        std::lock_guard hold(live_lock);
+        next = live;
+        live = this;
+#endif
     }
+    ~Writer() override {
+#ifdef MAST_IOS
+        {
+            std::lock_guard hold(live_lock);
+            for (Writer **p = &live; *p; p = &(*p)->next)
+                if (*p == this) { *p = next; break; }
+        }
+#endif
+        close();
+    }
+#ifdef MAST_IOS
+    static int stop_writers() {
+        std::lock_guard hold(live_lock);
+        for (Writer *w = live; w; w = w->next) w->close();
+        // A guest can leave native COM objects pointing to these writers.
+        return live == nullptr;
+    }
+#endif
     int add(const Pictures &p) override {
         @autoreleasepool {
             auto &l = the();
@@ -198,7 +230,16 @@ public:
     }
 };
 
+#ifdef MAST_IOS
+Writer *Writer::live;
+std::mutex Writer::live_lock;
+#endif
+
 } // namespace
+
+#ifdef MAST_IOS
+extern "C" int mast_movie_engine_over() { return Writer::stop_writers(); }
+#endif
 
 std::unique_ptr<Movie> Movie::make(const std::string &path) {
     @autoreleasepool {

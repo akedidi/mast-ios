@@ -40,6 +40,7 @@ static void frontend_apply(NSString *program);
 static void frontend_refresh_policy(void);
 static NSString *frontend_localized(NSString *key);
 static BOOL microphone_session;
+static BOOL prefer_legacy_direct3d;
 #endif
 static BOOL launch_cancelled;
 
@@ -253,6 +254,9 @@ static void *run(void *given) {
 #ifdef MAST_APPLE_SDK
         const char *repeat = getenv("MAST_IOS_TEST_REPEATS");
         if (repeat) { int asked = atoi(repeat); if (asked >= 1 && asked <= 3) repetitions = asked; }
+        const char *original = prefer_legacy_direct3d ? getenv("MAST_BRIDGES") : NULL;
+        char *saved_bridges = original ? strdup(original) : NULL;
+        BOOL changed_bridges = prefer_legacy_direct3d && (!original || saved_bridges) && !setenv("MAST_BRIDGES", "DXVK", 1);
 #endif
         for (int attempt = 0; attempt < repetitions; attempt++) {
         error = mast_ios_run_in_folder(
@@ -276,6 +280,13 @@ static void *run(void *given) {
         completed++;
         if (error || status) break;
         }
+#ifdef MAST_APPLE_SDK
+        if (changed_bridges) {
+            if (saved_bridges) setenv("MAST_BRIDGES", saved_bridges, 1);
+            else unsetenv("MAST_BRIDGES");
+        }
+        free(saved_bridges);
+#endif
         (void)completed;
         // A bootstrapper can finish after handing its window to a client or a
         // game in another Mast copy. Keep that session visible until its children

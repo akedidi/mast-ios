@@ -121,6 +121,7 @@ static void frontend_apply(NSString *program) {
         active_settings = test;
     }
     NSString *environment = launch_request[@"environment"] ?: active_settings[@"windowsEnvironment"] ?: @"legacy";
+    prefer_legacy_direct3d = [launch_request[@"preferLegacyDirect3D"] boolValue];
     microphone_session = [active_settings[@"microphone"] boolValue] &&
                          AVAudioApplication.sharedInstance.recordPermission == AVAudioApplicationRecordPermissionGranted;
     mast_ios_microphone(microphone_session);
@@ -277,6 +278,9 @@ static void frontend_watch_controllers(void) {
     return [self startProgram:executable profile:profile environment:environment arguments:arguments choices:nil];
 }
 + (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(NSString *)choices {
+    return [self startProgram:executable profile:profile environment:environment arguments:arguments choices:choices preferLegacyDirect3D:NO];
+}
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(NSString *)choices preferLegacyDirect3D:(BOOL)preferLegacyDirect3D {
     if (running || ![profile isKindOfClass:NSString.class] || !profile.length || profile.length > 2048 || !frontend_container_root(environment)) return NO;
     NSString *path = frontend_program_path(executable);
     if (!path || !is_program(path.fileSystemRepresentation) || ![arguments isKindOfClass:NSArray.class] || arguments.count > 57) return NO;
@@ -286,7 +290,8 @@ static void frontend_watch_controllers(void) {
         bytes += [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; if (bytes > 8192) return NO;
     }
     if (choices && !frontend_choices_file(choices)) return NO;
-    launch_request = @{@"profile": profile, @"environment": environment, @"arguments": [arguments copy], @"choices": choices ?: @""};
+    launch_request = @{@"profile": profile, @"environment": environment, @"arguments": [arguments copy],
+                       @"choices": choices ?: @"", @"preferLegacyDirect3D": @(preferLegacyDirect3D)};
     [self startGame:executable];
     launch_request = nil;
     if (running) {

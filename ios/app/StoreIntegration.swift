@@ -173,12 +173,16 @@ struct IOSStoreLaunchPlan: Equatable, Sendable {
 enum IOSStoreLaunch {
     /// Keep arguments for launcher-started children in the core's original
     /// choices format, never on the launcher's own command line.
-    static func choices(for plan: IOSStoreLaunchPlan, game: IOSDetectedStoreGame?, arguments: String, start: String? = nil, documents: URL) throws -> String? {
-        guard plan.usesClient, let game else { return nil }
-        let line = arguments.trimmingCharacters(in: .whitespaces)
+    static func choices(for plan: IOSStoreLaunchPlan, game: IOSDetectedStoreGame?, arguments: String, start: String? = nil,
+                        documents: URL, legacyDirect3D: Bool = false) throws -> String? {
+        guard plan.usesClient || legacyDirect3D else { return nil }
+        let program = IOSStorePaths.program(plan.executable, documents: documents)
+        let target = plan.usesClient ? game?.folder : program?.deletingLastPathComponent()
+        guard let target else { return nil }
+        let line = plan.usesClient ? arguments.trimmingCharacters(in: .whitespaces) : ""
         guard line.utf8.count <= 2000, LineFile.canHold(line),
-              LineFile.canHold(game.folder.path), game.folder.path.utf8.count <= 1024,
-              IOSStorePaths.contains(game.folder, in: documents), IOSStorePaths.validEnvironment(plan.environment) else {
+              LineFile.canHold(target.path), target.path.utf8.count <= 1024,
+              IOSStorePaths.contains(target, in: documents), IOSStorePaths.validEnvironment(plan.environment) else {
             throw LibraryFailure(L10n.text("Les arguments de lancement sont invalides."))
         }
         let support = documents.deletingLastPathComponent().appendingPathComponent("Library/Application Support/Mast/LauncherChoices")
@@ -189,10 +193,12 @@ enum IOSStoreLaunch {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("choices.conf")
         guard IOSStorePaths.contains(file, in: folder) else { throw LibraryFailure(L10n.text("Le dossier sort de Mast.")) }
-        var lines: [LineFile.Line] = [.init("choices", "1"), .init("apps", "off"), .init("game", game.folder.path), .init("arguments", line)]
-        if let start, !start.isEmpty {
-            let file = game.folder.appendingPathComponent(start)
-            guard GameFiles.canStart(start), IOSStorePaths.contains(file, in: game.folder), Files.isFile(file) else {
+        var lines: [LineFile.Line] = [.init("choices", "1"), .init("apps", "off"), .init("game", target.path)]
+        if plan.usesClient { lines.append(.init("arguments", line)) }
+        if legacyDirect3D { lines.append(.init("bridges", "DXVK")) }
+        if plan.usesClient, let start, !start.isEmpty {
+            let file = target.appendingPathComponent(start)
+            guard GameFiles.canStart(start), IOSStorePaths.contains(file, in: target), Files.isFile(file) else {
                 throw LibraryFailure(L10n.text("Choisissez l’exécutable de ce jeu dans ses réglages."))
             }
             lines.append(.init("start", start))

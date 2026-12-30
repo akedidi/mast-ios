@@ -2,9 +2,9 @@
 # Copyright 2026 MetalSharp
 # SPDX-License-Identifier: AGPL-3.0-only
 #
-# ffmpeg.sh DAV1D FFMPEG OUT: dav1d and FFmpeg as static libraries for iOS into OUT, with no SDK of Apple's. The first two are the folders
-# of the sources that third_party/sources.txt names. The choices are third_party/build.sh's, without what decodes on the graphics card
-# (VideoToolbox) and zlib. LLVM and DARWIN are as for ios/build.sh, and there are meson, ninja, make and pkg-config.
+# ffmpeg.sh DAV1D FFMPEG OUT: dav1d and FFmpeg as static libraries for iOS into OUT. The first two are the folders
+# of the sources that third_party/sources.txt names. The Apple SDK build enables VideoToolbox for H.264 and HEVC.
+# LLVM and DARWIN are as for ios/build.sh, and there are meson, ninja, make and pkg-config.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 dav1d=$(cd "$1" && pwd) ffmpeg=$(cd "$2" && pwd)
@@ -14,10 +14,17 @@ out=$(cd "$3" && pwd)
 # What the configure scripts link their questions with: Apple's names, as they are on the Mac.
 sdk=$out/sdk
 host_cc=$LLVM/clang
+host_flags=()
+hardware=()
 if [ -n "${IOS_SDK:-}" ]; then
+  hardware=(--enable-videotoolbox --enable-hwaccel=h264_videotoolbox,hevc_videotoolbox)
+  mac_sdk=$(xcrun --sdk macosx --show-sdk-path)
+  host_flags=(--host-cflags="-isysroot $mac_sdk" --host-ldflags="-isysroot $mac_sdk")
   host_cc=$(xcrun --find clang)
-  printf '#!/usr/bin/env bash\nexec "%s" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "%s" "$@"\n' \
-    "$host_cc" "$IOS_SDK" > "$out/cc"
+  target=arm64-apple-ios17.4
+  case "$IOS_SDK" in */iPhoneSimulator*.sdk) target+=-simulator;; esac
+  printf '#!/usr/bin/env bash\nexec "%s" -target "%s" -mcpu=apple-a12 -isysroot "%s" "$@"\n' \
+    "$host_cc" "$target" "$IOS_SDK" > "$out/cc"
 else
 mkdir -p "$sdk/usr/lib"
 ln -sfn "$DARWIN/any-darwin-any" "$sdk/usr/include"
@@ -45,6 +52,8 @@ export PKG_CONFIG_LIBDIR=$out/lib/pkgconfig
   --ranlib="$LLVM/llvm-ranlib" --nm="$LLVM/llvm-nm" --strip=true --extra-ldflags='-undefined dynamic_lookup' --enable-static --disable-shared --enable-pic \
   --disable-everything --disable-autodetect --disable-iconv --disable-programs --disable-doc --disable-debug --disable-network \
   --disable-avdevice --enable-pthreads --enable-audiotoolbox --enable-libdav1d \
+  "${host_flags[@]}" \
+  "${hardware[@]}" \
   --disable-arm-crc --disable-eor3 --pkg-config=pkg-config --pkg-config-flags=--static \
   --enable-decoder="$video,$audio" --disable-decoder='pcm_alaw_at,pcm_mulaw_at,adpcm_ima_qt_at' \
   --enable-demuxer=mov,matroska,avi,ogg,wav,mp3,aac,flac,mpegps,mpegts,mpegvideo,bink,binka,smacker,ivf \

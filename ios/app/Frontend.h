@@ -12,6 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)startGame:(NSString *)program;
 + (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments;
 + (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(nullable NSString *)choices;
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(nullable NSString *)choices preferLegacyDirect3D:(BOOL)preferLegacyDirect3D;
 + (void)stopGame;
 + (void)releaseControls;
 + (void)key:(int)usage down:(BOOL)down;

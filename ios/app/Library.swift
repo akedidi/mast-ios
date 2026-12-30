@@ -64,6 +64,7 @@ struct GameSettings: Codable, Equatable {
     var pointerSensitivity = 1.0
     var launchArguments = ""
     var microphone: Bool? = nil
+    var legacyDirect3D: Bool? = nil
     var programKind: ProgramKind { ProgramKind(rawValue: kind) ?? .application }
 
     var upscalingProfile: UpscalingProfile? { UpscalingProfile.matching(renderScale) }
@@ -259,11 +260,15 @@ struct GameSettings: Codable, Equatable {
                                                userArguments: arguments, throughClient: profile.launchThroughStore ?? true,
                                                start: profile.launchExecutable.flatMap { $0.isEmpty ? nil : $0 },
                                                snapshot: snapshot, documents: documents, resources: resources)
-            let choices = try IOSStoreLaunch.choices(for: plan, game: record, arguments: profile.launchArguments, start: profile.launchExecutable, documents: documents)
+            let preferLegacy = profile.legacyDirect3D == true && graphicsCapabilities["legacyDirect3D"] as? Bool == true
+            let choices = try IOSStoreLaunch.choices(for: plan, game: record, arguments: profile.launchArguments,
+                                                     start: profile.launchExecutable, documents: documents,
+                                                     legacyDirect3D: preferLegacy)
             profile.save(game.id)
             let start = {
                 self.activeID = game.id
-                guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment, arguments: plan.arguments, choices: choices) else {
+                guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment,
+                                                arguments: plan.arguments, choices: choices, preferLegacyDirect3D: preferLegacy && !plan.usesClient) else {
                     self.message = L10n.text("Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés.")
                     return
                 }
@@ -917,6 +922,9 @@ struct GameSettingsView: View {
                 Picker(L10n.text("Environnement Windows"), selection: Binding(get: { settings.windowsEnvironment ?? "legacy" }, set: { settings.windowsEnvironment = $0 })) {
                     ForEach(model.windowsEnvironments) { environment in Text(environment.name).tag(environment.id) }
                 }
+            }
+            if supportsGraphics("legacyDirect3D") && !game.test && !game.id.hasPrefix("@system/") {
+                Toggle(L10n.text("Direct3D 3 à 9 via DXVK/D7VK"), isOn: Binding(get: { settings.legacyDirect3D ?? false }, set: { settings.legacyDirect3D = $0 }))
             }
             TextField(L10n.text("Arguments facultatifs"), text: $settings.launchArguments, axis: .vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
             if let error = argumentError { Text(error).font(.caption).foregroundStyle(.red) }

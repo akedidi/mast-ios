@@ -34,12 +34,12 @@ The translated-code cache remains disabled by `MAST_TRANSLATIONS=/dev/null` in
 
 ## Remaining functional acceptance work
 
-The separate graphics branch adds optional Vulkan MBI staging and iOS builds
-of the OpenCL runtime and legacy DXVK/D7VK bridge. Native simulator Vulkan
-readback is verified; the simulator has no compatible OpenCL device and lacks
-a DXVK-required GPU feature. These are not Windows execution results. OpenGL,
-the OpenCL compiler input, legacy dependency ownership and physical validation
-remain incomplete. See [external graphics](GRAPHICS.md).
+The iOS package can include Vulkan, OpenCL with its compiler, OpenGL/GLU, and
+legacy DXVK/D7VK. The simulator tests cover an OpenGL pbuffer and GLU projection,
+OpenCL platform enumeration, and DXVK dependency ownership under Windows.
+The simulator GPU lacks features required by OpenCL and DXVK. The Apple
+D3DMetal backend requires an iOS version of the Game Porting Toolkit framework.
+See [external graphics](GRAPHICS.md).
 
 Every item below needs implementation evidence and a relevant test before it
 can be considered complete. Existing reports from older app builds are useful
@@ -57,9 +57,9 @@ a count of individual Windows APIs.
   interpreter accesses and lifecycle integration remain acceptance blockers.
 - [ ] Windows ARM64 / ARM64EC: native execution, reserved-register handling,
   thunks, exceptions and lifecycle. Current stubs are not implementations.
-- [ ] Graphics engine coverage: integrate Windows bridges for Vulkan, OpenGL,
-  OpenCL and Direct3D 3–8; validate rendered output. Native engine libraries by
-  themselves do not supply the missing Mast Windows bridge.
+- [ ] Graphics engine coverage: bring over the D3DMetal backend when its iOS
+  dependency is available. Validate presentation and workloads on iPhone for
+  the ported Windows graphics bridges.
 - [ ] Schannel TLS, certificate-store integration and named key persistence
   remain open. The Apple SDK build shares the Authenticode signer with macOS.
   The simulator probe recognised a trusted signed PE, distinguished an
@@ -80,8 +80,9 @@ a count of individual Windows APIs.
   adapters for the Windows content, distinct from accessible SwiftUI buttons.
 - [ ] Printing through iOS-supported services: actual Windows document output,
   cancellation and main-thread presentation.
-- [ ] Microphone, software MIDI and hardware video encode/decode: implemented
-  bridges, permissions, audio/video correctness and device validation.
+- [ ] Audio and video coverage: port a software MIDI instrument and validate
+  microphone capture and VideoToolbox on iPhone. Synthetic Windows tests on
+  the simulator write and read H.264 and HEVC MP4 using the AVFoundation writer.
 - [ ] Bridge reuse and process cleanup: fix retained bridge copies; validate
   repeated launches and child processes without exhausting copies.
 - [ ] Additional-component management and public framework API: implement and

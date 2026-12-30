@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+"Direct3D 3 à 9 via DXVK/D7VK" = "Direct3D 3 to 9 via DXVK/D7VK";
 "Autoriser le microphone" = "Allow microphone access";
 "iOS a refusé l’accès au microphone. Le programme démarre sans microphone." = "iOS denied microphone access. The program will start without a microphone.";
 "%.2f Go" = "%.2f GB";

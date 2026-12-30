@@ -105,7 +105,8 @@ def main():
     for item in engine_line.split():
         repository, branch, names = item.split(":", 2)
         for name in names.split(","):
-            target = {"Mullion": "mullion", "MetalVulkan": "MetalVulkan", "MetalCL": "MetalCL"}.get(name)
+            target = {"Mullion": "mullion", "MetalVulkan": "MetalVulkan", "MetalCL": "MetalCL",
+                      "DXVK": "DXVK", "WineMetalGL": "WineMetalGL"}.get(name)
             installed = native.get(target, {}).get("library", [])
             row = dict(name=name, repository=repository, branch=branch, iOS=target,
                        embedded=bool(installed and (IOS / "Frameworks" / installed[0]).is_file()))
@@ -297,7 +298,8 @@ def main():
              "Notifications de fichiers iOS par échantillonnage : changements brefs non garantis, limites de charge, validation complète dans un programme Windows sur appareil non établie",
              "Mono et SDL Windows : présence de l’image distincte d’une validation d’exécution sur iOS ; dispositions clavier Carbon non portées",
              "Microphone porté avec accès par programme et validation physique en attente",
-             "Synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets ou absents",
+             "VideoToolbox et export MP4 raccordés. La validation vidéo sur iPhone reste ouverte.",
+             "Synthèse MIDI logicielle et USB/HID générique incomplets ou absents",
              "GStreamer/plugins et gestion macOS des composants additionnels remplacés partiellement ou absents",
              "Isolation, sous-processus, UI, notifications d’hôte et durée de vie des ponts adaptés à iOS, sans parité générale établie"]
     full_port = not issues and not gaps

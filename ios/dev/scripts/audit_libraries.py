@@ -20,7 +20,7 @@ PORTS = {
     "audio": ("audio", "Core Audio ; microphone et MIDI logiciel incomplets"),
     "input": ("input", "GameController et commandes tactiles ; USB/HID générique incomplet"),
     "net": ("net", "Network/CFNetwork ; distinct de Schannel"),
-    "media": ("media", "FFmpeg/dav1d ; encodage et décodage vidéo GPU indisponibles"),
+    "media": ("media", "FFmpeg, VideoToolbox et export MP4 par AVFoundation"),
     "ddraw": ("ddraw", "DirectDraw 2D ; sans ancien Direct3D 3–7"),
     "drawing": ("drawing", "Direct2D / DirectWrite / WIC ; conversion couleur avancée exige iOS 18"),
     "gdiplus": ("gdiplus", "GDI+ via CoreGraphics/CoreText/ImageIO"),
@@ -32,6 +32,8 @@ PORTS = {
     "WineMetalGL": (None, "OpenGL / GLU absents"),
 }
 OPTIONAL_PORTS = {
+    "WineMetalGL": ("WineMetalGL", "OpenGL, WGL et GLU avec rendu Metal"),
+    "DXVK": ("DXVK", "DXVK/D7VK pour Direct3D 3 à 9, rendu sur appareil en attente"),
     "MetalVulkan": ("MetalVulkan", "MBI Vulkan iOS ; lecture de pixels native sur simulateur, Windows/appareil non validés"),
     "MetalCL": ("MetalCL", "MBI OpenCL iOS ; compilation et exécution de noyaux à valider"),
 }
@@ -183,8 +185,8 @@ def main():
                   versions=versions,
                   complete=complete, packagingPassed=not issues, issues=issues, bridges=bridges,
                   binaries=binaries, objectiveCClasses=classes, macOSLibraries=dependencies, missingDLLDeclarations=missing,
-                  notCovered=["Windows 32-bit", "Direct3D 3–8", "Schannel", "Named persisted keys", "Printing", ".NET execution on iOS", "Web views",
-                              "Microphone", "Software MIDI instrument", "Video encoding", "GPU video decoding", "Generic USB/HID"],
+                  notCovered=["Windows 32-bit", "Direct3D 3–9 rendering on iPhone", "Schannel", "Named persisted keys", "Printing", ".NET execution on iOS", "Web views",
+                              "Physical microphone and VideoToolbox validation", "Software MIDI instrument", "Generic USB/HID"],
                   lifecycle="New ddraw/drawing/gdiplus/services copies remain spent after exit until cleanup is implemented; four copies each")
     (folder / "audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     text = ["# Bibliothèques Mast macOS → iOS", "", "Audit reproductible : `python3 scripts/audit_libraries.py`.", "",

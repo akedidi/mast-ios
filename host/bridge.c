@@ -79,6 +79,9 @@ typedef struct Bridge {
     int state;                      // 0 not loaded, 1 in use, 2 it can't be used, 3 being loaded
     const mbi_bridge *table;
     void *image;                    // where its library is
+#ifdef MAST_IOS
+    void *handle;                   // owned by the app's engine broker
+#endif
     struct Bridge *next;
 } Bridge;
 static Bridge *bridges;
@@ -92,6 +95,9 @@ static mbi_host services;
 int bridge_level = MBI_LOG_WARNING, bridge_narrow, bridge_arm;
 __thread uint64_t bridge_current;   // the records of this thread
 static __thread Bridge *attaching;
+#ifdef MAST_IOS
+static void *host_bridge_dependency(const char *name);
+#endif
 static pthread_key_t attached_key;
 
 int64_t mast_log(const void *at, int64_t size);
@@ -357,7 +363,8 @@ static Bridge *next_with(Bridge *b, const char *dll, uint64_t asker) {
 }
 static int bridge_has(Bridge *b, const char *dll) {
     if (b->state == 2 || !lists(b, dll) || passed_over(b, dll)) return 0;
-    for (Bridge *c = bridges; c && c->chosen && !b->chosen; c = c->next) if (lists(c, dll) && !passed_over(c, dll)) return 0;
+    for (Bridge *c = bridges; c && c->chosen && !b->chosen; c = c->next)
+        if (c->state != 2 && lists(c, dll) && !passed_over(c, dll)) return 0;
     return 1;
 }
 
@@ -2485,6 +2492,9 @@ static void start(void) {
         .object_for_program = host_object_for_program, .object_from_program = host_object_from_program,
         .handle_for_program = host_handle_for_program, .handle_from_program = host_handle_from_program,
         .structures_from_program = host_structures_from_program, .structures_to_program = host_structures_to_program,
+#ifdef MAST_IOS
+        .bridge_dependency = host_bridge_dependency,
+#endif
     };
     mast_bridge_ui(&services);
 }
@@ -2568,20 +2578,36 @@ static int load(Bridge *b) {
         b->table = entry();
         if (!b->table || b->table->abi_version != MBI_ABI_VERSION) why = "it is for another version of Mast's bridge interface";
         else {
+            Bridge *parent = attaching;
             attaching = b;
             host_add_interfaces(b->table->interfaces, b->table->interface_count);
             if (b->table->size >= offsetof(mbi_bridge, structure_count) + sizeof b->table->structure_count) host_add_structures(b->table->structures, b->table->structure_count);
             mbi_status s = b->table->process_attach ? b->table->process_attach(&services) : MBI_OK;
-            attaching = NULL;
+            attaching = parent;
             if (s != MBI_OK) why = "it says that it can't work here";
         }
     }
     b->state = why ? 2 : 1;
+#ifdef MAST_IOS
+    if (!why) b->handle = handle;
+#endif
     if (why) { bridge_say("the bridge %s isn't used: %s", b->name, why); tell_problem(b->name, why); b->table = NULL; }
     else if (bridge_level >= MBI_LOG_INFO) bridge_say("bridge %s %s", b->name, b->table->version ? b->table->version : "");
-    if (!why) tell_game(b);
+    if (!why && !attaching) tell_game(b);
     return !why;
 }
+
+#ifdef MAST_IOS
+static void *host_bridge_dependency(const char *name) {
+    // The DLL loader already holds 'loading' while it runs process_attach.
+    if (!attaching || !name) return NULL;
+    for (Bridge *b = bridges; b; b = b->next) {
+        if (b->shipped && !b->own && !strcmp(b->name, name))
+            return load(b) ? b->handle : NULL;
+    }
+    return NULL;
+}
+#endif
 
 // A bridge's table, without starting the bridge: it is there from the beginning.
 static const mbi_bridge *table_of(Bridge *b) {

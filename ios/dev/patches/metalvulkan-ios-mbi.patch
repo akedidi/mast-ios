@@ -37,10 +37,29 @@ index c11a2f14..4e87a746 100644
      if (unlikely(FAILED(m_d3d9->QueryInterface(__uuidof(IDxvkLegacyD3DInterfaceBridge), reinterpret_cast<void**>(&m_bridge))))) {
        throw DxvkError("D3D8Interface: ERROR! Failed to get D3D9 Bridge. d3d9.dll might not be DXVK!");
 diff --git a/dxvk/src/mast/mast_bridge.cpp b/dxvk/src/mast/mast_bridge.cpp
-index 8f463e0f..cdbcd4d6 100644
+index 8f463e0f..4d03b5bb 100644
 --- a/dxvk/src/mast/mast_bridge.cpp
 +++ b/dxvk/src/mast/mast_bridge.cpp
-@@ -22,8 +22,11 @@ ProcessAttach(const mbi_host *given) {
+@@ -3,6 +3,9 @@
+ #include "mast_tables.h"
+ #include "../util/log/log.h"
+ #include "../util/util_string.h"
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ 
+ namespace dxvk {
+ 
+@@ -13,7 +16,7 @@ namespace mast {
+ 
+ static mbi_status
+ ProcessAttach(const mbi_host *given) {
+-  if (!given || given->abi_version != MBI_ABI_VERSION || given->size < sizeof(mbi_host))
++  if (!given || given->abi_version != MBI_ABI_VERSION || given->size < offsetof(mbi_host, bridge_dependency))
+     return MBI_BAD_ARGUMENT;
+   host = given;
+   Logger::hostAttached();
+@@ -22,17 +25,26 @@ ProcessAttach(const mbi_host *given) {
      Logger::err(str::format(interface_name, "::", method, " is said to be at ", expected, " of the vtable and is at ",
                              found));
    };
@@ -53,7 +72,22 @@ index 8f463e0f..cdbcd4d6 100644
 +  if (misplaced)
      return MBI_FAILED;
    // at once: without it Mast tries the next bridge, and it moves Metal's cache, which must be before there is a device
++#if TARGET_OS_IPHONE
++  return vulkanLibrary() && directDrawLibrary() ? MBI_OK : MBI_FAILED;
++#else
    return vulkanLibrary() ? MBI_OK : MBI_FAILED;
++#endif
+ }
+ 
+ static void
+ ProcessDetach() {
++#if !TARGET_OS_IPHONE
+   if (vulkanBridge && vulkanBridge->process_detach)
+     vulkanBridge->process_detach();
++#endif
+ }
+ 
+ } // namespace mast
 diff --git a/dxvk/src/mast/mast_exports.cpp b/dxvk/src/mast/mast_exports.cpp
 index 30698eb5..2b35437b 100644
 --- a/dxvk/src/mast/mast_exports.cpp
@@ -138,7 +172,7 @@ index 30698eb5..2b35437b 100644
  }
  
 diff --git a/dxvk/src/mast/mast_host.cpp b/dxvk/src/mast/mast_host.cpp
-index ebade7d0..b5d2ed88 100644
+index ebade7d0..3a30a6c8 100644
 --- a/dxvk/src/mast/mast_host.cpp
 +++ b/dxvk/src/mast/mast_host.cpp
 @@ -7,6 +7,9 @@
@@ -151,23 +185,49 @@ index ebade7d0..b5d2ed88 100644
  
  #include "../util/util_bit.h"
  
-@@ -344,10 +347,16 @@ namespace dxvk::mast {
+@@ -334,8 +337,14 @@ namespace dxvk::mast {
+   }
  
-     std::string path = info.dli_fname;
  
+-  // Bridges are folders beside each other
+-  // Another bridge's library, from its folder beside this one's, attached to the host. It stays loaded
 +#if TARGET_OS_IPHONE
-+    // iOS embeds signed bridge dylibs together in the app's Frameworks folder.
-+    path.resize(path.find_last_of('/') + 1);
-+    path += strrchr(file, '/') + 1;
++  static void* loadBridge(const char* name) {
++    if (!host || host->size < offsetof(mbi_host, bridge_dependency) + sizeof(host->bridge_dependency) || !host->bridge_dependency)
++      return nullptr;
++    return host->bridge_dependency(name);
++  }
 +#else
-     for (uint32_t i = 0; i < 2 && !path.empty(); i++)
-       path.resize(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/'));
++  // Another bridge's library, from its folder beside this one's, attached to the host. It stays loaded.
+   static void* loadBridge(const char* file, const char* name, const mbi_bridge** attached) {
+     Dl_info info = { };
  
-     path += file;
+@@ -368,16 +377,25 @@ namespace dxvk::mast {
+       *attached = bridge;
+     return library;
+   }
 +#endif
-     void* library = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
  
-     if (!library) {
+ 
+   void* vulkanLibrary() {
++#if TARGET_OS_IPHONE
++    static void* library = loadBridge("MetalVulkan");
++#else
+     static void* library = loadBridge("/MetalVulkan/libmetalvulkan.dylib", "MetalVulkan", &vulkanBridge);
++#endif
+     return library;
+   }
+ 
+ 
+   void* directDrawLibrary() {
++#if TARGET_OS_IPHONE
++    static void* library = loadBridge("ddraw");
++#else
+     static void* library = loadBridge("/ddraw/libmast-ddraw.dylib", "DirectDraw", nullptr);
++#endif
+     return library;
+   }
+ 
 diff --git a/dxvk/src/mast/meson.build b/dxvk/src/mast/meson.build
 index 1a350a34..c74955bc 100644
 --- a/dxvk/src/mast/meson.build

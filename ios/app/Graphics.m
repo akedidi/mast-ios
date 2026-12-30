@@ -140,6 +140,8 @@ NSDictionary *mast_graphics_capabilities(void) {
     if (@available(iOS 27.0, *)) framegen = interpolation;
     BOOL background_gpu = NO;
     if (@available(iOS 26.0, *)) background_gpu = (BGTaskScheduler.supportedResources & BGContinuedProcessingTaskRequestResourcesGPU) != 0;
+    NSString *legacy = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libdxvk.dylib"];
+    BOOL legacyDirect3D = legacy && [NSFileManager.defaultManager fileExistsAtPath:legacy];
     pthread_mutex_lock(&graphics_lock);
     NSDictionary *caps = @{@"gpu": device.name ?: @"", @"spatial": @(spatial), @"temporal": @(temporal),
         @"frameInterpolationHardware": @(interpolation), @"denoised": @(denoised),
@@ -148,6 +150,7 @@ NSDictionary *mast_graphics_capabilities(void) {
         @"currentHeadroom": @(current_headroom), @"potentialHeadroom": @(potential_headroom),
         @"maximumRefreshRate": @(maximum_refresh), @"fsr4Integrated": @(fsr4),
         @"adaptiveRefresh": @(maximum_refresh > 60),
+        @"legacyDirect3D": @(legacyDirect3D),
         @"frameGenerationIntegrated": @(framegen), @"systemPiPSupported": @([AVPictureInPictureController isPictureInPictureSupported]),
         @"backgroundGPUSupported": @(background_gpu)};
     pthread_mutex_unlock(&graphics_lock);

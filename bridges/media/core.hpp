@@ -132,7 +132,6 @@ private:
     void close();
     std::vector<Frame> ready;
     AVCodecContext *context = nullptr;
-    AVBufferRef *device = nullptr;
     Time next = NO_TIME;                        // where sound without times goes on
     static AVPixelFormat choose(AVCodecContext *context, const AVPixelFormat *of);
 };

@@ -267,8 +267,7 @@ bool Decoder::open() {
     bool hardware = is->codec_id == AV_CODEC_ID_H264 || is->codec_id == AV_CODEC_ID_HEVC;
     char set[8];
     if (host->setting("hardware", set, sizeof set) > 1 && !strcmp(set, "no")) hardware = false;
-    if (hardware && the.av_hwdevice_ctx_create(&device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0) >= 0) {
-        c->hw_device_ctx = the.av_buffer_ref(device);
+    if (hardware && the.av_hwdevice_ctx_create(&c->hw_device_ctx, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0) >= 0) {
         c->thread_count = 1;
     } else if (c->codec_type == AVMEDIA_TYPE_VIDEO) { c->thread_count = 4; c->thread_type = prompt ? FF_THREAD_SLICE : FF_THREAD_FRAME | FF_THREAD_SLICE; }
     if (c->codec_type == AVMEDIA_TYPE_VIDEO) c->get_format = choose;
@@ -276,7 +275,7 @@ bool Decoder::open() {
     if (prompt && is->codec_id == AV_CODEC_ID_H264) c->strict_std_compliance = FF_COMPLIANCE_STRICT;
     return the.avcodec_open2(c, codec, nullptr) >= 0;
 }
-void Decoder::close() { if (context) the.avcodec_free_context(&context); if (device) the.av_buffer_unref(&device); }
+void Decoder::close() { if (context) the.avcodec_free_context(&context); }
 Decoder::~Decoder() { close(); }
 // Pictures as they are in a file: RGB with lines of whole 32 bits, and the last one first if the file's description says so.
 static Frame plain_frame(const AVCodecParameters *is, const AVPacket *p) {
