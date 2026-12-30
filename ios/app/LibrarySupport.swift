@@ -24,47 +24,15 @@ enum ProgramKind: String, CaseIterable, Identifiable {
     static func suggested(for path: String) -> Self {
         let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.lowercased()
         if name == "controlresonant" { return .game }
+        if URL(fileURLWithPath: path).pathExtension.lowercased() == "msi" || Launcher.allCases.contains(where: { $0.installerFilename.lowercased() == URL(fileURLWithPath: path).lastPathComponent.lowercased() }) { return .installer }
         if name.hasPrefix("setup") || name.hasPrefix("install") { return .installer }
         return .application
     }
 }
 
-// Catalogue and official installer URLs from MastKit/Launchers.swift (Mast v1.0.40).
-enum IOSLauncher: String, Sendable, Codable, CaseIterable, Identifiable {
-    case steam, ubisoft, ea, epic, battlenet, rockstar, gog
-    var id: String { rawValue }
-
-    var name: String {
-        switch self {
-        case .steam: "Steam"
-        case .ubisoft: "Ubisoft Connect"
-        case .ea: "EA app"
-        case .epic: "Epic Games"
-        case .battlenet: "Battle.net"
-        case .rockstar: "Rockstar Games"
-        case .gog: "GOG Galaxy"
-        }
-    }
-
-    /// For a tab.
-    var shortName: String {
-        switch self { case .steam: "Steam"; case .ubisoft: "Ubisoft"; case .ea: "EA"; case .epic: "Epic"; case .battlenet: "Battle.net"; case .rockstar: "Rockstar"; case .gog: "GOG" }
-    }
-
-    /// The store's own address for its Windows installer. A page of theirs would offer a Mac the program for Macs.
-    var installer: URL {
-        let address = switch self {
-        case .steam: "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"
-        case .ubisoft: "https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe"
-        case .ea: "https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe"
-        case .epic: "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi"
-        case .battlenet: "https://us.battle.net/download/getInstaller?os=win&installer=Battle.net-Setup.exe"
-        case .rockstar: "https://gamedownloads.rockstargames.com/public/installer/Rockstar-Games-Launcher.exe"
-        case .gog: "https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe"
-        }
-        return URL(string: address)!
-    }
-
+// Reuse the original MastKit launcher catalogue and command routes.
+typealias IOSLauncher = Launcher
+extension Launcher {
     var installerFilename: String {
         switch self {
         case .steam: return "SteamSetup.exe"
@@ -109,7 +77,7 @@ enum LauncherLayout {
 
 enum LauncherInstallerFormat: String, Sendable {
     case x64, x86, msi, unknown
-    var canImport: Bool { self == .x64 }
+    var canImport: Bool { self == .x64 || self == .msi }
     var title: String {
         switch self {
         case .x64: return L10n.text("Installateur x64")
@@ -211,19 +179,20 @@ enum ProgramImport {
     }
     static func relativeID(_ url: URL, documents: URL) -> String? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        for (folder, prefix) in [("Programs", ""), ("Windows", "@windows/")] {
+        for (folder, prefix) in [("Programs", ""), ("Windows", "@windows/"), ("Containers", "@container/")] {
             let root = documents.appendingPathComponent(folder).standardizedFileURL.resolvingSymlinksInPath().path + "/"
             if path.hasPrefix(root) { return prefix + path.dropFirst(root.count) }
         }
         return nil
     }
+    static func admissible(_ url: URL) -> Bool { isX64(url) || (url.pathExtension.lowercased() == "msi" && LauncherInstallerFormat.inspect(url) == .msi) }
     private static func inventory(_ source: URL) throws -> [Item] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         let values = try source.resourceValues(forKeys: Set(keys))
         guard values.isSymbolicLink != true else { throw LibraryFailure(L10n.text("Choisissez le dossier original, sans lien symbolique.")) }
         if values.isDirectory != true {
-            guard values.isRegularFile == true, source.pathExtension.lowercased() == "exe", isX64(source) else {
-                throw LibraryFailure(L10n.text("Choisissez un dossier complet ou un fichier Windows .exe 64 bits (x64). Les .msi, archives et programmes 32 bits ne sont pas importés par cet assistant."))
+            guard values.isRegularFile == true, admissible(source) else {
+                throw LibraryFailure(L10n.text("Choisissez un dossier complet, un exécutable x64 ou un installateur MSI. Décompressez les archives avant l’import."))
             }
             return [Item(url: source, relative: source.lastPathComponent, directory: false, size: Int64(values.fileSize ?? 0))]
         }
@@ -245,8 +214,8 @@ enum ProgramImport {
             items.append(Item(url: url, relative: String(canonical.dropFirst(prefix.count)), directory: v.isDirectory == true, size: Int64(v.fileSize ?? 0)))
         }
         if let enumerationError { throw enumerationError }
-        guard items.contains(where: { !$0.directory && $0.url.pathExtension.lowercased() == "exe" && isX64($0.url) }) else {
-            throw LibraryFailure(L10n.text("Aucun exécutable Windows x64 trouvé dans ce dossier. Mast iOS ne lance pas encore les programmes 32 bits."))
+        guard items.contains(where: { !$0.directory && admissible($0.url) }) else {
+            throw LibraryFailure(L10n.text("Aucun exécutable x64 ni installateur MSI trouvé dans ce dossier. Les exécutables 32 bits ne sont pas encore disponibles sur iOS."))
         }
         return items
     }
@@ -266,7 +235,7 @@ enum ProgramImport {
                              progress: @escaping @Sendable (ProgramImportProgress) -> Void) throws -> ProgramImportResult {
         let fm = FileManager.default
         let items = try inventory(source)
-        let executables = items.filter { !$0.directory && $0.url.pathExtension.lowercased() == "exe" && isX64($0.url) }
+        let executables = items.filter { !$0.directory && admissible($0.url) }
         if let first = executables.first, relativeID(first.url, documents: documents) != nil {
             return ProgramImportResult(entries: executables.compactMap { item in
                 relativeID(item.url, documents: documents).map { ImportedProgram(id: $0, name: item.url.lastPathComponent) }

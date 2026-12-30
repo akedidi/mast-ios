@@ -352,7 +352,7 @@ app() {
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Haptics.m -o "$out/app/Haptics.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/MiniPlayer.m -o "$out/app/MiniPlayer.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$IOS_SDK" -target arm64-apple-ios17.4 -O -parse-as-library -whole-module-optimization \
-      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/ProgramImportView.swift ios/app/LauncherViews.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
+      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/MastStoreCore.swift ios/app/StoreIntegration.swift ios/app/ProgramImportView.swift ios/app/LauncherViews.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -sdk "$IOS_SDK" -target arm64-apple-ios17.4 \
       -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
       -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,Library}.o "$out"/{libmast,runtime,libreaders}.a \
@@ -385,6 +385,7 @@ path.write_bytes(plistlib.dumps(info))
 PY
   fi
   cp -R ios/app/Localizations/*.lproj "$folder/"
+  cp -R ios/app/LauncherIcons "$folder/"
   cp -R "$out/Frameworks" "$folder/"
   if [ -f "$out/fsr4/libmast-fsr4.dylib" ] && [ -d "$out/fsr4/resources/MastFSR4" ]; then
     cp "$out/fsr4/libmast-fsr4.dylib" "$folder/Frameworks/"

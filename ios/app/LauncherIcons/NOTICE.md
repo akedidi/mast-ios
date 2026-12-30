@@ -1,0 +1,1 @@
+Launcher marks from Simple Icons v16 (https://github.com/simple-icons/simple-icons/tree/16.0.0), CC0-1.0. Logos are trademarks of their respective owners. White PNGs rendered from the bundled SVG originals at 192 × 192 for dark backgrounds. Used solely to identify the corresponding services.

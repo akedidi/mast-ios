@@ -512,3 +512,129 @@
 "Votre parcours" = "Votre parcours";
 
 "À ajouter" = "À ajouter";
+
+"Ajouter ou gérer une boutique" = "Ajouter ou gérer une boutique";
+
+"Ajouter un jeu" = "Ajouter un jeu";
+
+"Ajoutez un jeu installé ou classez ceux déjà présents dans Mast." = "Ajoutez un jeu installé ou classez ceux déjà présents dans Mast.";
+
+"Autres jeux" = "Autres jeux";
+
+"BIBLIOTHÈQUE" = "BIBLIOTHÈQUE";
+
+"BOUTIQUES" = "BOUTIQUES";
+
+"Ce classement organise les jeux déjà présents. Aucun fichier n’est déplacé." = "Ce classement organise les jeux déjà présents. Aucun fichier n’est déplacé.";
+
+"Changer la présentation des jeux" = "Changer la présentation des jeux";
+
+"Choisir dans Mast" = "Choisir dans Mast";
+
+"Classer dans une boutique" = "Classer dans une boutique";
+
+"Configurer" = "Configurer";
+
+"Essayez un autre nom." = "Essayez un autre nom.";
+
+"Fichier téléchargé" = "Fichier téléchargé";
+
+"Gérer {0}" = "Gérer {0}";
+
+"Installation et connexion" = "Installation et connexion";
+
+"Jeux et boutiques" = "Jeux et boutiques";
+
+"Jouer à {0}" = "Jouer à {0}";
+
+"Le classement de cette bibliothèque est local. La découverte automatique par manifestes et le démarrage des jeux via leur launcher ne sont pas encore portés de Mast macOS." = "Le classement de cette bibliothèque est local. La découverte automatique par manifestes et le démarrage des jeux via leur launcher ne sont pas encore portés de Mast macOS.";
+
+"Non installé" = "Non installé";
+
+"Organiser les jeux existants" = "Organiser les jeux existants";
+
+"Rechercher un jeu" = "Rechercher un jeu";
+
+"Tous les jeux" = "Tous les jeux";
+
+"Vos jeux prennent place ici" = "Vos jeux prennent place ici";
+
+"{0} jeux sur cet iPhone" = "{0} jeux sur cet iPhone";
+
+"État" = "État";
+
+"{0} jeu sur cet iPhone" = "{0} jeu sur cet iPhone";
+
+"Désactivée" = "Désactivée";
+
+"Activée · ×2" = "Activée · ×2";
+
+"Génération d’images" = "Génération d’images";
+
+"MetalFX ajoute une image intermédiaire. Les FPS rendus et affichés restent distincts ; cette option utilise aussi le GPU." = "MetalFX ajoute une image intermédiaire. Les FPS rendus et affichés restent distincts ; cette option utilise aussi le GPU.";
+
+"Chaque image affichée est rendue par le jeu. Aucune image intermédiaire n’est ajoutée." = "Chaque image affichée est rendue par le jeu. Aucune image intermédiaire n’est ajoutée.";
+
+"Indépendant du moteur FSR 4 ou MetalFX choisi ci-dessous. Nécessite les données de profondeur et de mouvement d’un jeu compatible." = "Indépendant du moteur FSR 4 ou MetalFX choisi ci-dessous. Nécessite les données de profondeur et de mouvement d’un jeu compatible.";
+
+"Pour une application, la résolution règle la lisibilité. La reconstruction et la génération d’images sont réservées aux jeux." = "Pour une application, la résolution règle la lisibilité. La reconstruction et la génération d’images sont réservées aux jeux.";
+
+"Aucun exécutable x64 ni installateur MSI trouvé dans ce dossier. Les exécutables 32 bits ne sont pas encore disponibles sur iOS." = "Aucun exécutable x64 ni installateur MSI trouvé dans ce dossier. Les exécutables 32 bits ne sont pas encore disponibles sur iOS.";
+
+"Boutique" = "Boutique";
+
+"Ce client ou programme est en 32 bits. Le moteur iOS ne peut pas encore l’exécuter." = "Ce client ou programme est en 32 bits. Le moteur iOS ne peut pas encore l’exécuter.";
+
+"Chaque environnement conserve ses installations, son registre et ses sauvegardes. Les données existantes ne sont pas déplacées." = "Chaque environnement conserve ses installations, son registre et ses sauvegardes. Les données existantes ne sont pas déplacées.";
+
+"Choisir un fichier .exe ou .msi" = "Choisir un fichier .exe ou .msi";
+
+"Choisissez l’exécutable de ce jeu dans ses réglages." = "Choisissez l’exécutable de ce jeu dans ses réglages.";
+
+"Choisissez un dossier complet, un exécutable x64 ou un installateur MSI. Décompressez les archives avant l’import." = "Choisissez un dossier complet, un exécutable x64 ou un installateur MSI. Décompressez les archives avant l’import.";
+
+"Client 32 bits détecté" = "Client 32 bits détecté";
+
+"Connectez-vous dans le client Epic Games. L’installateur MSI passe par Windows Installer de Mast ; certains composants peuvent rester incompatibles." = "Connectez-vous dans le client Epic Games. L’installateur MSI passe par Windows Installer de Mast ; certains composants peuvent rester incompatibles.";
+
+"Créer un environnement séparé" = "Créer un environnement séparé";
+
+"Détecté via {0}" = "Détecté via {0}";
+
+"Environnement" = "Environnement";
+
+"Environnement Windows" = "Environnement Windows";
+
+"Environnement existant" = "Environnement existant";
+
+"Identifiant d’environnement invalide." = "Identifiant d’environnement invalide.";
+
+"Importez un exécutable Windows x64 ou un MSI. Les MSI passent par Windows Installer de Mast ; leurs composants 32 bits peuvent rester incompatibles. Décompressez les archives dans Fichiers avant l’import." = "Importez un exécutable Windows x64 ou un MSI. Les MSI passent par Windows Installer de Mast ; leurs composants 32 bits peuvent rester incompatibles. Décompressez les archives dans Fichiers avant l’import.";
+
+"Installez {0} dans l’environnement de ce jeu avant de le lancer." = "Installez {0} dans l’environnement de ce jeu avant de le lancer.";
+
+"Lancer via le client de la boutique" = "Lancer via le client de la boutique";
+
+"Le dossier sort de Mast." = "Le dossier sort de Mast.";
+
+"Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés." = "Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés.";
+
+"Le programme à ouvrir est introuvable." = "Le programme à ouvrir est introuvable.";
+
+"Le service Windows Installer x64 de Mast est indisponible." = "Le service Windows Installer x64 de Mast est indisponible.";
+
+"Les MSI utilisent Windows Installer de Mast. Un environnement séparé conserve son propre registre et ses sauvegardes ; les raccourcis .lnk ne sont pas importés directement." = "Les MSI utilisent Windows Installer de Mast. Un environnement séparé conserve son propre registre et ses sauvegardes ; les raccourcis .lnk ne sont pas importés directement.";
+
+"Les arguments de lancement sont invalides." = "Les arguments de lancement sont invalides.";
+
+"Les jeux installés dans cet environnement apparaissent automatiquement. Vous pouvez aussi importer un dossier existant." = "Les jeux installés dans cet environnement apparaissent automatiquement. Vous pouvez aussi importer un dossier existant.";
+
+"Les manifestes Steam et Epic et le registre des autres boutiques sont lus par les mêmes composants que Mast d’origine. Les jeux utilisent leur client quand un protocole de lancement est disponible. La compatibilité du client lui-même dépend du moteur iOS." = "Les manifestes Steam et Epic et le registre des autres boutiques sont lus par les mêmes composants que Mast d’origine. Les jeux utilisent leur client quand un protocole de lancement est disponible. La compatibilité du client lui-même dépend du moteur iOS.";
+
+"Les programmes d’un même environnement partagent leurs composants Windows. Dans la gestion d’une boutique, choisissez son environnement ou créez-en un autre. L’environnement existant et ses sauvegardes sont conservés." = "Les programmes d’un même environnement partagent leurs composants Windows. Dans la gestion d’une boutique, choisissez son environnement ou créez-en un autre. L’environnement existant et ses sauvegardes sont conservés.";
+
+"L’environnement Windows est introuvable." = "L’environnement Windows est introuvable.";
+
+"L’installation de ce jeu est absente ou incomplète. Terminez-la dans son launcher." = "L’installation de ce jeu est absente ou incomplète. Terminez-la dans son launcher.";
+
+"MSI · Windows Installer de Mast" = "MSI · Windows Installer de Mast";

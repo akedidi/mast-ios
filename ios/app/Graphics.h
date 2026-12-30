@@ -12,6 +12,8 @@ extern "C" {
 void mast_graphics_update_screen(UIScreen *screen);
 void mast_graphics_display(mbi_display *display);
 NSDictionary *mast_graphics_capabilities(void);
+// Runtime-only policy; saved game choices survive switching the program's type.
+NSDictionary *mast_graphics_settings(NSDictionary *settings);
 NSString *mast_graphics_config(NSDictionary *settings, NSDictionary *capabilities);
 CAFrameRateRange mast_graphics_refresh_policy(NSDictionary *settings, NSDictionary *capabilities);
 int mast_graphics_link_rate(double timestamp, double targetTimestamp, int maximum, int fallback);

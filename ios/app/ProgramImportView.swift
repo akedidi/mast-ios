@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 struct ProgramImportView: View {
     @ObservedObject var model: ShellModel
     var preferredKind: ProgramKind? = nil
+    var preferredLauncher: IOSLauncher? = nil
+    var preferredEnvironment: String? = nil
     var showsLauncherCatalog = true
     @Environment(\.dismiss) private var dismiss
     @State private var picker = false
@@ -61,14 +63,14 @@ struct ProgramImportView: View {
                         Label(L10n.text("Applications, outils et jeux Windows"), systemImage: "macwindow.badge.plus").font(.headline)
                         Text(L10n.text("Pour une application portable, importez son dossier complet : l’exécutable, ses DLL et ses données restent ensemble."))
                         Button { folderPicker = true; picker = true } label: { Label(L10n.text("Choisir un dossier complet"), systemImage: "folder.badge.plus") }.accessibilityIdentifier("importProgramFolder")
-                        Button { folderPicker = false; picker = true } label: { Label(L10n.text("Choisir un fichier .exe"), systemImage: "doc.badge.plus") }.accessibilityIdentifier("importProgramEXE")
+                        Button { folderPicker = false; picker = true } label: { Label(L10n.text("Choisir un fichier .exe ou .msi"), systemImage: "doc.badge.plus") }.accessibilityIdentifier("importProgramEXE")
                     } footer: { Text(L10n.text("Un .exe seul convient à un logiciel autonome ou à un installateur autonome. Les installateurs dépendant d’autres fichiers doivent être importés avec leur dossier.")) }
                     Section(L10n.text("Déjà copié depuis Fichiers ?")) {
                         Text(L10n.text("Dossier : Sur mon iPhone → Mast iOS → Programs. Pour de gros logiciels, le partage de fichiers USB du Finder évite une nouvelle copie depuis le nuage."))
                         Button(L10n.text("Rechercher les programmes déjà présents")) { model.reloadGames(); dismiss() }
                     }
                     Section(L10n.text("Formats pris en charge")) {
-                        Text(L10n.text("Cet assistant accepte les exécutables Windows .exe x64. Décompressez les archives dans Fichiers avant de sélectionner leur dossier. Les .msi et les programmes 32 bits ne sont pas ouverts directement par cet assistant.")).font(.subheadline)
+                        Text(L10n.text("Importez un exécutable Windows x64 ou un MSI. Les MSI passent par Windows Installer de Mast ; leurs composants 32 bits peuvent rester incompatibles. Décompressez les archives dans Fichiers avant l’import.")).font(.subheadline)
                         Text(L10n.text("L’ajout à la bibliothèque ne garantit pas la compatibilité du logiciel avec le moteur Windows de Mast.")).font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -78,7 +80,7 @@ struct ProgramImportView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) {
                 Button(busy ? L10n.text("Annuler l’import") : L10n.text("Fermer")) { if busy { worker?.cancel() } else { dismiss() } }
             } }
-            .fileImporter(isPresented: $picker, allowedContentTypes: folderPicker ? [.folder] : [UTType(filenameExtension: "exe") ?? .data], allowsMultipleSelection: false) { outcome in
+            .fileImporter(isPresented: $picker, allowedContentTypes: folderPicker ? [.folder] : [UTType(filenameExtension: "exe") ?? .data, UTType(filenameExtension: "msi") ?? .data], allowsMultipleSelection: false) { outcome in
                 switch outcome {
                 case .success(let urls): if let url = urls.first { start(url) }
                 case .failure(let failure): error = failure.localizedDescription
@@ -117,6 +119,8 @@ struct ProgramImportView: View {
             var settings = GameSettings.load(entry.id)
             if selected.contains(entry.id) {
                 settings.hidden = false; settings.kind = kind.rawValue
+                if let preferredEnvironment { settings.windowsEnvironment = preferredEnvironment }
+                if kind == .game, let preferredLauncher { settings.launcherStore = preferredLauncher.rawValue }
                 settings.inputMode = kind == .game ? "relative" : "trackpad"
                 settings.touchControls = kind == .game
                 settings.showStatistics = kind == .game
@@ -141,7 +145,7 @@ struct ProgramGuideView: View {
                 }
                 Section(L10n.text("2. Installer, si nécessaire")) {
                     Text(L10n.text("Ouvrez l’installateur depuis la bibliothèque et suivez ses étapes. Les applications x64 placées dans Program Files, Program Files (x86) ou AppData/Local/Programs sont recherchées au retour dans Mast."))
-                    Text(L10n.text("MSI direct, raccourcis .lnk et environnements Windows séparés ne sont pas encore proposés dans cette interface.")).font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.text("Les MSI utilisent Windows Installer de Mast. Un environnement séparé conserve son propre registre et ses sauvegardes ; les raccourcis .lnk ne sont pas importés directement.")).font(.caption).foregroundStyle(.secondary)
                 }
                 Section(L10n.text("3. Travailler avec une application")) {
                     Text(L10n.text("Le mode Application démarre sans manette tactile. Utilisez le pavé tactile ou le toucher direct, un clic droit à deux doigts, le défilement à deux doigts et les raccourcis clavier de la barre du bas. Un clavier et une souris externes restent utilisables."))
@@ -150,7 +154,7 @@ struct ProgramGuideView: View {
                 Section(L10n.text("Vos documents")) {
                     Text(L10n.text("Les fichiers du programme importé restent dans Programs. Les documents enregistrés dans le lecteur C: de Windows sont dans Fichiers → Sur mon iPhone → Mast iOS → Windows. Le dossier utilisateur Windows est Users/User."))
                     Text(L10n.text("Enregistrez dans l’application avant de revenir à la bibliothèque. Masquer une entrée n’efface aucun fichier."))
-                    Text(L10n.text("Les programmes utilisent actuellement le même environnement Windows. Les composants ajoutés par un installateur peuvent donc concerner les autres programmes. Les environnements séparés par application sont prévus pour une prochaine étape.")).font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.text("Les programmes d’un même environnement partagent leurs composants Windows. Dans la gestion d’une boutique, choisissez son environnement ou créez-en un autre. L’environnement existant et ses sauvegardes sont conservés.")).font(.caption).foregroundStyle(.secondary)
                 }
                 Section(L10n.text("Compatibilité")) {
                     Text(L10n.text("Le moteur actuel cible Windows x64. L’interface s’adapte à la taille disponible ; les performances et les fonctions Windows prises en charge dépendent du logiciel, de l’iPhone et de la mémoire disponible. Les programmes 32 bits, certains moteurs graphiques, .NET et les vues web restent incomplets ou indisponibles."))

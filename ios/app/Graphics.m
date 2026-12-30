@@ -154,6 +154,7 @@ NSDictionary *mast_graphics_capabilities(void) {
     return caps;
 }
 void mast_graphics_begin(NSDictionary *settings) {
+    settings = mast_graphics_settings(settings);
     NSDictionary *caps = mast_graphics_capabilities();
     NSString *quality = settings[@"upscaleQuality"];
     if (![@[@"performance", @"balanced", @"quality"] containsObject:quality ?: @""]) quality = @"game";

@@ -32,6 +32,7 @@ typedef NSInteger UITextSpellCheckingType;
 #import "MiniPlayer.h"
 #import "LaunchDiagnostics.h"
 #import "Haptics.h"
+#include "FrameTiming.h"
 extern void *MastCreateLibraryController(void);
 static void frontend_apply(NSString *program);
 static void frontend_refresh_policy(void);
@@ -146,6 +147,8 @@ static NSString *active_program, *profile_note;
 static NSString *last_session_message;
 static NSDictionary *active_settings;
 static NSArray<NSString *> *launch_arguments;
+static NSString *launch_container_root;
+static NSDictionary *launch_request;
 static UIViewController *shell_controller;
 static CADisplayLink *graphics_display_link;
 static int host_link_observed_hz = 60;
@@ -159,18 +162,25 @@ static int is_program(const char *path) {
     close(f);
     return !memcmp(signature, "PE\0\0\x64\x86", 6);
 }
+#ifdef MAST_APPLE_SDK
+#import "StorePaths.h"
+#endif
 static void look_in(NSString *path, NSString *name, int deeper) {
     DIR *d = opendir(path.fileSystemRepresentation);
     if (!d) return;
     for (struct dirent *e; (e = readdir(d));) {
         NSString *part = e->d_name[0] == '.' ? nil : [NSString stringWithUTF8String:e->d_name];
-        if (!part) continue;
+        if (!part || [part isEqualToString:@"MastInstallers"]) continue;
         NSString *one = [path stringByAppendingPathComponent:part], *called = [name stringByAppendingPathComponent:part];
         struct stat about;
         if (lstat(one.fileSystemRepresentation, &about) || S_ISLNK(about.st_mode)) continue;
         size_t n = strlen(e->d_name);
         if (S_ISDIR(about.st_mode)) { if (deeper) look_in(one, called, deeper - 1); }
-        else if (n > 4 && !strcasecmp(e->d_name + n - 4, ".exe") && is_program(one.fileSystemRepresentation)) [programs addObject:called];
+        else if (n > 4 && ((!strcasecmp(e->d_name + n - 4, ".exe") && is_program(one.fileSystemRepresentation))
+#ifdef MAST_APPLE_SDK
+            || (!strcasecmp(e->d_name + n - 4, ".msi") && frontend_is_msi(one.fileSystemRepresentation))
+#endif
+            )) [programs addObject:called];
     }
     closedir(d);
 }
@@ -179,9 +189,13 @@ static void look(void) {
     look_in(folder, @"", 12);
 #ifdef MAST_APPLE_SDK
     NSString *windows = [folder.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Windows"];
-    for (NSString *name in @[@"Program Files", @"Program Files (x86)", @"Users/User/AppData/Local/Programs"]) {
-        look_in([windows stringByAppendingPathComponent:name], [@"@windows" stringByAppendingPathComponent:name], 10);
+    look_in(windows, @"@windows", 12);
+    NSString *containers = [folder.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Containers"];
+    for (NSString *identifier in [NSFileManager.defaultManager contentsOfDirectoryAtPath:containers error:nil]) {
+        NSString *root = frontend_container_root(identifier);
+        if (root && ![identifier isEqualToString:@"legacy"]) look_in(root, [@"@container" stringByAppendingPathComponent:identifier], 12);
     }
+    if (is_program(frontend_program_path(@"@system/msiexec.exe").fileSystemRepresentation)) [programs addObject:@"@system/msiexec.exe"];
 #endif
     [programs sortUsingComparator:^(NSString *a, NSString *b) {
         int order = strcasecmp(a.UTF8String, b.UTF8String);
@@ -200,7 +214,12 @@ static void *run(void *given) {
         int argumentCount = 0;
         const char *argumentValues[57] = {0};
 #ifdef MAST_APPLE_SDK
-        if ([program hasPrefix:@"@windows/"]) programPath = [[home stringByAppendingPathComponent:@"Documents/Windows"] stringByAppendingPathComponent:[program substringFromIndex:9]];
+        programPath = frontend_program_path(program);
+        NSString *containerPath = [launch_container_root copy] ?: [home stringByAppendingPathComponent:@"Documents/Windows"];
+        if (!programPath) {
+            dispatch_async(dispatch_get_main_queue(), ^{ last_session_message = @"Le programme à ouvrir est introuvable."; running = NO; show_menu(); });
+            return 0;
+        }
         NSArray<NSString *> *arguments = [launch_arguments copy] ?: @[];
         for (NSString *argument in arguments) if (argumentCount < 57) argumentValues[argumentCount++] = argument.UTF8String;
 #endif
@@ -232,7 +251,12 @@ static void *run(void *given) {
         if (repeat) { int asked = atoi(repeat); if (asked >= 1 && asked <= 3) repetitions = asked; }
 #endif
         for (int attempt = 0; attempt < repetitions; attempt++) {
-        error = mast_ios_run([home stringByAppendingPathComponent:@"Documents/Windows"].fileSystemRepresentation,
+        error = mast_ios_run(
+#ifdef MAST_APPLE_SDK
+                                 containerPath.fileSystemRepresentation,
+#else
+                                 [home stringByAppendingPathComponent:@"Documents/Windows"].fileSystemRepresentation,
+#endif
 #ifdef MAST_APPLE_SDK
                                  [bundle stringByAppendingPathComponent:@"MastResources"].fileSystemRepresentation,
 #else
@@ -244,6 +268,12 @@ static void *run(void *given) {
         if (error || status) break;
         }
         (void)completed;
+        // A bootstrapper can finish after handing its window to a client or a
+        // game in another Mast copy. Keep that session visible until its children
+        // have finished or the user stops the session through normal cleanup.
+        int observed_children = mast_ios_others();
+        (void)observed_children;
+        while (!error && mast_ios_others() > 0) usleep(50000);
 #ifdef MAST_APPLE_SDK
         mast_launch_end(launch_cancelled ? "cancelled" : "ended", status, error);
 #endif
@@ -253,7 +283,7 @@ static void *run(void *given) {
         NSDictionary *result = @{@"program": program, @"runtimeError": @(error), @"exitStatus": @(status), @"translated": @(translated),
                                  @"width": @(across), @"height": @(down), @"completed": @(completed), @"system": UIDevice.currentDevice.systemVersion,
                                  @"testToken": NSProcessInfo.processInfo.environment[@"MAST_IOS_TEST_TOKEN"] ?: @"",
-                                 @"finishedAt": @([NSDate.date timeIntervalSince1970])};
+                                 @"finishedAt": @([NSDate.date timeIntervalSince1970]), @"observedChildren": @(observed_children), @"container": containerPath.lastPathComponent ?: @""};
         NSData *json = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
         [json writeToFile:[home stringByAppendingPathComponent:@"Documents/last-run.json"] atomically:YES];
 #endif
@@ -330,6 +360,10 @@ static void changed(void) {
 typedef struct { uint64_t count; double time; } PresentedFrames;
 static PresentedFrames presented_frames;
 static pthread_mutex_t presented_lock = PTHREAD_MUTEX_INITIALIZER;
+// Test-only bounded capture. It never filters or changes live touch events.
+static BOOL benchmark_active;
+static double benchmark_began, benchmark_times[8192];
+static unsigned benchmark_count, benchmark_dropped;
 static PresentedFrames frame_sample(void) {
     pthread_mutex_lock(&presented_lock);
     PresentedFrames sample = presented_frames;
@@ -350,6 +384,10 @@ static PresentedFrames frame_sample(void) {
             pthread_mutex_lock(&presented_lock);
             presented_frames.count++;
             if (time > presented_frames.time) presented_frames.time = time;
+            if (benchmark_active && time >= benchmark_began) {
+                if (benchmark_count < 8192) benchmark_times[benchmark_count++] = time;
+                else benchmark_dropped++;
+            }
             pthread_mutex_unlock(&presented_lock);
         }];
     }
@@ -664,7 +702,9 @@ enum { REFRESHES = 60 };
             });
             return;
         }
-        [NSNotificationCenter.defaultCenter postNotificationName:@"MastShellTestAction" object:nil userInfo:@{@"action": name ?: @""}];
+        NSMutableDictionary *info = [@{@"action": name ?: @""} mutableCopy];
+        if ([name isEqualToString:@"launch-library"] && [command[@"program"] isKindOfClass:NSString.class]) info[@"program"] = command[@"program"];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"MastShellTestAction" object:nil userInfo:info];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), done);
     } else if ([action isEqualToString:@"launch"]) {
         [MastFrontend startGame:command[@"program"]]; done();
@@ -679,6 +719,10 @@ enum { REFRESHES = 60 };
         [MastFrontend axis:axis value:[command[@"value"] floatValue]];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [MastFrontend axis:axis value:0]; done(); });
     } else if ([action isEqualToString:@"benchmark"]) {
+        pthread_mutex_lock(&presented_lock);
+        BOOL busy = benchmark_active;
+        pthread_mutex_unlock(&presented_lock);
+        if (busy) { answer[@"error"] = @"A benchmark is already running"; done(); return; }
         double seconds = fmax(1.0, fmin(30.0, [command[@"seconds"] doubleValue]));
         int usage = [command[@"usage"] intValue];
         uint16_t character = (uint16_t)[command[@"character"] unsignedIntValue];
@@ -690,7 +734,12 @@ enum { REFRESHES = 60 };
                 [axes addObject:@[@(index), @(value)]];
         }
         PresentedFrames before = frame_sample();
+        NSDictionary *statisticsBefore = mast_statistics_snapshot();
+        NSDictionary *graphicsBefore = mast_graphics_snapshot();
         double begun = CACurrentMediaTime();
+        pthread_mutex_lock(&presented_lock);
+        benchmark_began = begun; benchmark_count = benchmark_dropped = 0; benchmark_active = YES;
+        pthread_mutex_unlock(&presented_lock);
         if (usage >= 4 && usage <= 0xe7) mast_ios_key(usage, 1, 0, character, 0);
         if (command[@"axis"]) [MastFrontend axis:[command[@"axis"] intValue] value:[command[@"value"] floatValue]];
         for (NSArray *pair in axes) [MastFrontend axis:[pair[0] intValue] value:[pair[1] floatValue]];
@@ -699,6 +748,37 @@ enum { REFRESHES = 60 };
             if (command[@"axis"]) [MastFrontend axis:[command[@"axis"] intValue] value:0];
             for (NSArray *pair in axes) [MastFrontend axis:[pair[0] intValue] value:0];
             PresentedFrames after = frame_sample();
+            double ended = CACurrentMediaTime();
+            pthread_mutex_lock(&presented_lock);
+            benchmark_active = NO;
+            MastFrameTiming timing = mast_frame_timing(benchmark_times, benchmark_count);
+            unsigned captured = benchmark_count, dropped = benchmark_dropped;
+            pthread_mutex_unlock(&presented_lock);
+            NSDictionary *statisticsAfter = mast_statistics_snapshot();
+            NSDictionary *graphicsAfter = mast_graphics_snapshot();
+            answer[@"statisticsBefore"] = statisticsBefore;
+            answer[@"statisticsAfter"] = statisticsAfter;
+            answer[@"graphicsBefore"] = graphicsBefore;
+            answer[@"graphicsAfter"] = graphicsAfter;
+            id cpuBefore = statisticsBefore[@"processCPUSeconds"], cpuAfter = statisticsAfter[@"processCPUSeconds"];
+            if ([cpuBefore isKindOfClass:NSNumber.class] && [cpuAfter isKindOfClass:NSNumber.class])
+                answer[@"cpuCoreEquivalents"] = @(fmax(0, [cpuAfter doubleValue] - [cpuBefore doubleValue]) / (ended - begun));
+            answer[@"frameTiming"] = @{@"intervals": @(timing.intervals), @"medianMs": @(timing.medianMs),
+                @"p95Ms": @(timing.p95Ms), @"p99Ms": @(timing.p99Ms), @"maximumMs": @(timing.maximumMs),
+                @"over33ms": @(timing.over33ms), @"over50ms": @(timing.over50ms), @"fps": @(timing.fps),
+                @"capturedPresentations": @(captured), @"droppedSamples": @(dropped), @"duplicateTimestamps": @(timing.duplicates)};
+            NSDictionary *fgBefore = graphicsBefore[@"frameGeneration"], *fgAfter = graphicsAfter[@"frameGeneration"];
+            double real = [fgAfter[@"realPresentedFrames"] doubleValue] - [fgBefore[@"realPresentedFrames"] doubleValue];
+            double generated = [fgAfter[@"generatedPresentedFrames"] doubleValue] - [fgBefore[@"generatedPresentedFrames"] doubleValue];
+            if (real > 0 && generated >= 0) {
+                answer[@"renderedFPS"] = @(real / (ended - begun));
+                answer[@"generatedFPS"] = @(generated / (ended - begun));
+                answer[@"renderedFPSSource"] = @"Presented temporal drawable tags";
+            } else if (![fgAfter[@"requested"] boolValue]) {
+                answer[@"renderedFPS"] = @(timing.fps);
+                answer[@"generatedFPS"] = @0;
+                answer[@"renderedFPSSource"] = @"Physical presentations, frame generation disabled";
+            }
             double elapsed = after.time - before.time;
             answer[@"presentedFrames"] = @(after.count - before.count);
             answer[@"presentedSeconds"] = @(elapsed);
@@ -930,7 +1010,7 @@ enum { WHO, PAD, AGAIN,
         running = YES;
 #ifdef MAST_APPLE_SDK
         launch_cancelled = NO;
-        active_program = programs[which];
+        active_program = launch_request[@"profile"] ?: programs[which];
         frontend_apply(active_program);
 #endif
         pthread_t thread;

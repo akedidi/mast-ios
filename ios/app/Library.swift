@@ -53,6 +53,9 @@ struct GameSettings: Codable, Equatable {
     var mappings: [String: Int] = [:]
     var kind = "application"
     var displayName = ""
+    var launcherStore: String? = nil
+    var windowsEnvironment: String? = nil
+    var launchThroughStore: Bool? = nil
     var hidden = false
     var inputMode = "trackpad"
     var pointerSensitivity = 1.0
@@ -87,6 +90,56 @@ struct GameSettings: Codable, Equatable {
 
 @MainActor final class ShellModel: ObservableObject {
     @Published var games: [LibraryGame] = []
+    @Published private(set) var storeSnapshot = IOSStoreSnapshot()
+    private var nativeGames: [LibraryGame] = []
+    private var discoveryTask: Task<Void, Never>?
+    var detectedGames: [String: IOSDetectedStoreGame] { Dictionary(storeSnapshot.games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
+    var windowsEnvironments: [IOSWindowsEnvironment] { IOSStorePaths.environments(in: documents) }
+    private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    private var resources: URL { Bundle.main.bundleURL.appendingPathComponent("MastResources") }
+    func store(of game: LibraryGame) -> String? { GameSettings.load(game.id).launcherStore ?? detectedGames[game.id]?.launcher.rawValue }
+    func environment(for launcher: IOSLauncher) -> String {
+        let key = "mast.launcher.environment." + launcher.rawValue
+        if let id = UserDefaults.standard.string(forKey: key), IOSStorePaths.root(id, documents: documents).map(Files.isFolder) == true { return id }
+        return storeSnapshot.clients.first(where: { $0.launcher == launcher })?.environment ?? "legacy"
+    }
+    func selectEnvironment(_ identifier: String, for launcher: IOSLauncher) {
+        guard windowsEnvironments.contains(where: { $0.id == identifier }) else { return }
+        UserDefaults.standard.set(identifier, forKey: "mast.launcher.environment." + launcher.rawValue)
+        objectWillChange.send()
+    }
+    @discardableResult func createEnvironment(for launcher: IOSLauncher) throws -> String {
+        let count = windowsEnvironments.filter { $0.launcher == launcher }.count
+        let env = try IOSStorePaths.create(name: launcher.name + (count > 0 ? " (\(count + 1))" : ""), launcher: launcher, documents: documents)
+        selectEnvironment(env.id, for: launcher); reloadGames(); return env.id
+    }
+    func prepareEnvironment(for launcher: IOSLauncher) throws -> String {
+        if let selected = UserDefaults.standard.string(forKey: "mast.launcher.environment." + launcher.rawValue), windowsEnvironments.contains(where: { $0.id == selected }) { return selected }
+        if let known = storeSnapshot.clients.first(where: { $0.launcher == launcher }) { selectEnvironment(known.environment, for: launcher); return known.environment }
+        if let known = windowsEnvironments.first(where: { $0.launcher == launcher }) { selectEnvironment(known.id, for: launcher); return known.id }
+        return try createEnvironment(for: launcher)
+    }
+    func detectedClients(for launcher: IOSLauncher) -> [LibraryGame] {
+        storeSnapshot.clients.filter { $0.launcher == launcher && $0.environment == environment(for: launcher) }.map { client in
+            games.first(where: { $0.id == client.programID }) ?? LibraryGame(id: client.programID, name: launcher.name, test: false, lastPlayed: 0, profile: false, kind: "application", hidden: false)
+        }
+    }
+    func clientIsExecutable(_ game: LibraryGame) -> Bool {
+        guard let file = IOSStorePaths.program(game.id, documents: documents, resources: resources) else { return false }
+        return ProgramImport.isX64(file)
+    }
+    private func applyStoreSnapshot() {
+        var merged = nativeGames
+        let recent = UserDefaults.standard.dictionary(forKey: "mast.lastPlayed") ?? [:]
+        for record in storeSnapshot.games {
+            var settings = GameSettings.load(record.id)
+            if settings.kind != ProgramKind.game.rawValue { settings.kind = ProgramKind.game.rawValue; settings.save(record.id) }
+            let game = LibraryGame(id: record.id, name: settings.displayName.isEmpty ? record.name : settings.displayName, test: false,
+                                   lastPlayed: (recent[record.id] as? NSNumber)?.doubleValue ?? 0, profile: false, kind: "game", hidden: settings.hidden)
+            if let index = merged.firstIndex(where: { $0.id == game.id }) { merged[index] = game } else { merged.append(game) }
+        }
+        games = merged
+    }
     @Published var running = false
     @Published var activeID = ""
     @Published var fps = 0.0
@@ -140,7 +193,17 @@ struct GameSettings: Codable, Equatable {
     func reloadGames() {
         guard let data = try? JSONSerialization.data(withJSONObject: MastFrontend.games()),
               let items = try? JSONDecoder().decode([LibraryGame].self, from: data) else { return }
-        games = items
+        nativeGames = items
+        applyStoreSnapshot()
+        discoveryTask?.cancel()
+        let documents = documents
+        discoveryTask = Task { @MainActor in
+            let scan = Task.detached(priority: .utility) { IOSStoreDiscovery.scan(documents: documents) }
+            let snapshot = await withTaskCancellationHandler { await scan.value } onCancel: { scan.cancel() }
+            guard !Task.isCancelled else { return }
+            storeSnapshot = snapshot
+            applyStoreSnapshot()
+        }
     }
     func refresh() {
         let state = MastFrontend.state()
@@ -180,12 +243,22 @@ struct GameSettings: Codable, Equatable {
             return
         }
         profile = .load(game.id)
-        do { _ = try LaunchArguments.parse(profile.launchArguments) }
-        catch { message = error.localizedDescription; return }
-        profile.save(game.id)
-        activeID = game.id
-        MastFrontend.startGame(game.id)
-        refresh()
+        do {
+            let arguments = try LaunchArguments.parse(profile.launchArguments)
+            let snapshot = IOSStoreDiscovery.scan(documents: documents)
+            let record = snapshot.games.first(where: { $0.id == game.id })
+            if game.programKind == .game { profile.kind = "game" }
+            let inferred = IOSStorePaths.program(game.id, documents: documents, resources: resources).map { IOSStorePaths.environment(of: $0, documents: documents) }
+            let plan = try IOSStoreLaunch.plan(profile: game.id, game: record, environment: profile.windowsEnvironment ?? inferred,
+                                               userArguments: arguments, throughClient: profile.launchThroughStore ?? true,
+                                               snapshot: snapshot, documents: documents, resources: resources)
+            profile.save(game.id)
+            activeID = game.id
+            guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment, arguments: plan.arguments) else {
+                message = L10n.text("Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés."); return
+            }
+            refresh()
+        } catch { message = error.localizedDescription }
     }
     func press(_ key: Int32) {
         MastFrontend.key(key, down: true)
@@ -293,6 +366,17 @@ struct MastShell: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("MastShellTestAction"))) { note in
             switch note.userInfo?["action"] as? String {
+            case "launch-library":
+                if let identifier = note.userInfo?["program"] as? String {
+                    model.reloadGames()
+                    Task { @MainActor in
+                        for _ in 0..<100 {
+                            if let game = model.games.first(where: { $0.id == identifier }) { model.launch(game); return }
+                            try? await Task.sleep(for: .milliseconds(50))
+                        }
+                        model.message = L10n.text("Le programme à ouvrir est introuvable.")
+                    }
+                }
             case "menu": model.openMenu()
             case "resume": model.resume()
             case "quit": model.stop()
@@ -783,7 +867,7 @@ struct GameSettingsView: View {
         }
         Section(L10n.text("Ce programme")) {
             TextField(L10n.text("Nom dans la bibliothèque"), text: $settings.displayName)
-            Picker(L10n.text("Type"), selection: $settings.kind) { ForEach(ProgramKind.allCases) { Text($0.title).tag($0.rawValue) } }
+            Picker(L10n.text("Type"), selection: $settings.kind) { ForEach(ProgramKind.allCases) { Text($0.title).tag($0.rawValue) } }.accessibilityIdentifier("program.kind")
             Text(game.id).font(.caption.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
             Text(L10n.text("Dossier de travail : celui de l’exécutable.")).font(.caption).foregroundStyle(.secondary)
             Toggle(L10n.text("Favori"), isOn: $settings.favorite)
@@ -796,6 +880,18 @@ struct GameSettingsView: View {
             Toggle(L10n.text("Mémoire Metal et GPU"), isOn: $settings.showGPU).disabled(!settings.showStatistics)
         }
         Section(L10n.text("Lancement")) {
+            if let detected = model.detectedGames[game.id] {
+                LabeledContent(L10n.text("Boutique"), value: detected.launcher.name)
+                LabeledContent(L10n.text("Environnement"), value: model.windowsEnvironments.first(where: { $0.id == detected.environment })?.name ?? detected.environment)
+                if detected.launcher.startArguments(detected.number) != nil {
+                    Toggle(L10n.text("Lancer via le client de la boutique"), isOn: Binding(get: { settings.launchThroughStore ?? true }, set: { settings.launchThroughStore = $0 }))
+                }
+                Text(L10n.format("Détecté via {0}", detected.metadata)).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Picker(L10n.text("Environnement Windows"), selection: Binding(get: { settings.windowsEnvironment ?? "legacy" }, set: { settings.windowsEnvironment = $0 })) {
+                    ForEach(model.windowsEnvironments) { environment in Text(environment.name).tag(environment.id) }
+                }
+            }
             TextField(L10n.text("Arguments facultatifs"), text: $settings.launchArguments, axis: .vertical).textInputAutocapitalization(.never).autocorrectionDisabled()
             if let error = argumentError { Text(error).font(.caption).foregroundStyle(.red) }
             Text(L10n.text("Séparez les arguments par des espaces. Entourez un chemin avec espaces de guillemets. Ils seront utilisés au prochain lancement.")).font(.caption).foregroundStyle(.secondary)
@@ -806,7 +902,7 @@ struct GameSettingsView: View {
         }
         Section(L10n.text("Profil automatique")) {
             Toggle(L10n.text("Appliquer le profil recommandé"), isOn: $settings.automaticProfile)
-            if game.profile {
+            if settings.programKind == .game && game.profile {
                 Label(L10n.text("Control · recette locale v1"), systemImage: "checkmark.seal.fill").foregroundStyle(accent)
                 Text(L10n.text("Mode portable, protections mémoire iOS préservées et réglages graphiques cohérents. Les exécutables du jeu ne sont pas modifiés.")).font(.caption).foregroundStyle(.secondary)
                 Button(L10n.text("Rétablir les réglages portables")) { settings.width = 960; settings.height = 540; settings.renderScale = 2.0 / 3.0; settings.graphicsPreset = "Handheld"; settings.upscaleQuality = "quality"; settings.fpsLimit = 0; settings.adaptiveRefresh = true; settings.rayTracing = false; settings.hdr = false; settings.automaticProfile = true }
@@ -819,6 +915,15 @@ struct GameSettingsView: View {
         }
     }
     @ViewBuilder var graphics: some View {
+        if settings.programKind == .game {
+            Section {
+                SettingsChoiceGrid(selection: $settings.frameGeneration, options: [SettingsChoice(false, L10n.text("Désactivée")), SettingsChoice(true, L10n.text("Activée · ×2"))], identifier: "graphics.frameGeneration", minimum: 125)
+                    .disabled(!supportsGraphics("frameGenerationIntegrated"))
+                Text(settings.frameGeneration ? L10n.text("MetalFX ajoute une image intermédiaire. Les FPS rendus et affichés restent distincts ; cette option utilise aussi le GPU.") : L10n.text("Chaque image affichée est rendue par le jeu. Aucune image intermédiaire n’est ajoutée."))
+                    .font(.caption).foregroundStyle(.secondary)
+            } header: { Text(L10n.text("Génération d’images")) } footer: {
+                Text(L10n.text("Indépendant du moteur FSR 4 ou MetalFX choisi ci-dessous. Nécessite les données de profondeur et de mouvement d’un jeu compatible."))
+            }
         Section {
             VStack(alignment: .leading, spacing: 16) {
                 Text(L10n.text("Reconstruction de l’image")).font(.subheadline.bold())
@@ -859,8 +964,6 @@ struct GameSettingsView: View {
             Text(L10n.text("La qualité de reconstruction ne change pas la limite de FPS."))
         }
         Section {
-            Toggle(L10n.text("Génération d’images MetalFX ×2"), isOn: $settings.frameGeneration)
-                .disabled(!supportsGraphics("frameGenerationIntegrated")).accessibilityIdentifier("graphics.frameGeneration")
             Text(L10n.text("Limite d’images")).font(.subheadline.weight(.semibold))
             SettingsChoiceGrid(selection: $settings.fpsLimit, options: [SettingsChoice(0, L10n.text("Sans limite")), SettingsChoice(30, "30 FPS"), SettingsChoice(40, "40 FPS"), SettingsChoice(60, "60 FPS"), SettingsChoice(120, "120 FPS")], identifier: "graphics.fps")
             Toggle(L10n.text("Rafraîchissement adaptatif · ProMotion"), isOn: $settings.adaptiveRefresh)
@@ -871,15 +974,24 @@ struct GameSettingsView: View {
                 Text(L10n.text("La limite concerne les FPS rendus, plafonnés à la moitié du rafraîchissement de l’écran. L’interpolation utilise du GPU et peut réduire les FPS rendus.")).font(.caption).foregroundStyle(.secondary)
             }
         } header: { Text(L10n.text("Fluidité")) } footer: { Text(L10n.text("Sans limite est le choix par défaut. La cadence maximale reste liée à l’écran, au jeu et à la génération d’images.")) }
+        }
         Section {
             LabeledContent(L10n.text("Résolution Windows"), value: "\(settings.width) × \(settings.height)")
             SettingsChoiceGrid(selection: Binding(get: { "\(settings.width)x\(settings.height)" }, set: { value in
                 let dimensions = value.split(separator: "x").compactMap { Int($0) }
                 if dimensions.count == 2 { settings.width = dimensions[0]; settings.height = dimensions[1] }
-            }), options: [SettingsChoice("640x480", "640 × 480"), SettingsChoice("800x450", "800 × 450"), SettingsChoice("800x600", "800 × 600"), SettingsChoice("1024x768", "1024 × 768"), SettingsChoice("768x1024", "768 × 1024"), SettingsChoice("960x540", "960 × 540"), SettingsChoice("1280x720", "1280 × 720"), SettingsChoice("1600x900", "1600 × 900"), SettingsChoice("1920x1080", "1920 × 1080")], identifier: "graphics.resolution", minimum: 110)
+            }), options: [SettingsChoice("640x360", "640 × 360"), SettingsChoice("640x480", "640 × 480"), SettingsChoice("800x450", "800 × 450"), SettingsChoice("800x600", "800 × 600"), SettingsChoice("1024x768", "1024 × 768"), SettingsChoice("768x1024", "768 × 1024"), SettingsChoice("960x540", "960 × 540"), SettingsChoice("1280x720", "1280 × 720"), SettingsChoice("1600x900", "1600 × 900"), SettingsChoice("1920x1080", "1920 × 1080")], identifier: "graphics.resolution", minimum: 110)
             Toggle(L10n.text("Sortie HDR"), isOn: $settings.hdr).disabled(!supportsGraphics("hdr"))
         } header: { Text(L10n.text("Affichage Mast")) } footer: { Text(L10n.text("L’image conserve ses proportions. Pour lire plus facilement une application, choisissez une résolution Windows plus basse. Les applications acceptent le portrait et le paysage.")) }
-        if game.profile {
+        if settings.programKind != .game {
+            Section {
+                Toggle(L10n.text("Rafraîchissement adaptatif · ProMotion"), isOn: $settings.adaptiveRefresh)
+                    .disabled(!supportsGraphics("adaptiveRefresh"))
+                Text(L10n.text("Pour une application, la résolution règle la lisibilité. La reconstruction et la génération d’images sont réservées aux jeux."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        if settings.programKind == .game && game.profile {
             Section {
                 DisclosureGroup(L10n.text("Détails du jeu")) {
                     Text(L10n.text("Préréglage")).font(.subheadline)
@@ -894,6 +1006,7 @@ struct GameSettingsView: View {
                 }
             } header: { Text(L10n.text("Moteur de Control")) } footer: { Text(L10n.text("Le profil automatique doit être activé. Ces réglages sont appliqués au prochain lancement. Le mode SDR sans ray tracing est celui validé sur le Duo.")) }
         }
+        if settings.programKind == .game {
         Section {
             DisclosureGroup(L10n.text("Options avancées")) {
                 upscalerChoice("MetalFX Spatial", "metalfx-spatial", "arrow.up.left.and.arrow.down.right", available: supportsGraphics("spatial"))
@@ -922,7 +1035,8 @@ struct GameSettingsView: View {
                 capability(L10n.text("Écran HDR"), available: supportsGraphics("hdr"))
             }
         } footer: { Text(L10n.text("Direct3D 11 et 12. Les fonctions incompatibles utilisent le rendu normal. Les options du moteur sont appliquées au prochain lancement.")) }
-        if model.running { Section { Label(L10n.text("Réglages graphiques : prochain lancement du jeu"), systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.secondary) } }
+        }
+        if model.running && settings.programKind == .game { Section { Label(L10n.text("Réglages graphiques : prochain lancement du jeu"), systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.secondary) } }
     }
     private func engineCard(_ title: String, subtitle: String, value: String, icon: String, available: Bool, selected: Bool) -> some View {
         Button {

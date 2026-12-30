@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <sys/resource.h>
 #import <objc/runtime.h>
 
 typedef struct { double from, to; } GPUInterval;
@@ -80,6 +81,8 @@ static int interval_order(const void *a, const void *b) {
     return x < y ? -1 : x > y;
 }
 NSDictionary *mast_statistics_snapshot(void) {
+    struct rusage cpu = {0};
+    BOOL hasCPU = getrusage(RUSAGE_SELF, &cpu) == 0;
     task_vm_info_data_t info = {0};
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
     BOOL memory = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &count) == KERN_SUCCESS;
@@ -106,6 +109,8 @@ NSDictionary *mast_statistics_snapshot(void) {
     }
     NSString *thermal = @[@"Normal", @"Tiède", @"Chaud", @"Limitation thermique"][(NSUInteger)NSProcessInfo.processInfo.thermalState];
     return @{@"memoryFootprintBytes": memory ? @(info.phys_footprint) : NSNull.null,
+             @"processCPUSeconds": hasCPU ? @(cpu.ru_utime.tv_sec + cpu.ru_utime.tv_usec / 1e6 + cpu.ru_stime.tv_sec + cpu.ru_stime.tv_usec / 1e6) : NSNull.null,
+             @"thermalLevel": @(NSProcessInfo.processInfo.thermalState), @"lowPowerMode": @(NSProcessInfo.processInfo.lowPowerModeEnabled),
              @"gpuObservedIntervals": @(recent), @"gpuObservationSaturated": @(lost_until > begin),
              @"memoryAvailableBytes": @(os_proc_available_memory()), @"metalAllocatedBytes": @(device.currentAllocatedSize),
              @"gpuName": device.name ?: @"GPU Apple", @"thermalState": thermal,
