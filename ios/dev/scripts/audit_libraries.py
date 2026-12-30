@@ -26,10 +26,14 @@ PORTS = {
     "gdiplus": ("gdiplus", "GDI+ via CoreGraphics/CoreText/ImageIO"),
     "services": ("services", "COM : WMI, BITS, Task Scheduler, voix ; couverture partielle"),
     "D3DMetal": (None, "Moteur Apple macOS absent ; Direct3D 11/12 couvert par Mullion, parité non établie"),
-    "DXVK": (None, "Moteur Vulkan absent ; Mullion couvre D3D 9–12, DirectDraw couvre la 2D ; D3D 3–8 manquant"),
-    "MetalCL": (None, "OpenCL absent"),
-    "MetalVulkan": (None, "Vulkan absent"),
+    "DXVK": (None, "DXVK/D7VK non embarqué ; D3D 3–8 reste non validé"),
+    "MetalCL": (None, "OpenCL non embarqué ; compilateur iOS requis"),
+    "MetalVulkan": (None, "Vulkan optionnel non embarqué"),
     "WineMetalGL": (None, "OpenGL / GLU absents"),
+}
+OPTIONAL_PORTS = {
+    "MetalVulkan": ("MetalVulkan", "MBI Vulkan iOS ; lecture de pixels native sur simulateur, Windows/appareil non validés"),
+    "MetalCL": ("MetalCL", "MBI OpenCL iOS ; compilation et exécution de noyaux à valider"),
 }
 
 
@@ -117,6 +121,8 @@ def main():
     for conf in sorted((mac / "Bridges").glob("*/bridge.conf")):
         name, source = conf.parent.name, config(conf)
         port, note = PORTS.get(name, (None, "Non classé"))
+        if name in OPTIONAL_PORTS and OPTIONAL_PORTS[name][0] in native:
+            port, note = OPTIONAL_PORTS[name]
         if name not in PORTS:
             issues.append(f"Unknown macOS bridge: {name}")
         target = native.get(port, {})
@@ -134,7 +140,7 @@ def main():
     bundled = {p.name for p in paths}
     for path in paths:
         info = macho(path)
-        info["path"] = str(path.relative_to(ROOT))
+        info["path"] = str(path.relative_to(MAST))
         if info.get("architecture") != "arm64" or info.get("platform") != 2:
             issues.append(f"Not an iOS device arm64 binary: {path.name}")
         for dep in info.get("dependencies", []):
@@ -177,7 +183,7 @@ def main():
                   versions=versions,
                   complete=complete, packagingPassed=not issues, issues=issues, bridges=bridges,
                   binaries=binaries, objectiveCClasses=classes, macOSLibraries=dependencies, missingDLLDeclarations=missing,
-                  notCovered=["Windows 32-bit", "Direct3D 3–8", "Schannel", "Named persisted keys", "Printing", ".NET", "Web views",
+                  notCovered=["Windows 32-bit", "Direct3D 3–8", "Schannel", "Named persisted keys", "Printing", ".NET execution on iOS", "Web views",
                               "Microphone", "Software MIDI instrument", "Video encoding", "GPU video decoding", "Generic USB/HID"],
                   lifecycle="New ddraw/drawing/gdiplus/services copies remain spent after exit until cleanup is implemented; four copies each")
     (folder / "audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")

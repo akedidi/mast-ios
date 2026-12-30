@@ -1,8 +1,35 @@
 diff --git a/mast-tests/dlss12.cpp b/mast-tests/dlss12.cpp
-index 987853ef..d78b9b8b 100644
+index 987853efdf29703364d9851c73dad0949ee5765f..c0f0a49fbd2096d5a04374d76c3101763a8f0a0a 100644
 --- a/mast-tests/dlss12.cpp
 +++ b/mast-tests/dlss12.cpp
-@@ -111,6 +111,15 @@ main(int argc, char **argv) {
+@@ -50,10 +50,15 @@ main(int argc, char **argv) {
+   Input inputs[] = {{"Color", DXGI_FORMAT_R8G8B8A8_UNORM, picture.color.data(), 4, 0, nullptr},
+                     {"Depth", DXGI_FORMAT_R32_FLOAT, picture.depth.data(), 4, 0, nullptr},
+                     {"MotionVectors", DXGI_FORMAT_R16G16_FLOAT, picture.motion.data(), 4, 0, nullptr}};
+-  constexpr UINT IN_PITCH = IN_WIDTH * 4, OUT_PITCH = OUT_WIDTH * 4; // multiples of 256
+-  constexpr UINT64 IN_SIZE = (IN_PITCH * IN_HEIGHT + 0xffff) & ~0xffffu;
++#ifdef MAST_NGX_DEFAULT_SIZE
++  constexpr UINT TEX_WIDTH = IN_WIDTH * 2, TEX_HEIGHT = IN_HEIGHT * 2;
++#else
++  constexpr UINT TEX_WIDTH = IN_WIDTH, TEX_HEIGHT = IN_HEIGHT;
++#endif
++  constexpr UINT IN_PITCH = TEX_WIDTH * 4, OUT_PITCH = OUT_WIDTH * 4; // multiples of 256
++  constexpr UINT64 IN_SIZE = (IN_PITCH * TEX_HEIGHT + 0xffff) & ~0xffffu;
+   for (auto &input : inputs)
+-    input.texture = resource(D3D12_HEAP_TYPE_DEFAULT, input.format, IN_WIDTH, IN_HEIGHT, D3D12_RESOURCE_FLAG_NONE, read);
++    input.texture = resource(D3D12_HEAP_TYPE_DEFAULT, input.format, TEX_WIDTH, TEX_HEIGHT, D3D12_RESOURCE_FLAG_NONE, read);
+   ID3D12Resource *output = resource(D3D12_HEAP_TYPE_DEFAULT, DXGI_FORMAT_R8G8B8A8_UNORM, OUT_WIDTH, OUT_HEIGHT,
+                                     D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+   ID3D12Resource *upload = resource(D3D12_HEAP_TYPE_UPLOAD, DXGI_FORMAT_UNKNOWN, IN_SIZE * 3 + OUT_PITCH * OUT_HEIGHT, 1,
+@@ -62,6 +67,7 @@ main(int argc, char **argv) {
+                                        D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+   uint8_t *memory = nullptr;
+   GOOD(upload->Map(0, nullptr, (void **)&memory));
++  memset(memory, 0, IN_SIZE * 3 + OUT_PITCH * OUT_HEIGHT);
+ 
+   ID3D12CommandAllocator *allocator = nullptr;
+   ID3D12GraphicsCommandList *list = nullptr;
+@@ -111,11 +117,21 @@ main(int argc, char **argv) {
    QueryPerformanceFrequency(&rate);
    QueryPerformanceCounter(&start);
    for (; window_open() && (!frames || frame < frames); frame++) {
@@ -17,8 +44,16 @@ index 987853ef..d78b9b8b 100644
 +#endif
      picture.draw(frame);
      for (UINT i = 0; i < 3; i++) {
-       memcpy(memory + IN_SIZE * i, inputs[i].data, IN_PITCH * IN_HEIGHT);
-@@ -148,6 +157,14 @@ main(int argc, char **argv) {
+-      memcpy(memory + IN_SIZE * i, inputs[i].data, IN_PITCH * IN_HEIGHT);
++      for (UINT y = 0; y < IN_HEIGHT; ++y)
++        memcpy(memory + IN_SIZE * i + y * IN_PITCH, (const uint8_t *)inputs[i].data + y * IN_WIDTH * 4, IN_WIDTH * 4);
+       change(inputs[i].texture, read, D3D12_RESOURCE_STATE_COPY_DEST);
+-      auto to = whole(inputs[i].texture), source = rows(upload, IN_SIZE * i, inputs[i].format, IN_WIDTH, IN_HEIGHT, IN_PITCH);
++      auto to = whole(inputs[i].texture), source = rows(upload, IN_SIZE * i, inputs[i].format, TEX_WIDTH, TEX_HEIGHT, IN_PITCH);
+       list->CopyTextureRegion(&to, 0, 0, 0, &source, nullptr);
+       change(inputs[i].texture, D3D12_RESOURCE_STATE_COPY_DEST, read);
+       core.parameters->Set(inputs[i].name, inputs[i].texture);
+@@ -148,6 +164,14 @@ main(int argc, char **argv) {
    GOOD(back_copy->Map(0, nullptr, &result));
    picture.check(result, OUT_PITCH);
    core.release();
@@ -33,8 +68,42 @@ index 987853ef..d78b9b8b 100644
    NGX((core.function<unsigned (*)(ID3D12Device *)>("Shutdown1")(device)));
    printf("dlss12: ok: %d frames in %.2f s\n", frame, double(end.QuadPart - start.QuadPart) / double(rate.QuadPart));
    return 0;
+diff --git a/mast-tests/ngx.h b/mast-tests/ngx.h
+index 41a8d8a9fcb831eef06069feedac671d839ee978..f8489fd5e9e265ebbb5ac17689e15428f657e644 100644
+--- a/mast-tests/ngx.h
++++ b/mast-tests/ngx.h
+@@ -45,6 +45,9 @@ template <typename Commands> struct Core {
+   std::string api;
+   NgxParameters *parameters = nullptr;
+   unsigned *feature = nullptr;
++#ifdef MAST_NGX_DEFAULT_SIZE
++  unsigned size_case = 0;
++#endif
+ 
+   Core(const char *api) : api(api) {
+     // the two names by which NVIDIA's library looks for it
+@@ -117,8 +120,19 @@ template <typename Commands> struct Core {
+     parameters->Set("Reset", first ? 1 : 0);
+     parameters->Set("MV.Scale.X", 1.0f);
+     parameters->Set("MV.Scale.Y", 1.0f);
++#ifdef MAST_NGX_DEFAULT_SIZE
++    // Exercise absent, zero and independently supplied axes, with oversized textures.
++    // All four forms describe the same useful 640x360 image.
++    if (first) size_case = 0;
++    if (size_case % 4 == 1 || size_case % 4 == 3)
++      parameters->Set("DLSS.Render.Subrect.Dimensions.Width", size_case % 4 == 3 ? IN_WIDTH : 0u);
++    if (size_case % 4 == 2 || size_case % 4 == 3)
++      parameters->Set("DLSS.Render.Subrect.Dimensions.Height", size_case % 4 == 2 ? IN_HEIGHT : 0u);
++    ++size_case;
++#else
+     parameters->Set("DLSS.Render.Subrect.Dimensions.Width", IN_WIDTH);
+     parameters->Set("DLSS.Render.Subrect.Dimensions.Height", IN_HEIGHT);
++#endif
+     parameters->Set("DLSS.Pre.Exposure", 1.0f);
+     using Evaluate = unsigned (*)(Commands *, const unsigned *, NgxParameters *, void *);
+     NGX(function<Evaluate>("EvaluateFeature")(commands, feature, parameters, nullptr));
 diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
-index 8077be4f..e5b88044 100644
+index 8077be4f686603a6ea9386a4b54bb6ec73c43113..e5b8804449af2e66a2e4d795320eeacb802bc942 100644
 --- a/src/d3d12/d3d12_command_queue.cpp
 +++ b/src/d3d12/d3d12_command_queue.cpp
 @@ -16,6 +16,10 @@
@@ -124,7 +193,7 @@ index 8077be4f..e5b88044 100644
      }
      scope.inflight->latency = latency;
 diff --git a/src/d3d12/d3d12_device.cpp b/src/d3d12/d3d12_device.cpp
-index b8192617..94d05b31 100644
+index b8192617c117527f114ea00cc1f278cac5442c70..94d05b318201913fa93297e213d58c0a823bf0a2 100644
 --- a/src/d3d12/d3d12_device.cpp
 +++ b/src/d3d12/d3d12_device.cpp
 @@ -525,7 +525,11 @@ public:
@@ -140,7 +209,7 @@ index b8192617..94d05b31 100644
      residency_.set = adapter_->GetMTLDevice().newResidencySet(0, err);
      if (!residency_.set) {
 diff --git a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
-index a2f00344..7280b4d6 100644
+index a2f0034412be50ca299276b0b99176b0a65f5154..7280b4d6e54f5eede8f74fce6f63fe78a27e6646 100644
 --- a/src/d3d12/d3d12_device.hpp
 +++ b/src/d3d12/d3d12_device.hpp
 @@ -190,7 +190,7 @@ public:
@@ -153,7 +222,7 @@ index a2f00344..7280b4d6 100644
    // true while the queue holds its work behind a Wait for a fence value no Signal has given yet: what it was given
    // completes only once the application signals it
 diff --git a/src/d3d12/d3d12_fence.cpp b/src/d3d12/d3d12_fence.cpp
-index 89ca945f..15690cef 100644
+index 89ca945f0400c09ddb5e4b5fb6abb68b7218d1fd..15690cefcfdb6b82517d3e068f8db8ebd288ba30 100644
 --- a/src/d3d12/d3d12_fence.cpp
 +++ b/src/d3d12/d3d12_fence.cpp
 @@ -27,6 +27,10 @@
@@ -220,7 +289,7 @@ index 89ca945f..15690cef 100644
  // a shared fence is not set back
  struct Completion : Reached, std::enable_shared_from_this<Completion> {
 diff --git a/src/d3d12/d3d12_heap.cpp b/src/d3d12/d3d12_heap.cpp
-index 57798418..14e7ec46 100644
+index 577984188d7d2ce175e540785cc37b0d6e8a16e3..14e7ec465edb71a021b97027e6870a8ff14bb425 100644
 --- a/src/d3d12/d3d12_heap.cpp
 +++ b/src/d3d12/d3d12_heap.cpp
 @@ -120,12 +120,27 @@ public:
@@ -261,7 +330,7 @@ index 57798418..14e7ec46 100644
 \ No newline at end of file
 +}; // namespace mullion
 diff --git a/src/d3d12/d3d12_recording_arena.hpp b/src/d3d12/d3d12_recording_arena.hpp
-index 2d6b0683..2eb6f1aa 100644
+index 2d6b0683c62110600959c3ee8da5846844f0f3dc..2eb6f1aa35fab4a56344bd305d197437aec8253d 100644
 --- a/src/d3d12/d3d12_recording_arena.hpp
 +++ b/src/d3d12/d3d12_recording_arena.hpp
 @@ -25,8 +25,15 @@ public:
@@ -281,21 +350,22 @@ index 2d6b0683..2eb6f1aa 100644
    void *base = nullptr;
  
 diff --git a/src/d3d12/d3d12_swapchain.cpp b/src/d3d12/d3d12_swapchain.cpp
-index 5833956e..e43accd6 100644
+index 5833956ecd45d39cadf6f571b3fd273da6cce93a..373ad3a50da2c175dbbd9b423342e671b12cf3dc 100644
 --- a/src/d3d12/d3d12_swapchain.cpp
 +++ b/src/d3d12/d3d12_swapchain.cpp
-@@ -40,6 +40,10 @@
+@@ -40,6 +40,11 @@
  #include <cfloat>
  #include <limits>
  
 +#ifdef MULLION_IOS
-+#include "../../../../ios/dev/ports/amd-fidelityfx/MastFrameGeneration.hpp"
++#include "../../../../../../ports/amd-fidelityfx/MastFrameGeneration.hpp"
++#include "mullion_framegen_pacing.hpp"
 +#endif
 +
  namespace mullion {
  
  class MTLD3D12SwapChain final : public SwapChain<MTLD3D12Device> {
-@@ -63,6 +67,13 @@ class MTLD3D12SwapChain final : public SwapChain<MTLD3D12Device> {
+@@ -63,6 +68,13 @@ class MTLD3D12SwapChain final : public SwapChain<MTLD3D12Device> {
  
    InternalCommandLibrary lib;
    Rc<AsyncPresenter> async_presenter_;
@@ -309,7 +379,7 @@ index 5833956e..e43accd6 100644
  
  public:
    MTLD3D12SwapChain(
-@@ -80,7 +91,11 @@ public:
+@@ -80,7 +92,11 @@ public:
  
      presenter =
          Rc(new Presenter(pDevice->GetMTLDevice(), layer_weak_, lib, scale_factor, desc_.SampleDesc.Count, hWnd));
@@ -322,7 +392,7 @@ index 5833956e..e43accd6 100644
        auto residency = [dev = Com<MTLD3D12Device>(device_.ptr())](WMT::Texture texture, bool add) {
          if (dev->UsesMetal4()) {
            if (add)
-@@ -368,6 +383,40 @@ public:
+@@ -368,6 +384,47 @@ public:
      auto *target = assigned ? presentation_queue_.ptr() : queue_.ptr();
      const auto sequence = assigned ? ++presentation_sequence_ : 0;
      HRESULT hr;
@@ -331,6 +401,7 @@ index 5833956e..e43accd6 100644
 +    // generated/real at half intervals. The extra reservation happens after submitting the generated frame,
 +    // so even a maximum latency of one cannot deadlock on an unsubmitted real-frame reservation.
 +    bool generated_shown = false;
++    double real_frame_duration = vsync_duration;
 +    const bool eligible_interpolation = ios_framegen_ && !assigned && !no_wait && !window_occluded;
 +    const bool queue_held = eligible_interpolation && queue_->HoldsWork();
 +    if (queue_held) mast::FrameGenerationQueueEvent(ios_deferred_framegen_);
@@ -340,11 +411,17 @@ index 5833956e..e43accd6 100644
 +    if (eligible_interpolation && (ios_deferred_framegen_ || !queue_held)) {
 +      auto *interpolated = ios_interpolator_.Generate(target, backbuffer.ptr());
 +      if (interpolated) {
++        // Preserve the pair's render period, even when it spans an odd number of refreshes.
++        const double raw_duration = !SyncInterval && !preferred_max_frame_rate ? 0 :
++            double(std::max(SyncInterval, 1u)) / IntervalRate();
++        const auto durations = PaceFrameGenerationPair(
++            raw_duration, screen_.pacingRate(!fullscreen_desc_.Windowed), preferred_max_frame_rate != 0);
++        real_frame_duration = durations.real;
 +        auto *resource = static_cast<MTLD3D12Resource *>(interpolated);
 +        auto generated_eye = resource->texture->createView(
 +            {resource->texture->pixelFormat(), WMTTextureType2D, 0, 1, 0, 1});
 +        hr = target->Present(this, presenter.ptr(), interpolated, generated_eye, latency_.ptr(),
-+                             vsync_duration * 0.5, dump_id_, presentation_count_, nullptr, {},
++                             durations.generated, dump_id_, presentation_count_, nullptr, {},
 +                             metalfx_scaler_.ptr(), upscaled_, false, PresentFlags, nullptr, true);
 +        if (FAILED(hr)) {
 +          ios_interpolator_.Submitted(target);
@@ -358,12 +435,12 @@ index 5833956e..e43accd6 100644
 +        }
 +      }
 +    }
-+    if (generated_shown) vsync_duration *= 0.5;
++    if (generated_shown) vsync_duration = real_frame_duration;
 +#endif
      if ((assigned && (FAILED(hr = assigned->queue->Signal(assigned->ready.ptr(), sequence)) ||
                        FAILED(hr = target->Wait(assigned->ready.ptr(), sequence)))) ||
          FAILED(hr = target->Present(
-@@ -375,10 +424,16 @@ public:
+@@ -375,10 +432,16 @@ public:
              presentation_count_, previous.ptr(), std::move(copies), metalfx_scaler_.ptr(), upscaled_, window_occluded,
              PresentFlags, async_presenter_.ptr()
          ))) {
@@ -381,7 +458,7 @@ index 5833956e..e43accd6 100644
      if (assigned && (FAILED(hr = target->Signal(present_finished_.ptr(), sequence)) ||
                       FAILED(hr = assigned->queue->Wait(present_finished_.ptr(), sequence))))
 diff --git a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
-index 6f8de439..becbeae7 100644
+index 6f8de4399ad8f69fe9f3e188e4ffdb7ad6ea8f28..becbeae7b47c1502de9843f078038e4c46eb0c11 100644
 --- a/src/d3d12/d3d12_texture.cpp
 +++ b/src/d3d12/d3d12_texture.cpp
 @@ -263,7 +263,12 @@ PopulateWMTTextureInfo(
@@ -399,7 +476,7 @@ index 6f8de439..becbeae7 100644
      CastableLayouts = (Format.Flag & MTL_DXGI_FORMAT_TYPELESS) && CastsAcrossLayouts(Desc.Format) != FormatCasts::None;
    if (!Castable.empty() && Plane == ~0u) {
 diff --git a/src/mast/mast_end.m b/src/mast/mast_end.m
-index 5a1b19aa..5370ab81 100644
+index 5a1b19aa3d1b2ae5e9d53c54c1e1bceffbd287f0..5370ab815afc911e6ade646681dd7bff92c04b67 100644
 --- a/src/mast/mast_end.m
 +++ b/src/mast/mast_end.m
 @@ -100,6 +100,14 @@
@@ -431,7 +508,7 @@ index 5a1b19aa..5370ab81 100644
        if (one->kind != MAST_RESIDENCY)
          continue;
 diff --git a/src/mast/mast_exports.cpp b/src/mast/mast_exports.cpp
-index e91dfecf..13098b07 100644
+index e91dfecf062a931e023a0d2f85dcd3c82ce25a40..13098b0751bc048b831ea5b068a71f154375bd82 100644
 --- a/src/mast/mast_exports.cpp
 +++ b/src/mast/mast_exports.cpp
 @@ -8,6 +8,9 @@
@@ -467,7 +544,7 @@ index e91dfecf..13098b07 100644
        {"nvapi64.dll", nvapi, std::size(nvapi), driver.c_str()},
        // its name in 32-bit programs
 diff --git a/src/mast/mast_view.m b/src/mast/mast_view.m
-index 01b5d588..d2c618ff 100644
+index 01b5d5887aededc9397a5060a235fe0c2424d4f9..d2c618ff68f1a709fa976bd03b72169cd0943f29 100644
 --- a/src/mast/mast_view.m
 +++ b/src/mast/mast_view.m
 @@ -29,6 +29,9 @@ @interface MastView : NSObject {
@@ -555,8 +632,41 @@ index 01b5d588..d2c618ff 100644
                             : MBI_COLOR_SRGB;
    config.tearing = !props.display_sync_enabled;
    config.drawable_count = 3;
+diff --git a/src/mullion/mullion_framegen_pacing.hpp b/src/mullion/mullion_framegen_pacing.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..8913150ac3b9df02bf15b17e889ef6582556bf72
+--- /dev/null
++++ b/src/mullion/mullion_framegen_pacing.hpp
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#pragma once
++#include "mullion_pacing.hpp"
++
++namespace mullion {
++struct FrameGenerationDurations {
++  double generated, real;
++};
++
++// Divide the unpaced render period, then quantize the pair as a whole. Dividing
++// an already-biased duration independently can add a refresh to both halves.
++// For an odd refresh count the real frame gets the extra slot: the two gaps
++// differ by at most one refresh and the requested render period is preserved.
++inline FrameGenerationDurations
++PaceFrameGenerationPair(double duration, double screen_rate, bool limit) {
++  if (!(duration > 0) || !std::isfinite(duration))
++    return {0, 0};
++  if (!IsPacingRate(screen_rate))
++    return {duration * 0.5, duration * 0.5};
++  const double ticks = duration * screen_rate;
++  if (!std::isfinite(ticks))
++    return {duration * 0.5, duration * 0.5};
++  const double total = std::max(2.0, limit ? std::ceil(ticks - 0.01) : std::floor(ticks + 0.01));
++  const double generated = std::floor(total * 0.5);
++  return {PacedRefreshes(generated, screen_rate), PacedRefreshes(total - generated, screen_rate)};
++}
++} // namespace mullion
 diff --git a/src/nvngx/nvngx.cpp b/src/nvngx/nvngx.cpp
-index fb991132..777542ba 100644
+index fb991132aaa3fa5daa465c9b3640693ab20467f0..4e6363988c43052a6f1a5fbea42bc220b8b372c4 100644
 --- a/src/nvngx/nvngx.cpp
 +++ b/src/nvngx/nvngx.cpp
 @@ -11,6 +11,9 @@
@@ -564,22 +674,42 @@ index fb991132..777542ba 100644
  #include <cmath>
  #include <cstring>
 +#ifdef MULLION_IOS
-+#include "../../../../ios/dev/ports/graphics/TemporalTelemetry.hpp"
++#include "../../../../../../ports/graphics/TemporalTelemetry.hpp"
 +#endif
  
  namespace mullion {
  #ifndef MULLION_NATIVE
-@@ -195,6 +198,9 @@ NVSDK_NGX_D3D11_EvaluateFeature(
+@@ -112,6 +115,8 @@ NVSDK_NGX_D3D11_CreateFeature(
+       return NVNGX_RESULT_INVALID_PARAMETER;
+     if (NVNGX_FAILED(parameters->Get(NVNGX_Parameter_OutHeight, &dlss->target_height)))
+       return NVNGX_RESULT_INVALID_PARAMETER;
++    if (!dlss->width || !dlss->height || !dlss->target_width || !dlss->target_height)
++      return NVNGX_RESULT_INVALID_PARAMETER;
+     if (NVNGX_FAILED(parameters->Get(NVNGX_Parameter_PerfQualityValue, &dlss->quality)))
+       dlss->quality = 0;
+     if (NVNGX_FAILED(parameters->Get(NVNGX_Parameter_DLSS_Feature_Create_Flags, &dlss->flag)))
+@@ -160,8 +165,8 @@ NVSDK_NGX_D3D11_EvaluateFeature(
+     uint32_t width = 0, height = 0;
+     parameters->Get(NVNGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, &width);
+     parameters->Get(NVNGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, &height);
+-    if (!width || !height)
+-      width = dlss->width, height = dlss->height;
++    if (!width) width = dlss->width;
++    if (!height) height = dlss->height;
+ 
+     MTL_TEMPORAL_UPSCALE_D3D11_DESC desc = {};
+     desc.InputContentWidth = width;
+@@ -195,6 +200,9 @@ NVSDK_NGX_D3D11_EvaluateFeature(
        desc.PreExposure = 1;
  
      pCtxExt->TemporalUpscale(&desc);
 +#ifdef MULLION_IOS
-+    mast_temporal_dispatch(2, 1, true, dlss->width, dlss->height, dlss->target_width, dlss->target_height);
++    mast_temporal_dispatch(2, 1, true, width, height, dlss->target_width, dlss->target_height);
 +#endif
  
      return NVNGX_RESULT_OK;
      break;
-@@ -458,4 +464,4 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason,
+@@ -458,4 +466,4 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason,
  }
  #endif
  
@@ -587,7 +717,7 @@ index fb991132..777542ba 100644
 \ No newline at end of file
 +}; // namespace mullion
 diff --git a/src/nvngx/nvngx_d3d12.cpp b/src/nvngx/nvngx_d3d12.cpp
-index 935e2dc4..32b0cacf 100644
+index 935e2dc4617d2b739ef676ca7bf338ce87213f53..8726bf478bf7dae4fb8adb491f7fb516a56068de 100644
 --- a/src/nvngx/nvngx_d3d12.cpp
 +++ b/src/nvngx/nvngx_d3d12.cpp
 @@ -16,6 +16,10 @@
@@ -595,8 +725,8 @@ index 935e2dc4..32b0cacf 100644
  #include <string>
  #include <vector>
 +#ifdef MULLION_IOS
-+#include "../../../../ios/dev/ports/graphics/TemporalTelemetry.hpp"
-+#include "../../../../ios/dev/ports/amd-fidelityfx/MastFrameGeneration.hpp"
++#include "../../../../../../ports/graphics/TemporalTelemetry.hpp"
++#include "../../../../../../ports/amd-fidelityfx/MastFrameGeneration.hpp"
 +#endif
  
  namespace mullion {
@@ -611,7 +741,7 @@ index 935e2dc4..32b0cacf 100644
    return result;
  }
  
-@@ -616,6 +623,9 @@ NVSDK_NGX_D3D12_EvaluateFeature(
+@@ -616,12 +623,18 @@ NVSDK_NGX_D3D12_EvaluateFeature(
      desc.MotionVector = GetResource(parameters, NVNGX_Parameter_MotionVectors);
      desc.ExposureTexture = GetResource(parameters, NVNGX_Parameter_ExposureTexture);
      if (!desc.Color || !desc.Output || !desc.Depth || !desc.MotionVector) {
@@ -621,14 +751,23 @@ index 935e2dc4..32b0cacf 100644
        ERR("NVSDK_NGX_D3D12_EvaluateFeature: DLSS without ", !desc.Color ? "color " : "", !desc.Output ? "output " : "",
            !desc.Depth ? "depth " : "", !desc.MotionVector ? "motion vectors" : "");
        return NVNGX_RESULT_INVALID_PARAMETER;
-@@ -641,7 +651,37 @@ NVSDK_NGX_D3D12_EvaluateFeature(
+     }
++    // NGX defaults to the feature render size, even when the allocated textures are larger.
+     desc.InputContentWidth = GetOr(parameters, NVNGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, 0u);
++    if (!desc.InputContentWidth) desc.InputContentWidth = dlss->width;
+     desc.InputContentHeight = GetOr(parameters, NVNGX_Parameter_DLSS_Render_Subrect_Dimensions_Height, 0u);
++    if (!desc.InputContentHeight) desc.InputContentHeight = dlss->height;
+     // where each input's content starts in its texture, the motion vectors' in their own pixels
+     desc.ColorOffsetX = GetOr(parameters, NVNGX_Parameter_DLSS_Input_Color_Subrect_Base_X, 0u);
+     desc.ColorOffsetY = GetOr(parameters, NVNGX_Parameter_DLSS_Input_Color_Subrect_Base_Y, 0u);
+@@ -641,7 +654,37 @@ NVSDK_NGX_D3D12_EvaluateFeature(
          parameters, *dlss, desc.MotionVectorScaleX, desc.MotionVectorScaleY, desc.JitterOffsetX, desc.JitterOffsetY,
          desc.PreExposure, desc.InReset
      );
 -    return FAILED(ext->TemporalUpscale(&desc, &dlss->upscaler)) ? NVNGX_RESULT_FAIL : NVNGX_RESULT_OK;
 +    HRESULT hr = ext->TemporalUpscale(&desc, &dlss->upscaler);
 +#ifdef MULLION_IOS
-+    mast_temporal_dispatch(3, 1, SUCCEEDED(hr), dlss->width, dlss->height, dlss->target_width, dlss->target_height);
++    mast_temporal_dispatch(3, 1, SUCCEEDED(hr), desc.InputContentWidth, desc.InputContentHeight, dlss->target_width, dlss->target_height);
 +    if (SUCCEEDED(hr)) {
 +      MTL_FRAME_INTERPOLATE_D3D12_DESC frame{};
 +      frame.Depth = desc.Depth; frame.MotionVector = desc.MotionVector;
@@ -660,7 +799,7 @@ index 935e2dc4..32b0cacf 100644
    }
    case NVNGX_FEATURE_RAYRECONSTRUCTION: {
      auto dlssd = static_cast<DLSSDFeature *>(common);
-@@ -701,6 +741,9 @@ NVSDK_NGX_D3D12_ReleaseFeature(unsigned int *handle) {
+@@ -701,6 +744,9 @@ NVSDK_NGX_D3D12_ReleaseFeature(unsigned int *handle) {
    if (!handle)
      return NVNGX_RESULT_INVALID_PARAMETER;
    auto common = static_cast<CommonFeature *>((void *)handle);
@@ -671,7 +810,7 @@ index 935e2dc4..32b0cacf 100644
    case NVNGX_FEATURE_SUPERSAMPLING:
    case NVNGX_FEATURE_RAYRECONSTRUCTION: {
 diff --git a/src/nvngx/nvngx_feature.hpp b/src/nvngx/nvngx_feature.hpp
-index 673effe3..5572aad8 100644
+index 673effe37cc3c154295e4d52e5d769162332136f..5572aad8b402448957f15e51de4ded1cddd71ea2 100644
 --- a/src/nvngx/nvngx_feature.hpp
 +++ b/src/nvngx/nvngx_feature.hpp
 @@ -38,6 +38,7 @@ struct DLSSFeature : CommonFeature {
@@ -683,7 +822,7 @@ index 673effe3..5572aad8 100644
  
  // DLSS Ray Reconstruction (D3D12), on MetalFX's temporal denoised scaler
 diff --git a/src/util/util_env.cpp b/src/util/util_env.cpp
-index cc424bca..fce28412 100644
+index cc424bca52f1e24e8303809a9f8de3790cfb469f..fce28412f9177fe09b0e5a238ede3976a3afe071 100644
 --- a/src/util/util_env.cpp
 +++ b/src/util/util_env.cpp
 @@ -14,6 +14,9 @@
@@ -697,7 +836,7 @@ index cc424bca..fce28412 100644
  #ifdef __linux__
  #include <unistd.h>
 diff --git a/src/winemetal/unix/bridge_internal.h b/src/winemetal/unix/bridge_internal.h
-index ce1c3cf3..d8ad6111 100644
+index ce1c3cf377923ae7199d29f121900f9cfb6406af..d8ad61118598cdf3b779659c74e5b7e4a0318e1f 100644
 --- a/src/winemetal/unix/bridge_internal.h
 +++ b/src/winemetal/unix/bridge_internal.h
 @@ -51,6 +51,9 @@ obj_handle_t renderCommandEncoder(
@@ -711,7 +850,7 @@ index ce1c3cf3..d8ad6111 100644
  NSString *resolve_cache_dir(NSString *path, bool path_is_file);
  
 diff --git a/src/winemetal/unix/metal_device.c b/src/winemetal/unix/metal_device.c
-index 76139fda..9ec03949 100644
+index 76139fdab2fe80a59c83e71bb74d02a7cd5470c2..9ec03949b2fc7fafd335bbe9db9c9101816044f2 100644
 --- a/src/winemetal/unix/metal_device.c
 +++ b/src/winemetal/unix/metal_device.c
 @@ -1,5 +1,8 @@
@@ -740,7 +879,7 @@ index 76139fda..9ec03949 100644
      [desc release];
      return ret;
 diff --git a/src/winemetal/unix/metal_encoders.c b/src/winemetal/unix/metal_encoders.c
-index 19a89fca..fa794ba9 100644
+index 19a89fcaa20d718228943e8ae6f5836e3802c2e4..fa794ba9e6a53db5e2175d1afbca7b2be8526017 100644
 --- a/src/winemetal/unix/metal_encoders.c
 +++ b/src/winemetal/unix/metal_encoders.c
 @@ -1312,6 +1312,15 @@ unix_MTL4CommandBuffer_present(obj_handle_t buffer, obj_handle_t drawable, doubl
@@ -760,7 +899,7 @@ index 19a89fca..fa794ba9 100644
   * buffer's fence), and the textures are made resident in the buffer's residency set */
  id
 diff --git a/src/winemetal/unix/metalfx.c b/src/winemetal/unix/metalfx.c
-index 4ad1348b..4e23b171 100644
+index 4ad1348b338ece9849e9b4b1c1bfcef9edf87dce..4e23b1715ca801ed7e7ab167419a2dc76d4ec814 100644
 --- a/src/winemetal/unix/metalfx.c
 +++ b/src/winemetal/unix/metalfx.c
 @@ -1,4 +1,6 @@
@@ -860,10 +999,37 @@ index 4ad1348b..4e23b171 100644
      frame_interpolator_content(interpolator, args);
      [interpolator encodeToCommandBuffer:scaling_commands(cmdbuf, metal4, textures, sizeof(textures) / sizeof(textures[0]))];
 diff --git a/src/winemetal/unix/window_display.c b/src/winemetal/unix/window_display.c
-index 8b125bd8..ab2c5066 100644
+index 8b125bd8ce053bd8c6b19297477ed41f964598fd..95fbf615fd9b72b20ddf8dc459556657a0585f34 100644
 --- a/src/winemetal/unix/window_display.c
 +++ b/src/winemetal/unix/window_display.c
-@@ -919,3 +919,19 @@ unix_WMTPresentStatistics_get(obj_handle_t statistics, struct WMTPresentStatisti
+@@ -759,6 +759,26 @@ unix_WMTGetScreenTiming(obj_handle_t view, struct WMTScreenTiming *timing) {
+   CGDirectDisplayID display_id = timing->display_id;
+   memset(timing, 0, sizeof(*timing));
+ 
++#ifdef MULLION_IOS
++  // AppKit's NSScreen shim has no screen on iOS. The host publishes its display-link
++  // cadence from the main thread; reading it must never synchronously call UIKit here.
++  typedef int (*DisplayRate)(void);
++  static DisplayRate display_rate;
++  static dispatch_once_t display_rate_once;
++  dispatch_once(&display_rate_once, ^{
++    display_rate = (DisplayRate)dlsym(RTLD_DEFAULT, "mast_graphics_display_rate");
++  });
++  const char *framegen = getenv("MAST_IOS_FRAMEGEN");
++  int rate = framegen && !strcmp(framegen, "1") && display_rate ? display_rate() : 0;
++  if (rate >= 24 && rate <= 240) {
++    timing->display_id = display_id ? display_id : 1;
++    timing->mode_refresh_rate = rate;
++    timing->minimum_refresh_interval = timing->maximum_refresh_interval = 1.0 / rate;
++    timing->now = CACurrentMediaTime();
++    return;
++  }
++#endif
++
+   // an application thread presents, and it has no autorelease pool
+   @autoreleasepool {
+ #ifdef MULLION_MAST
+@@ -919,3 +939,19 @@ unix_WMTPresentStatistics_get(obj_handle_t statistics, struct WMTPresentStatisti
    }
    out->now = CACurrentMediaTime();
  }
@@ -883,3 +1049,55 @@ index 8b125bd8..ab2c5066 100644
 +  }];
 +}
 +#endif
+diff --git a/tests/host/framegen_pacing.cpp b/tests/host/framegen_pacing.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..a1985f2a35b434fda08fe6aff9aef069836b1e35
+--- /dev/null
++++ b/tests/host/framegen_pacing.cpp
+@@ -0,0 +1,46 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#include "../../src/mullion/mullion_framegen_pacing.hpp"
++#include <array>
++#include <cassert>
++#include <cstdio>
++#include <limits>
++
++int main() {
++  unsigned checks = 0;
++  auto shown = [](double duration, double rate, double jitter) {
++    return std::max(1.0, std::ceil(duration * rate + jitter - 1e-9));
++  };
++  for (double rate : {24., 30., 40., 48., 50., 59.94, 60., 80., 90., 119.88, 120., 144., 165., 240.}) {
++    for (unsigned cap = 1; cap <= 240; cap++) {
++      for (unsigned sync = 1; sync <= 4; sync++) {
++        for (bool limit : {false, true}) {
++          const double duration = double(sync) / cap;
++          const auto pair = mullion::PaceFrameGenerationPair(duration, rate, limit);
++          const double ticks = std::max(2., limit ? std::ceil(duration * rate - 0.01) : std::floor(duration * rate + 0.01));
++          for (double jitter : {-0.4, 0., 0.4}) {
++            const double generated = shown(pair.generated, rate, jitter), real = shown(pair.real, rate, jitter);
++            assert(generated + real == ticks);
++            assert(std::abs(generated - real) <= 1);
++            assert(generated > 0 && real > 0);
++            checks += 3;
++          }
++        }
++      }
++    }
++  }
++  const auto pair = mullion::PaceFrameGenerationPair(1. / 40, 120, true);
++  const double old_half = mullion::PaceLimitToScreen(1. / 40, 120) * .5;
++  assert(shown(old_half, 120, 0) * 2 == 4); // regression: old path stretches three refreshes to four
++  assert(shown(pair.generated, 120, 0) + shown(pair.real, 120, 0) == 3);
++  checks += 2;
++  const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
++  for (double invalid : {0., -1., inf, nan}) {
++    const auto none = mullion::PaceFrameGenerationPair(invalid, 120, true);
++    assert(none.generated == 0 && none.real == 0); checks++;
++  }
++  for (double unknown : {0., -1., 22., inf, nan}) {
++    const auto half = mullion::PaceFrameGenerationPair(1. / 30, unknown, true);
++    assert(half.generated == 1. / 60 && half.real == 1. / 60); checks++;
++  }
++  printf("PASS: %u frame-generation pair checks; 40 rendered FPS on 120 Hz keeps 3 refreshes, not 4\n", checks);
++}

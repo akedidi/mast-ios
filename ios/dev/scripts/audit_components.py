@@ -105,10 +105,11 @@ def main():
     for item in engine_line.split():
         repository, branch, names = item.split(":", 2)
         for name in names.split(","):
-            target = "mullion" if name == "Mullion" else None
+            target = {"Mullion": "mullion", "MetalVulkan": "MetalVulkan", "MetalCL": "MetalCL"}.get(name)
+            installed = native.get(target, {}).get("library", [])
             row = dict(name=name, repository=repository, branch=branch, iOS=target,
-                       embedded=bool(target and (IOS / "Frameworks/libmullion.dylib").is_file()))
-            if target:
+                       embedded=bool(installed and (IOS / "Frameworks" / installed[0]).is_file()))
+            if name == "Mullion":
                 source = config(MAST / "src/mullion/src/mast/bridge.conf")
                 row["missingCurrentDLLDeclarations"] = sorted(set(map(str.lower, source.get("dll", []))) - set(map(str.lower, native.get(target, {}).get("dll", []))))
                 if row["missingCurrentDLLDeclarations"]:
@@ -153,7 +154,12 @@ def main():
         stubs = [name for name in stubs if name != "mast_locale"]
     if "cache-key.o" in members:
         stubs = [name for name in stubs if name not in ("mast_own_key", "mast_keychain_quiet")]
+    if "ios-changes.o" in members:
+        stubs = [name for name in stubs if name != "mast_changes"]
     replacements = {
+        "web.m": "NativeServices.m : WebKit et événements DOM, validation partielle",
+        "print.m": "NativeServices.m : sortie PDF et UI d’impression iOS, couverture partielle",
+        "changes.c": "ios/changes.c : notifications par échantillonnage, limites de charge et nettoyage par slot ; événements brefs entre deux relevés non garantis",
         "bridge-ui.m": "ios/layers.c et ios/desktop.c : surfaces et objets natifs adaptés",
         "entry.s": "ios/entry.c : exécution sur threads et remise à zéro, pas un processus macOS",
         "guest-space.s": "ios/memory.c : réservation de mémoire adaptée à iOS",
@@ -171,10 +177,10 @@ def main():
     }
     absent = {
         "addons.m": "gestion et installation automatiques des composants additionnels absentes de l’API iOS",
+        "changes.c": "mast_changes reste vide dans le build sans SDK Apple",
         "app.m": "intégration Finder et app-stub macOS non applicable à iOS",
         "bundles.m": "création d’apps macOS pour les programmes non transposée ; bibliothèque iOS distincte",
         "calls.c": "optimisations des appels Direct3D 11 désactivées par MAST_IOS dans host/calls.h",
-        "changes.c": "mast_changes vide : service hôte des notifications de fichiers non porté",
         "dock.m": "intégration Dock macOS absente",
         "events.c": "mast_events_start échoue ; API publique d’événements macOS non équivalente aux diagnostics locaux iOS",
         "locale.m": "mast_locale vide : pas de parité des services hôtes NLS macOS",
@@ -185,17 +191,18 @@ def main():
         "translations.c": "cache persistant du code traduit non porté ; MAST_TRANSLATIONS=/dev/null dans ios/entry.c",
         "tray.m": "zone de notification Windows vers la barre de menus macOS non portée",
         "voice.m": "passerelle d’accessibilité du contenu Windows vers VoiceOver macOS non portée ; distincte de l’accessibilité SwiftUI",
-        "web.m": "webviews hôtes Windows non portées",
     }
     host_units = []
     for path in sorted((MAST / "host").iterdir()):
         if path.suffix not in (".c", ".m", ".s"):
             continue
-        if path.name == "locale.m" and "locale.o" in members:
+        if path.name == "changes.c" and "ios-changes.o" in members:
+            status, note = "adapted-partial", replacements[path.name]
+        elif path.name == "locale.m" and "locale.o" in members:
             status, note = "adapted-partial", "Foundation : région, langues et faits NLS ; dispositions Carbon non portées, repli clavier existant"
         elif path.stem + ".o" in members:
             status, note = "shared", "Unité commune compilée dans libmast.a avec adaptations iOS ; présence ne signifie pas parité fonctionnelle"
-        elif path.name in replacements:
+        elif path.name in replacements and path.name != "changes.c":
             status, note = "adapted-partial", replacements[path.name]
         elif path.name in absent:
             status, note = "not-ported-or-mac-specific", absent[path.name]
@@ -262,18 +269,20 @@ def main():
         mac_library_inventory.append(dict(path=str(relative), component=category))
     gaps = []
     if not libraries["complete"]:
-        gaps.append("5 moteurs macOS non portés : OpenGL/GLU, Vulkan, OpenCL et voies alternatives D3DMetal/DXVK ; Direct3D 3–8 absent")
+        missing_bridges = [entry["macOS"] for entry in libraries["bridges"] if not entry["embedded"]]
+        gaps.append("Ponts du paquet macOS absents : " + ", ".join(missing_bridges))
     if stubs:
-        gaps.append(f"{len(stubs)} définitions NO/FAILS actives dans ios/stubs.c, incluant impression, TLS Schannel, notifications, ARM/ARM64EC et fonctions d’intégration macOS")
+        gaps.append(f"{len(stubs)} définitions NO/FAILS actives dans ios/stubs.c, dont Schannel, ARM/ARM64EC et fonctions d’intégration macOS")
     if public_api["absentFromIOSStaticArchive"]:
         gaps.append(f"{len(public_api['absentFromIOSStaticArchive'])} fonctions de l’API publique macOS absentes de l’archive iOS, et des symboles présents mais vides")
     if omitted:
         gaps.append("Ressources macOS non embarquées : " + ", ".join(omitted) + " ; le profil Control local ne remplace pas le catalogue général")
     if mac_system["missing"]:
         gaps.append(f"{len(mac_system['missing'])} fichiers système du paquet macOS absents : {mac_system['missingGroups']}")
-    gaps += ["Optimisations d’appels Direct3D 11 et cache persistant du code traduit désactivés/non portés",
+    gaps += ["Optimisations d’appels Direct3D 11 absentes ; cache persistant iOS expérimental et désactivé par défaut",
              "Webviews, accessibilité du contenu Windows et sélecteurs natifs de fichiers Windows non transposés intégralement"]
     gaps += ["Windows x86 32 bits, ARM64 et ARM64EC non pris en charge par le lanceur iOS",
+             "Notifications de fichiers iOS par échantillonnage : changements brefs non garantis, limites de charge, validation complète dans un programme Windows sur appareil non établie",
              "Mono et SDL Windows : présence de l’image distincte d’une validation d’exécution sur iOS ; dispositions clavier Carbon non portées",
              "Microphone, synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets/absents",
              "GStreamer/plugins et gestion macOS des composants additionnels remplacés partiellement ou absents",

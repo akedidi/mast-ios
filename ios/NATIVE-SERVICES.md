@@ -97,3 +97,13 @@ same probes rerun unchanged before claiming full Windows acceptance.
 Physical VoiceOver interaction, AirPrint output and user-driven document
 selection remain unvalidated. The diagnostic's native accessibility action
 and picker delegate cancellation are automated test actions.
+
+## Directory notifications on main
+
+The Apple SDK build uses the bounded snapshot backend from the iOS component
+parity branch. It polls each watch at most once every 200 ms, with up to 64
+watches per runtime copy and 8,192 entries per layer, visible snapshot and
+notification queue. It reports lost events on an overrun. Changes that begin
+and end between polls can be missed. Monotonic handles and cleanup after guest
+threads exit prevent a stale watch from surviving into the next session.
+Use `ios/dev/scripts/test_ios_file_changes.py` for the host and simulator probes.

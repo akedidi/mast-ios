@@ -3,9 +3,9 @@
 from pathlib import Path
 import re
 
-ROOT = Path(__file__).resolve().parents[1]
-original = (ROOT / "upstream/mast/app/Sources/MastKit/Launchers.swift").read_text()
-ios = (ROOT / "upstream/mast/ios/app/MastStoreCore.swift").read_text()
+from project_paths import MAST
+original = (MAST / "app/Sources/MastKit/Launchers.swift").read_text()
+ios = (MAST / "ios/app/MastStoreCore.swift").read_text()
 
 def cases(source):
     return re.search(r"case steam, [^\n]+", source)[0]

@@ -1,6 +1,6 @@
 # Mast iOS development preview
 
-**0.1.0-ios-beta.1** — source preview on the `ios` branch of [akedidi/mast-ios](https://github.com/akedidi/mast-ios), a fork of [metalsharp/mast](https://github.com/metalsharp/mast). Pins: [sources.json](sources.json). Results and limits: [VALIDATION.md](VALIDATION.md).
+**0.1.0-ios-beta.1** — development sources on the `main` branch of [akedidi/mast-ios](https://github.com/akedidi/mast-ios), a fork of [metalsharp/mast](https://github.com/metalsharp/mast). Pins: [sources.json](sources.json). Results and limits: [VALIDATION.md](VALIDATION.md).
 
 The quick Rust-generated core is for local experiments only. A distributable runtime requires a Rattle build, full validation and the applicable licences. No IPA, signing identity, provisioning profile, SDK, game or private device report is distributed here.
 
@@ -17,7 +17,8 @@ Run these commands from `ios/dev`, after cloning with `--recurse-submodules`:
 ```sh
 rustup target add aarch64-apple-ios
 python3 scripts/prepare_dev.py --download --mullion
-python3 scripts/build_ios.py --llvm /path/to/llvm/bin
+python3 ../tools/resources.py --download
+python3 scripts/build_ios.py --parts readers host resources copies --llvm /path/to/llvm/bin
 python3 scripts/build_ios.py --skip-core --parts input audio net ddraw drawing gdiplus services --llvm /path/to/llvm/bin
 ```
 
@@ -33,7 +34,17 @@ python3 scripts/build_media.py --llvm /path/to/llvm/bin
 python3 scripts/build_ios.py --skip-core --parts app --llvm /path/to/llvm/bin
 ```
 
+To add the Vulkan bridge, follow [the iOS graphics instructions](../GRAPHICS.md) before assembling the app.
+
 The media bridge is needed by Control. The app is assembled in the repository's `build/ios/Payload/Mast.app`. Complete the needed bridges before launching it.
+
+## Local framework
+
+After building the app, run `python3 scripts/package_framework.py` from this
+directory. It produces the arm64 iOS XCFramework, the matching bridge and
+Windows support resources, a development IPA and a guide under `artifacts/`.
+The SDK build links the native UIKit services through the public
+`NativeServices.h` header. These are local development outputs.
 
 ## Optional FSR4 resources
 
@@ -89,6 +100,9 @@ This Mac-assisted workflow is the documented development route. No standalone, M
 ## Tests
 
 ```sh
+python3 scripts/check_launcher_catalog.py
+python3 scripts/test_ios_file_changes.py
+python3 scripts/test_framegen_pacing.py
 python3 scripts/check_localization.py
 python3 scripts/test_adaptive_ui.py
 xcrun clang -Wall -Wextra -Werror -I ../app ../app/FrontendPad.c tests/ios_frontend_pad.c -o /tmp/mast-pad-checks

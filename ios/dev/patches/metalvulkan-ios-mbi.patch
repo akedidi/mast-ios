@@ -1,0 +1,344 @@
+diff --git a/dxvk/meson.build b/dxvk/meson.build
+index 9814a312..dfc55b7c 100644
+--- a/dxvk/meson.build
++++ b/dxvk/meson.build
+@@ -53,6 +53,9 @@ dep_displayinfo = dependency('libdisplay-info',
+   default_options:  ['default_library=static', 'pnp-ids=auto', 'tools=disabled'])
+ 
+ mast_include = get_option('mast_include')
++if get_option('mast_legacy')
++  add_project_arguments('-DDXVK_MAST_LEGACY=1', language: ['c', 'cpp'])
++endif
+ 
+ if platform == 'windows'
+   dxvk_so_version = {'name_prefix': ''}
+diff --git a/dxvk/meson_options.txt b/dxvk/meson_options.txt
+index e92c91af..169ebcd6 100644
+--- a/dxvk/meson_options.txt
++++ b/dxvk/meson_options.txt
+@@ -14,3 +14,6 @@ option('mast_include', type : 'string', value : '', description: 'The folder wit
+ option('mast_nvapi',   type : 'string', value : '', description: 'The folder of NVIDIA\'s NVAPI headers, for Mast\'s bridge')
+ option('mast_vkd3d',   type : 'string', value : '', description: 'The folder in which VKD3D-Proton is built, for Mast\'s bridge')
+ option('mast_vkd3d_source', type : 'string', value : '', description: 'VKD3D-Proton\'s source, for Mast\'s bridge')
++
++option('mast_legacy', type : 'boolean', value : false, description: 'Build only Mast DirectDraw/Direct3D 3-9 without VKD3D or NGX')
++option('mast_ios_lifecycle', type : 'string', value : '', description: 'Mast ios/ends.c for an iOS bridge build')
+diff --git a/dxvk/src/d3d8/d3d8_interface.cpp b/dxvk/src/d3d8/d3d8_interface.cpp
+index c11a2f14..4e87a746 100644
+--- a/dxvk/src/d3d8/d3d8_interface.cpp
++++ b/dxvk/src/d3d8/d3d8_interface.cpp
+@@ -9,6 +9,8 @@ namespace dxvk {
+ 
+   D3D8Interface::D3D8Interface()
+     : m_d3d9(d3d9::Direct3DCreate9(D3D_SDK_VERSION)) {
++    if (!m_d3d9)
++      throw DxvkError("D3D8Interface: No compatible D3D9 adapter is available.");
+     // Get the bridge interface to D3D9.
+     if (unlikely(FAILED(m_d3d9->QueryInterface(__uuidof(IDxvkLegacyD3DInterfaceBridge), reinterpret_cast<void**>(&m_bridge))))) {
+       throw DxvkError("D3D8Interface: ERROR! Failed to get D3D9 Bridge. d3d9.dll might not be DXVK!");
+diff --git a/dxvk/src/mast/mast_bridge.cpp b/dxvk/src/mast/mast_bridge.cpp
+index 8f463e0f..cdbcd4d6 100644
+--- a/dxvk/src/mast/mast_bridge.cpp
++++ b/dxvk/src/mast/mast_bridge.cpp
+@@ -22,8 +22,11 @@ ProcessAttach(const mbi_host *given) {
+     Logger::err(str::format(interface_name, "::", method, " is said to be at ", expected, " of the vtable and is at ",
+                             found));
+   };
+-  if (MisplacedMethodsD3D(tell) + MisplacedMethodsD3D8(tell) + MisplacedMethodsDDraw(tell) +
+-          MisplacedMethodsD3D12(tell))
++  int misplaced = MisplacedMethodsD3D(tell) + MisplacedMethodsD3D8(tell) + MisplacedMethodsDDraw(tell);
++#ifndef DXVK_MAST_LEGACY
++  misplaced += MisplacedMethodsD3D12(tell);
++#endif
++  if (misplaced)
+     return MBI_FAILED;
+   // at once: without it Mast tries the next bridge, and it moves Metal's cache, which must be before there is a device
+   return vulkanLibrary() ? MBI_OK : MBI_FAILED;
+diff --git a/dxvk/src/mast/mast_exports.cpp b/dxvk/src/mast/mast_exports.cpp
+index 30698eb5..2b35437b 100644
+--- a/dxvk/src/mast/mast_exports.cpp
++++ b/dxvk/src/mast/mast_exports.cpp
+@@ -13,6 +13,7 @@ std::span<const mbi_module>
+ Modules() {
+ #define EXPORT(name, ...) exported<WaysOf<#name>::type>(#name, name __VA_OPT__(, ) __VA_ARGS__)
+ #define NAMED(name) exported(#name, mast_##name)
++#ifndef DXVK_MAST_LEGACY
+   static const mbi_export dxgi[] = {
+       EXPORT(CreateDXGIFactory, 9),
+       EXPORT(CreateDXGIFactory1, 10),
+@@ -31,6 +32,7 @@ Modules() {
+       EXPORT(D3D10CoreGetVersion),
+       EXPORT(D3D10CoreRegisterLayers),
+   };
++#endif
+   static const mbi_export d3d9[] = {
+       {nullptr, reinterpret_cast<void *>(Direct3D9ForceHybridEnumeration), "vI", nullptr, 16},
+       EXPORT(Direct3DCreate9On12, 20),
+@@ -54,6 +56,7 @@ Modules() {
+       EXPORT(Direct3DCreate9, 37),
+       EXPORT(Direct3DCreate9Ex, 38),
+   };
++#ifndef DXVK_MAST_LEGACY
+ #define D3D10_COMMON                                                                                                   \
+   NAMED(D3D10CompileEffectFromMemory), NAMED(D3D10CompileShader), EXPORT(D3D10CreateBlob), EXPORT(D3D10CreateDevice),  \
+       EXPORT(D3D10CreateDeviceAndSwapChain), NAMED(D3D10CreateEffectFromMemory),                                       \
+@@ -76,15 +79,20 @@ Modules() {
+     all.insert(all.end(), second.begin(), second.end());
+     return all;
+   }();
++#endif
+   static const auto d3d8 = ExportsD3D8();
+   static const auto ddraw = ExportsDDraw();
++#ifndef DXVK_MAST_LEGACY
+   static const auto d3d12 = ExportsD3D12();
++#endif
+ 
+ #define MODULE(name) {#name ".dll", name, std::size(name), "10.0.17763.1"}
+   static const mbi_module modules[] = {
+       {"ddraw.dll", ddraw.data(), ddraw.size(), "10.0.17763.1"},
+       {"d3d8.dll", d3d8.data(), d3d8.size(), "10.0.17763.1"},
+-      MODULE(d3d9), MODULE(d3d10), MODULE(d3d10_1), MODULE(d3d10core), MODULE(d3d11), MODULE(dxgi),
++      MODULE(d3d9),
++#ifndef DXVK_MAST_LEGACY
++      MODULE(d3d10), MODULE(d3d10_1), MODULE(d3d10core), MODULE(d3d11), MODULE(dxgi),
+       {"d3d12.dll", d3d12.data(), d3d12.size(), "10.0.17763.1"},
+       {"nvapi64.dll", nvapi, std::size(nvapi), kDriverText},
+       // its name in 32-bit programs
+@@ -92,6 +100,7 @@ Modules() {
+       // the names by which NVIDIA's NGX library loads its core
+       {"nvngx.dll", ngx.data(), ngx.size(), kDriverText},
+       {"_nvngx.dll", ngx.data(), ngx.size(), kDriverText},
++#endif
+   };
+   return modules;
+ }
+@@ -110,14 +119,21 @@ merged(std::initializer_list<std::span<const T>> tables) {
+ 
+ std::span<const mbi_structure>
+ Structures() {
+-  static const auto all = merged<mbi_structure>({StructuresD3D(), StructuresD3D8(), StructuresDDraw(), StructuresD3D12()});
++  static const auto all = merged<mbi_structure>({StructuresD3D(), StructuresD3D8(), StructuresDDraw()
++#ifndef DXVK_MAST_LEGACY
++      , StructuresD3D12()
++#endif
++  });
+   return all;
+ }
+ 
+ std::span<const mbi_interface>
+ Interfaces() {
+-  static const auto all = merged<mbi_interface>({InterfacesD3D(), InterfacesD3D8(), InterfacesDDraw(), InterfacesDDrawDevices(),
+-                                                 InterfacesD3D12(), InterfacesMetalFX()});
++  static const auto all = merged<mbi_interface>({InterfacesD3D(), InterfacesD3D8(), InterfacesDDraw(), InterfacesDDrawDevices()
++#ifndef DXVK_MAST_LEGACY
++      , InterfacesD3D12(), InterfacesMetalFX()
++#endif
++  });
+   return all;
+ }
+ 
+diff --git a/dxvk/src/mast/mast_host.cpp b/dxvk/src/mast/mast_host.cpp
+index ebade7d0..b5d2ed88 100644
+--- a/dxvk/src/mast/mast_host.cpp
++++ b/dxvk/src/mast/mast_host.cpp
+@@ -7,6 +7,9 @@
+ #include <map>
+ #include <mutex>
+ #include <new>
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
+ 
+ #include "../util/util_bit.h"
+ 
+@@ -344,10 +347,16 @@ namespace dxvk::mast {
+ 
+     std::string path = info.dli_fname;
+ 
++#if TARGET_OS_IPHONE
++    // iOS embeds signed bridge dylibs together in the app's Frameworks folder.
++    path.resize(path.find_last_of('/') + 1);
++    path += strrchr(file, '/') + 1;
++#else
+     for (uint32_t i = 0; i < 2 && !path.empty(); i++)
+       path.resize(path.find_last_of('/') == std::string::npos ? 0 : path.find_last_of('/'));
+ 
+     path += file;
++#endif
+     void* library = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+ 
+     if (!library) {
+diff --git a/dxvk/src/mast/meson.build b/dxvk/src/mast/meson.build
+index 1a350a34..c74955bc 100644
+--- a/dxvk/src/mast/meson.build
++++ b/dxvk/src/mast/meson.build
+@@ -6,14 +6,23 @@ foreach dir : [ 'src/mast', 'src/mast/directx', 'include/native', 'include/nativ
+ endforeach
+ mast_generate_args += '-I' + mast_include
+ # VKD3D-Proton (tools/build-mast-dxvk.sh): Direct3D 12's headers, and the object that has it
+-mast_vkd3d_args = [ '-I' + get_option('mast_vkd3d') / 'libs/vkd3d-common/libvkd3d_common.a.p', '-I' + get_option('mast_vkd3d_source') / 'include' ]
+-mast_generate_args += mast_vkd3d_args
+-mast_vkd3d = get_option('mast_vkd3d') / 'libs/mast/vkd3d-mast.o'
++mast_vkd3d_args = []
++mast_vkd3d = []
++if not get_option('mast_legacy')
++  mast_vkd3d_args = [ '-I' + get_option('mast_vkd3d') / 'libs/vkd3d-common/libvkd3d_common.a.p', '-I' + get_option('mast_vkd3d_source') / 'include' ]
++  mast_generate_args += mast_vkd3d_args
++  mast_vkd3d = get_option('mast_vkd3d') / 'libs/mast/vkd3d-mast.o'
++else
++  mast_generate_args += '-DDXVK_MAST_LEGACY=1'
++endif
+ 
+ mast_tables = []
+-foreach table : [ [ 'D3D', 'mast_interfaces.h', 'mast_tables_d3d' ], [ 'D3D8', 'mast_interfaces_d3d8.h', 'mast_tables_d3d8' ],
+-                  [ 'DDraw', 'mast_interfaces_ddraw.h', 'mast_tables_ddraw' ],
+-                  [ 'D3D12', 'mast_interfaces_d3d12.h', 'mast_tables_d3d12' ] ]
++table_kinds = [ [ 'D3D', 'mast_interfaces.h', 'mast_tables_d3d' ], [ 'D3D8', 'mast_interfaces_d3d8.h', 'mast_tables_d3d8' ],
++                  [ 'DDraw', 'mast_interfaces_ddraw.h', 'mast_tables_ddraw' ] ]
++if not get_option('mast_legacy')
++  table_kinds += [[ 'D3D12', 'mast_interfaces_d3d12.h', 'mast_tables_d3d12' ]]
++endif
++foreach table : table_kinds
+   mast_tables += custom_target(table[2],
+     input        : [ 'generate_tables.py', table[1], 'narrow_types.py', 'narrow_layouts.py' ],
+     depend_files : [ 'mast_d3d10.h', '../d3d8/d3d8_include.h', '../ddraw/ddraw_include.h', 'directx/ddraw.h' ],
+@@ -22,17 +31,29 @@ foreach table : [ [ 'D3D', 'mast_interfaces.h', 'mast_tables_d3d' ], [ 'D3D8', '
+   )
+ endforeach
+ 
++mast_sources = ['mast_bridge.cpp', 'mast_exports.cpp', 'mast_d3d8.cpp', 'mast_ddraw.cpp', mast_tables]
++mast_libraries = [d3d9_lib, d3d8_lib, ddraw_lib]
++mast_lifecycle_links = []
++if get_option('mast_ios_lifecycle') != ''
++  mast_sources += files(get_option('mast_ios_lifecycle'))
++  mast_lifecycle_links += ['-Wl,-exported_symbol,_mast_engine_begin', '-Wl,-exported_symbol,_mast_engine_leave', '-Wl,-exported_symbol,_mast_engine_end']
++endif
++if not get_option('mast_legacy')
++  mast_sources += ['mast_d3d10.cpp', 'mast_d3d12.cpp', 'mast_nvapi.cpp', 'mast_ngx.cpp', 'mast_ngx_d3d12.cpp', 'mast_metalfx.cpp']
++  mast_libraries += [dxgi_lib, d3d11_lib, d3d10_core_lib]
++endif
+ mast_bridge = shared_library('dxvk',
+-  [ 'mast_bridge.cpp', 'mast_exports.cpp', 'mast_d3d10.cpp', 'mast_d3d8.cpp', 'mast_ddraw.cpp', 'mast_d3d12.cpp', 'mast_nvapi.cpp', 'mast_ngx.cpp', 'mast_ngx_d3d12.cpp', 'mast_metalfx.cpp', mast_tables ],
++  mast_sources,
+   name_prefix         : 'lib',
+   override_options    : [ 'cpp_std=c++20' ],
+-  link_whole          : [ dxgi_lib, d3d11_lib, d3d10_core_lib, d3d9_lib, d3d8_lib, ddraw_lib ],
++  c_args              : [ '-fblocks' ],
++  link_whole          : mast_libraries,
+   dependencies        : [ dxvk_dep, dxbc_spirv_dep ],
+   include_directories : [ dxvk_include_path, include_directories('.', 'directx', '../dxgi') ],
+   cpp_args            : [ '-DDXVK_BRIDGE_VERSION="' + run_command('cat', join_paths(meson.project_source_root(), 'RELEASE'), check: true).stdout().strip() + '"',
+                           '-isystem', get_option('mast_nvapi'), mast_vkd3d_args ],
+   link_depends        : files(mast_vkd3d),
+   # no two methods with different types may share an address (mbi.h)
+-  link_args           : [ mast_vkd3d, '-Wl,-no_deduplicate', '-Wl,-dead_strip', '-Wl,-exported_symbol,_mbi_bridge_entry',
++  link_args           : [ mast_vkd3d, mast_lifecycle_links, '-Wl,-no_deduplicate', '-Wl,-dead_strip', '-Wl,-exported_symbol,_mbi_bridge_entry',
+                           '-Wl,-install_name,@rpath/libdxvk.dylib', '-framework', 'Foundation' ],
+ )
+diff --git a/mast/CMakeLists.txt b/mast/CMakeLists.txt
+index f1995156..7069dec6 100644
+--- a/mast/CMakeLists.txt
++++ b/mast/CMakeLists.txt
+@@ -4,8 +4,14 @@
+ # Mast's bridge libmetalvulkan.dylib: MoltenVK, SPIRV-Cross and the files in this folder, as one library. Nothing is
+ # fetched: MOLTENVK_FOLDER is what prepare-sources.sh made. tools/build-mast-bridge.sh runs both.
+ cmake_minimum_required(VERSION 3.24)
+-set(CMAKE_OSX_ARCHITECTURES arm64)
+-set(CMAKE_OSX_DEPLOYMENT_TARGET 27.0)
++set(CMAKE_OSX_ARCHITECTURES arm64 CACHE STRING "Apple architecture")
++if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
++	if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++		set(CMAKE_OSX_DEPLOYMENT_TARGET 17.4)
++	else()
++		set(CMAKE_OSX_DEPLOYMENT_TARGET 27.0)
++	endif()
++endif()
+ project(MetalVulkanBridge LANGUAGES C CXX OBJC OBJCXX VERSION 1.4.3)
+ set(MBI_FOLDER "" CACHE PATH "the folder with Mast's mbi.h")
+ set(MOLTENVK_FOLDER "" CACHE PATH "MoltenVK's source, as prepare-sources.sh makes it")
+@@ -60,17 +66,45 @@ if(NOT MAST_PLAIN)
+ endif()
+ 
+ add_library(metalvulkan SHARED ${driver} ${converter} ${common} ${glue} ${table} ${structures})
+-target_link_libraries(metalvulkan PRIVATE spirv-cross "-framework Foundation" "-framework Metal" "-framework AppKit"
+-	"-framework IOKit" "-framework IOSurface" "-framework QuartzCore" "-framework CoreGraphics" "-framework MetalFX"
++target_link_libraries(metalvulkan PRIVATE spirv-cross "-framework Foundation" "-framework Metal"
++	"-framework IOSurface" "-framework QuartzCore" "-framework CoreGraphics" "-weak_framework MetalFX"
+ 	"-framework VideoToolbox" "-framework CoreMedia" "-framework CoreVideo"
+ 	-Wl,-no_deduplicate -Wl,-dead_strip "-Wl,-exported_symbol,_mbi_bridge_entry" "-Wl,-exported_symbol,_metalvulkan_ngx"
+ 	"-Wl,-exported_symbol,_metalvulkan_get_instance_proc_addr")
++if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
++	target_compile_definitions(metalvulkan PRIVATE MVK_USE_METAL_PRIVATE_API=0)
++	target_link_libraries(metalvulkan PRIVATE "-framework UIKit")
++	if(CMAKE_OSX_SYSROOT MATCHES "iphonesimulator|iPhoneSimulator")
++		# Same weak MetalFX declarations as scripts/build-moltenvk-ios.sh.
++		# The simulator has no implementation; feature queries must return false.
++		execute_process(COMMAND xcrun --sdk iphoneos --show-sdk-path OUTPUT_VARIABLE device_sdk OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
++		set(fx "${CMAKE_CURRENT_BINARY_DIR}/simulator-frameworks")
++		file(MAKE_DIRECTORY "${fx}/MetalFX.framework")
++		foreach(part Headers Modules)
++			file(CREATE_LINK "${device_sdk}/System/Library/Frameworks/MetalFX.framework/${part}" "${fx}/MetalFX.framework/${part}" SYMBOLIC)
++		endforeach()
++		file(WRITE "${fx}/MetalFX.framework/MetalFX.tbd" "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios-simulator ]\ninstall-name: '/System/Library/Frameworks/MetalFX.framework/MetalFX'\nexports:\n  - targets: [ arm64-ios-simulator ]\n    objc-classes: [ MTLFXSpatialScalerDescriptor, MTLFXTemporalScalerDescriptor, MTLFXTemporalDenoisedScalerDescriptor, MTLFXFrameInterpolatorDescriptor ]\n...\n")
++		file(WRITE "${fx}/metal4-names.h" "#ifdef __OBJC__\n@protocol MTL4Compiler;\n@protocol MTL4CommandBuffer;\n#endif\n")
++		target_compile_options(metalvulkan PRIVATE "-F${fx}" -include "${fx}/metal4-names.h")
++		target_link_options(metalvulkan PRIVATE "-F${fx}")
++	endif()
++	set(MAST_IOS_LIFECYCLE_SOURCE "" CACHE FILEPATH "Mast ios/ends.c for per-program engine ownership")
++	if(MAST_IOS_LIFECYCLE_SOURCE)
++		target_sources(metalvulkan PRIVATE "${MAST_IOS_LIFECYCLE_SOURCE}")
++		target_compile_options(metalvulkan PRIVATE -fblocks)
++		target_link_options(metalvulkan PRIVATE -Wl,-exported_symbol,_mast_engine_begin
++			-Wl,-exported_symbol,_mast_engine_leave -Wl,-exported_symbol,_mast_engine_end)
++	endif()
++else()
++	target_link_libraries(metalvulkan PRIVATE "-framework AppKit" "-framework IOKit")
++	target_compile_definitions(metalvulkan PRIVATE MVK_USE_METAL_PRIVATE_API=1)
++endif()
+ target_include_directories(metalvulkan PRIVATE "${root}/MoltenVK/include" "${mvk}/API" "${mvk}/Commands" "${mvk}/GPUObjects"
+ 	"${mvk}/Layers" "${mvk}/OS" "${mvk}/Utility" "${mvk}/Vulkan" "${root}/Common" "${root}/MoltenVKShaderConverter"
+ 	"${headers}/include" "${root}/External/cereal/include" "${CMAKE_CURRENT_BINARY_DIR}/generated"
+ 	"${CMAKE_CURRENT_SOURCE_DIR}" "${MBI_FOLDER}" "${cross}")
+ target_compile_definitions(metalvulkan PRIVATE MVK_FRAMEWORK_VERSION=1.4.3 MVK_EXCLUDE_SPIRV_TOOLS=1
+-	MVK_USE_METAL_PRIVATE_API=1 "MVK_PIPELINE_CACHE_SOURCES_HASH=${CACHE_KEY}" MVK_CONFIG_LOG_LEVEL=2)
++	"MVK_PIPELINE_CACHE_SOURCES_HASH=${CACHE_KEY}" MVK_CONFIG_LOG_LEVEL=2)
+ if(NOT MAST_PLAIN)
+ 	target_compile_definitions(metalvulkan PRIVATE MVK_MAST=1 MAST_BRIDGE_VERSION="${MAST_BRIDGE_VERSION}"
+ 		MAST_VULKAN_VERSION="1.4.${vulkan_patch}.0")
+diff --git a/mast/mast_bridge.mm b/mast/mast_bridge.mm
+index 3c0fb7ae..3fdfc18b 100644
+--- a/mast/mast_bridge.mm
++++ b/mast/mast_bridge.mm
+@@ -7,6 +7,7 @@
+ #include "mast_ngx.h"
+ #include "mast_table.h"
+ #import <Foundation/Foundation.h>
++#include <TargetConditionals.h>
+ #include <string>
+ 
+ const mbi_export mast_exports[MAST_EXPORTS] = {
+@@ -27,13 +28,16 @@
+ 
+ void mastReadSettings();
+ 
++#if TARGET_OS_OSX
+ extern "C" void MTLSetShaderCachePath(NSString *path);
++#endif
+ 
+ // Metal's own cache of compiled shaders goes beside MoltenVK's, one for each program. The usual one is for all programs
+ // that Mast runs together: it gets to gigabytes, and Metal reads all of its index at the first pipeline, which took a
+ // second and more. Metal keeps to the folder that it has once there is a device or its path was asked for, so this is
+ // done at once, and asks nothing.
+ static void moveMetalCache() {
++#if TARGET_OS_OSX
+ 	size_t size = mast_host->cache_folder(nullptr, 0);
+ 	if (size < 2) { return; }
+ 	std::string folder(size, '\0');
+@@ -44,6 +48,7 @@ static void moveMetalCache() {
+ 			MTLSetShaderCachePath(path);
+ 		}
+ 	}
++#endif
+ }
+ 
+ // Nothing else of Metal's is touched here: a program can have vulkan-1.dll among its imports and never use it.

@@ -1,9 +1,10 @@
 {
   "mast": {
     "repository": "https://github.com/metalsharp/mast.git",
-    "commit": "3d1493946f2eecf4167a71d2be81dfec0a57c155",
+    "commit": "d04d90d44bb1254fe5c424f44257a1ea9b907958",
     "submodule_mast_rattle": "443be8b304b104a9c3e7d54b7327198206b501c8",
-    "release": "v1.0.40"
+    "release": "v1.0.40",
+    "source_channel": "metalsharp/mast main with local iOS integrations"
   },
   "developer_tables": {
     "release": "v1.0.3",
@@ -14,7 +15,8 @@
   },
   "mullion": {
     "repository": "https://github.com/aaf2tbz/mullion.git",
-    "commit": "2660f26dfdf77085a85e7057f5d3777f69bf9704"
+    "commit": "d8b75f9ad55d956a8d39a3483c936390aed1268c",
+    "ios_integration": "215a051adfd34d4cc37b8fd92117fdc3a1aaa980"
   },
   "llvm": {
     "version": "23.1.6",

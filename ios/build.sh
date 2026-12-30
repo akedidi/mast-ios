@@ -412,7 +412,7 @@ PY
   rm -rf "$folder/$resources_name/bridges/engine"
   mkdir -p "$folder/licences"
   cp LICENSE third_party_licensing.md "$folder/licences/"
-  cp ../../ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
+  cp ios/dev/ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
   cp -R readers/licences "$folder/licences/readers"
   [ ! -d "$out/licences" ] || cp -R "$out/licences/." "$folder/licences/"
   (cd "$out" && zip -qry Mast.ipa Payload)

@@ -1,0 +1,47 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 9bcc893..5c0fc1d 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -123,7 +123,10 @@ if(METALCL_MAST)
+   target_include_directories(mastbridge SYSTEM PRIVATE ${METALCL_MAST})
+   target_compile_definitions(mastbridge PRIVATE METALCL_VERSION="${PROJECT_VERSION}")
+   target_compile_options(mastbridge PRIVATE -fobjc-arc -Wall -Wno-unguarded-availability-new -Wno-deprecated-declarations)
+-  target_link_libraries(mastbridge PRIVATE "-framework Metal" "-framework Foundation" "-framework CoreFoundation" "-framework IOKit" "-framework QuartzCore")
++  target_link_libraries(mastbridge PRIVATE "-framework Metal" "-framework Foundation" "-framework CoreFoundation" "-framework QuartzCore")
++  if(NOT METALCL_IOS)
++    target_link_libraries(mastbridge PRIVATE "-framework IOKit")
++  endif()
+   # No two functions with different types may share an address (mbi.h).
+   target_link_options(mastbridge PRIVATE -Wl,-dead_strip -Wl,-no_deduplicate -Wl,-exported_symbol,_mbi_bridge_entry)
+   set_target_properties(mastbridge PROPERTIES OUTPUT_NAME metalcl LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/mast INSTALL_NAME_DIR "@rpath")
+diff --git a/src/core/runtime/program.mm b/src/core/runtime/program.mm
+index 74c23e9..06af584 100644
+--- a/src/core/runtime/program.mm
++++ b/src/core/runtime/program.mm
+@@ -32,8 +32,12 @@
+       // In an iOS app both are frameworks, side by side in the app's Frameworks folder.
+       std::string self = me.dli_fname;
+       size_t dir = self.rfind('/');
++      // Mast embeds its bridge as a flat dylib in Frameworks, rather than as
++      // MetalCL.framework. Its compiler is then in a child framework here.
++      if (dir != std::string::npos)
++        h = dlopen((self.substr(0, dir + 1) + "MetalCLCompiler.framework/MetalCLCompiler").c_str(), RTLD_NOW | RTLD_LOCAL);
+       size_t frameworks = dir == std::string::npos ? dir : self.rfind('/', dir - 1);
+-      if (frameworks != std::string::npos)
++      if (!h && frameworks != std::string::npos)
+         h = dlopen((self.substr(0, frameworks + 1) + "MetalCLCompiler.framework/MetalCLCompiler").c_str(), RTLD_NOW | RTLD_LOCAL);
+     }
+     auto make = h ? (Compiler * (*)(uint32_t)) dlsym(h, "mcl_compiler_create") : nullptr;
+diff --git a/src/mast/present.mm b/src/mast/present.mm
+index c563cf7..77a5b47 100644
+--- a/src/mast/present.mm
++++ b/src/mast/present.mm
+@@ -4,7 +4,7 @@
+ // queue as any other does. It is no extension that a program would know of: it is there for programs made for Mast, and
+ // it lets Metal's performance HUD, which needs a layer, show what OpenCL does.
+ #include "bridge.hpp"
+-#import <QuartzCore/QuartzCore.h>
++#import <QuartzCore/CAMetalLayer.h>
+ using namespace mcl;
+ 
+ // The window's layer, set up for such pictures.

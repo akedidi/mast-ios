@@ -14,8 +14,11 @@ its MBI table are separate from running an unmodified Windows application.
 
 Run these from Mast's root. Put CMake, Ninja and Python in PATH, or supply the
 builder's `--cmake` and `--ninja` options. No downloads happen in the builder.
-The pinned MetalVulkan sources must first be prepared using its documented
-`scripts/fetch-sources.sh moltenvk` command, in `src/metalvulkan`.
+Fetch the engine with `bash tools/engines.sh fetch metalvulkan`, then apply the
+iOS patch with `git -C src/metalvulkan apply ../../ios/dev/patches/metalvulkan-ios-mbi.patch`.
+Prepare its pinned MoltenVK sources with `bash scripts/fetch-sources.sh moltenvk`
+from `src/metalvulkan`. For OpenCL, fetch `metalcl` the same way and apply
+`ios/dev/patches/metalcl-ios-mbi.patch` in that engine's checkout.
 
 ```sh
 python3 ios/tools/external-graphics.py vulkan
