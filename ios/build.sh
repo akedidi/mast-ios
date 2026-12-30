@@ -70,7 +70,7 @@ host() {
   # The runtime asks the system through this file, and where iOS wants another way it asks ios/.
   for part in mmap mprotect msync; do own+=("-D$part=mast_ios_$part"); done
   c "${own[@]}" -include ios/tape.h -Dpthread_create=mast_ios_thread -D_exit=mast_ios_exit -Dx86_host_clock_page=mast_mac_clock_page -c host/tape.c -o "$out/tape.o"
-  for part in lock priority logs; do c -c "host/$part.c" -o "$out/$part.o"; done
+  for part in lock priority logs translations; do c -c "host/$part.c" -o "$out/$part.o"; done
   c -Dmast_share_word=mast_mac_share_word -c host/share.c -o "$out/share.o"
   c -Dcalloc=mast_ios_calloc -Dfree=mast_ios_free -c host/readers.c -o "$out/readers.o"
   # Bridges: what these call of native code's and of the runtime's goes by ios/bridges.c, and their state is the program's too.
@@ -86,10 +86,11 @@ host() {
   for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
   if [ -n "${IOS_SDK:-}" ]; then
     compile -DMAST_IOS -Dgetenv=mast_ios_getenv -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/locale.m -o "$out/locale.o"
-    locale+=("$out/locale.o")
+    compile -Wall -Werror -Wno-deprecated-declarations -c ios/cache-key.c -o "$out/cache-key.o"
+    locale+=("$out/locale.o" "$out/cache-key.o")
   fi
   rm -f "$out/libmast.a"
-  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o "${locale[@]}"
+  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o "${locale[@]}"
 }
 resources() {
   # Bridge descriptors belong to the separately built native libraries. Keep

@@ -1,0 +1,98 @@
+# iOS component completion
+
+Work branch: `codex/ios-component-completion`. This branch is not ready to merge
+into `akedidi/mast-ios:main`. It preserves the previously unpublished launcher
+integration before further platform changes. A compiled dependency, a declared
+symbol, an empty stub, or a simulated Windows backend is not functional parity.
+
+## New verified work
+
+The Apple-SDK build now implements `mast_own_key` using the app's iOS Keychain.
+The key is device-local, is not synchronized, and never falls back to plaintext
+or a new key when an existing item is malformed or inaccessible. Concurrent
+creators read the winning item. `mast_keychain_quiet` keeps worker-local state;
+Keychain operations never present authentication UI. The SDK-free build retains
+its explicit unsupported fallback.
+
+`ios/validation/cache-key-simulator.json` records two launches of a dedicated
+simulator app against the real Security framework: repeat reads, persistence,
+16 concurrent creators, malformed-item rejection and worker-local quiet state.
+It records source and test hashes. Test fixtures use a separate service and
+access group. No production Keychain item is changed. These tests do not prove
+physical-device locked-state behavior or execution of translated Windows code.
+The whole app and its seven runtime copies also build for an iPhone in a
+separate output tree (`build/ios-component-completion`).
+
+The original `host/translations.c` pack/unpack and quota manager are now
+compiled for iOS as well. Only descriptor translation, the guest environment
+and the app-process lifetime replace their macOS counterparts. Simulator tests
+verify byte-for-byte LZFSE round trips, unchanged already-packed/empty data,
+quota rejection and preservation of unrelated files.
+
+The translated-code cache remains disabled by `MAST_TRANSLATIONS=/dev/null` in
+`ios/entry.c`. Supplying its key alone is not a complete cache implementation.
+
+## Remaining functional acceptance work
+
+Every item below needs implementation evidence and a relevant test before it
+can be considered complete. Existing reports from older app builds are useful
+baselines, not proof for this branch. This list groups capabilities; it is not
+a count of individual Windows APIs.
+
+- [ ] Windows x86-32 execution: guest address-space mapping, translator, narrow
+  bridge pointers, thread and child-process lifecycle; actual unmodified x86
+  program and installer on iOS, not merely removal of the import check.
+- [ ] Windows ARM64 / ARM64EC: native execution, reserved-register handling,
+  thunks, exceptions and lifecycle. Current stubs are not implementations.
+- [ ] Graphics engine coverage: integrate Windows bridges for Vulkan, OpenGL,
+  OpenCL and Direct3D 3–8; validate rendered output. Native engine libraries by
+  themselves do not supply the missing Mast Windows bridge.
+- [ ] Schannel TLS, certificate-store integration, named key persistence and
+  signer validation: preserve certificate and hostname verification and test
+  actual Windows consumers, including rejection of invalid certificates.
+- [ ] Network configuration and socket tables: replace `mast_network` and
+  `mast_sockets` fallbacks with supported iOS implementations or explicit,
+  documented platform limitations; test IPv4, IPv6 and concurrent programs.
+- [ ] File notifications: replace `mast_changes` with an iOS service; test
+  recursive watches, rename/delete/write, overlay whiteouts, cancellation,
+  overflow and repeated program teardown.
+- [ ] Persistent translated-code cache: bring over room management, packing,
+  authenticated load/save, iOS-specific cache identity and safe JIT loading;
+  verify warm/cold launches, corrupt cache rejection and concurrent programs.
+- [ ] Direct3D call optimizations: validate an iOS adaptation of the disabled
+  `host/calls.h` path; measure correctness and performance before activation.
+- [ ] Windows web views, file panels and content accessibility: real native
+  adapters for the Windows content, distinct from accessible SwiftUI buttons.
+- [ ] Printing through iOS-supported services: actual Windows document output,
+  cancellation and main-thread presentation.
+- [ ] Microphone, software MIDI and hardware video encode/decode: implemented
+  bridges, permissions, audio/video correctness and device validation.
+- [ ] Bridge reuse and process cleanup: fix retained bridge copies; validate
+  repeated launches and child processes without exhausting copies.
+- [ ] Additional-component management and public framework API: implement and
+  validate the missing addon/lacks lifecycle rather than export empty symbols.
+- [ ] Mono/.NET and SDL: execute representative unmodified Windows applications;
+  packaged resource hashes alone do not certify runtime compatibility.
+- [ ] Original per-game rules and optional engines: verify deferred rules and
+  resource requirements before enabling them.
+- [ ] All seven official launchers: real installer, sign-in, library discovery,
+  game install/start, argument routing, isolated C: drive and save preservation.
+  Simulator SwiftUI fixtures validate only the iOS interface.
+- [ ] Per-program isolation/offline controls and limits of shared app processes:
+  preserve isolation claims, and document unsupported macOS-specific mechanisms.
+- [ ] Distribution core and framework: Rattle build and relevant complete suites
+  for CPU/runtime changes, iPhone app and runtime-copy builds, then physical
+  iPhone/Duo checks. A quick Rust development core is not a distribution core.
+
+Finder, Dock and the macOS menu bar need appropriate iOS equivalents where
+useful; their literal presence is not an iOS acceptance criterion. A platform
+restriction must stay visible, rather than being replaced by a success stub.
+
+## Integration
+
+Do not publish a parity claim or merge this work merely because source checks
+or UI tests pass. At final integration, carry both the Mast sources and the
+outer workspace's build/test tools into the fork's published layout, review the
+full diff against `main`, run its tests and preserve the original copyright and
+third-party notices. Never stage private logs, provisioning profiles, app data,
+installer downloads, generated build trees or device tokens.

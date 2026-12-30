@@ -5,6 +5,10 @@
 // What host/tape.c and host/readers.c pack with, of Apple's libcompression, in Mast's own words.
 #include <stddef.h>
 #include <stdint.h>
-typedef enum { COMPRESSION_LZ4 = 0x100, COMPRESSION_ZLIB = 0x205 } compression_algorithm;
+typedef enum { COMPRESSION_LZ4 = 0x100, COMPRESSION_ZLIB = 0x205, COMPRESSION_LZFSE = 0x801 } compression_algorithm;
 size_t compression_encode_buffer(uint8_t *to, size_t room, const uint8_t *from, size_t size, void *work, compression_algorithm how);
 size_t compression_decode_buffer(uint8_t *to, size_t room, const uint8_t *from, size_t size, void *work, compression_algorithm how);
+
+// Apple Compression API: reusable scratch buffers for LZFSE cache blocks.
+size_t compression_encode_scratch_buffer_size(compression_algorithm how);
+size_t compression_decode_scratch_buffer_size(compression_algorithm how);
