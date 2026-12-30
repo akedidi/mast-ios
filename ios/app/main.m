@@ -418,21 +418,37 @@ static void buffer_committed(id self, SEL s) {
     [(id<MTLCommandBuffer>)self addScheduledHandler:^(id<MTLCommandBuffer> b) { front_end(); }];
     commit_buffer(self, s);
 }
-// Metal 4 doesn't say when work has reached the GPU, only that its call is over.
-static void some_committed(id self, SEL s, const id __unsafe_unretained *all, NSUInteger n) {
+// The two Metal 4 entry points may delegate to each other. Instrument once per submission.
 #ifdef MAST_APPLE_SDK
-    mast_statistics_metal4_submission();
+static _Thread_local unsigned metal4_commit_depth;
 #endif
+static void some_committed(id self, SEL s, const id __unsafe_unretained *all, NSUInteger n) {
     front_begin(!pthread_main_np());
+#ifdef MAST_APPLE_SDK
+    BOOL outer = metal4_commit_depth++ == 0;
+    if (outer && n && commit_with) {
+        id options = mast_statistics_metal4_options(nil);
+        if (options) commit_with(self, NSSelectorFromString(@"commit:count:options:"), all, n, options);
+        else commit_some(self, s, all, n);
+    } else {
+        if (outer && n) mast_statistics_metal4_submission();
+        commit_some(self, s, all, n);
+    }
+    metal4_commit_depth--;
+#else
     commit_some(self, s, all, n);
+#endif
     front_end();
 }
 static void with_committed(id self, SEL s, const id __unsafe_unretained *all, NSUInteger n, id options) {
-#ifdef MAST_APPLE_SDK
-    mast_statistics_metal4_submission();
-#endif
     front_begin(!pthread_main_np());
+#ifdef MAST_APPLE_SDK
+    if (metal4_commit_depth++ == 0 && n) options = mast_statistics_metal4_options(options);
+#endif
     commit_with(self, s, all, n, options);
+#ifdef MAST_APPLE_SDK
+    metal4_commit_depth--;
+#endif
     front_end();
 }
 static void *put_before(id object, NSString *method, void *ours, void *theirs) {
@@ -446,7 +462,7 @@ static void mind_the_front(void) {
     dispatch_once(&once, ^{
         put_before([[gpu() newCommandQueue] commandBuffer], @"commit", (void *)buffer_committed, &commit_buffer);
         if (![(id)gpu() respondsToSelector:NSSelectorFromString(@"newMTL4CommandQueue")]) return;
-        // Either may call the other, and is then counted twice, which does no harm.
+        // Keep both original entry points; wrappers suppress nested instrumentation.
         if (@available(iOS 26.0, *)) {
             id queue = [gpu() newMTL4CommandQueue];
             put_before(queue, @"commit:count:options:", (void *)with_committed, &commit_with);
