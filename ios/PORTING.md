@@ -42,6 +42,12 @@ a count of individual Windows APIs.
 - [ ] Windows x86-32 execution: guest address-space mapping, translator, narrow
   bridge pointers, thread and child-process lifecycle; actual unmodified x86
   program and installer on iOS, not merely removal of the import check.
+  The separate `codex/ios-windows-x86-32` branch adds an internal, inactive
+  4-GiB-aligned backing reservation and bridge alias page ownership. Native
+  memory tests cover pointer conversion, alias detachment and repeated resets.
+  This is groundwork: no runtime caller enables the reservation, no CPU bias is
+  activated, and the launcher still rejects x86 executables. Runtime spans,
+  interpreter accesses and lifecycle integration remain acceptance blockers.
 - [ ] Windows ARM64 / ARM64EC: native execution, reserved-register handling,
   thunks, exceptions and lifecycle. Current stubs are not implementations.
 - [ ] Graphics engine coverage: integrate Windows bridges for Vulkan, OpenGL,

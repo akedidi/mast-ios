@@ -55,9 +55,6 @@ uint64_t mast_network(void *to, uint64_t most, char *domain, uint64_t room) {
 // host/ui.m has these for MAST_TRACE_LATER.
 volatile int mast_trace_waits;
 int64_t mast_trace_held(int64_t unused) { return 0; }
-// See host/bridge-parts.h: there are no 32-bit programs yet.
-uint64_t mast_ios_low;
-void mast_ios_shown(uint64_t at, uint64_t size) {}
 
 // There is no screen of the Mac's kind, and none of its lists of certificates.
 NO(CGMainDisplayID) NO(CGDisplayPixelsWide) NO(CGDisplayPixelsHigh)

@@ -11,6 +11,7 @@
 // its memory below 4 GB, and gets no place here yet.
 
 #include "ios/held.h"
+#include "ios/low-memory.h"
 
 #include <errno.h>
 #include <stdatomic.h>
@@ -37,6 +38,34 @@ static uint64_t block, block_size, image;
 // For each of the host's pages of the block and of the image's place: whether it is in use, and by a file.
 enum { NONE, OWN, FILE_BACKED };
 static uint8_t *used;
+
+// The x86-32 guest still sees addresses below 4 GiB. Native code must add
+// this bias. Keep this reservation separate from the x64 places: children
+// and repeated launches must not borrow their parent's backing memory.
+#define LOW_SIZE (4 * GB)
+uint64_t mast_ios_low;
+static uint8_t *low_used;
+static uint64_t take(uint64_t at, uint64_t size);
+
+uint64_t mast_ios_reserve_low(void) {
+    if (mast_ios_low) return mast_ios_low;
+    // Over-reserve, then trim, without MAP_FIXED: never replace app memory.
+    const uint64_t size = 2 * LOW_SIZE;
+    uint64_t raw = take(0, size);
+    if (!raw) return 0;
+    uint64_t base = (raw + LOW_SIZE - 1) & ~(LOW_SIZE - 1);
+    uint8_t *table = calloc(LOW_SIZE / HOST_PAGE, 1);
+    if (!table || base < LOW_SIZE) {
+        free(table);
+        munmap((void *)raw, size);
+        return 0;
+    }
+    if (base != raw) munmap((void *)raw, base - raw);
+    if (base + LOW_SIZE != raw + size) munmap((void *)(base + LOW_SIZE), raw + size - base - LOW_SIZE);
+    low_used = table;
+    mast_ios_low = base;
+    return base;
+}
 
 // Addresses alone. Without MAP_FIXED iOS gives another place if this one is taken, and never one that is in use.
 static uint64_t take(uint64_t at, uint64_t size) {
@@ -92,9 +121,17 @@ uint64_t mast_own_places(void) {
 
 // The entry of `used` for an address of the guest's, or null for one of the host's own.
 static uint8_t *use(uint64_t at) {
+    if (mast_ios_low && at - mast_ios_low < LOW_SIZE) return low_used + (at - mast_ios_low) / HOST_PAGE;
     if (block && at - block < block_size) return used + (at - block) / HOST_PAGE;
     if (image && at - image < IMAGE_SIZE) return used + (block_size + at - image) / HOST_PAGE;
     return 0;
+}
+
+void mast_ios_shown(uint64_t at, uint64_t size) {
+    // The bridge allocates in multiples of 64 KiB. Reject malformed ranges
+    // rather than letting an ownership notification touch unrelated memory.
+    if (!mast_ios_low || !size || (at | size) & (HOST_PAGE - 1) || at < 0x10000 || at >= LOW_SIZE || size > LOW_SIZE - at) return;
+    for (uint64_t page = at / HOST_PAGE; page < (at + size) / HOST_PAGE; page++) low_used[page] = FILE_BACKED;
 }
 
 // Whether an address is the guest's, or can become that: host/bridge.c asks.
@@ -160,7 +197,16 @@ void *mast_ios_mmap(void *address, size_t size, int protection, int flags, int f
         uint8_t u = *use(at);
         uint64_t from = at < start ? start : at, to = at + HOST_PAGE < end ? at + HOST_PAGE : end;
         if (u == NONE) continue;
-        if (u == FILE_BACKED || to - from == HOST_PAGE) {
+        if (u == FILE_BACKED && to - from != HOST_PAGE) {
+            // A bridge alias may share a host page with guest pages that are
+            // still committed. Detach it and preserve their contents, without
+            // zeroing the native buffer through the shared alias.
+            uint8_t saved[HOST_PAGE];
+            memcpy(saved, (void *)at, HOST_PAGE);
+            if (empty(at, PROT_READ | PROT_WRITE)) return MAP_FAILED;
+            memcpy((void *)at, saved, from - at);
+            memcpy((void *)to, saved + (to - at), at + HOST_PAGE - to);
+        } else if (u == FILE_BACKED || to - from == HOST_PAGE) {
             if (empty(at, protection)) return MAP_FAILED;
         } else memset((void *)from, 0, to - from);
     }
@@ -179,6 +225,8 @@ void mast_ios_empty_guest(void) {
     const int how = MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED;
     if (block) mmap((void *)block, block_size, PROT_NONE, how, -1, 0);
     if (image) mmap((void *)image, IMAGE_SIZE, PROT_NONE, how, -1, 0);
+    if (mast_ios_low) mmap((void *)mast_ios_low, LOW_SIZE, PROT_NONE, how, -1, 0);
+    if (low_used) memset(low_used, NONE, LOW_SIZE / HOST_PAGE);
     if (used) memset(used, NONE, (block_size + IMAGE_SIZE) / HOST_PAGE);
     if (places[SHARED]) memset((void *)places[SHARED], 0, HOST_PAGE);
     written = moved = 0;
