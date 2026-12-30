@@ -161,7 +161,8 @@ def main():
             issues.append(f"Missing generated {name} units: {missing}")
     stub_text = (MAST / "ios/stubs.c").read_text()
     stubs = [s for s in re.findall(r"\b(?:NO|FAILS)\((\w+)\)", stub_text) if s != "name"]
-    members = set(subprocess.check_output(["xcrun", "ar", "-t", str(MAST / "build/ios/libmast.a")], text=True).splitlines())
+    framework_archive = artifacts / "MastRuntime.framework/MastRuntime"
+    members = set(subprocess.check_output(["xcrun", "ar", "-t", str(framework_archive)], text=True).splitlines())
     if "locale.o" in members:
         stubs = [name for name in stubs if name != "mast_locale"]
     if "cache-key.o" in members:
@@ -170,6 +171,10 @@ def main():
         stubs = [name for name in stubs if name != "mast_changes"]
     if "signer.o" in members:
         stubs = [name for name in stubs if name != "mast_signer"]
+    if "tls.o" in members:
+        stubs = [name for name in stubs if name != "mast_tls"]
+        if not (IOS / "Frameworks/libgnutls.30.dylib").is_file():
+            issues.append("The Schannel host is linked but its GnuTLS library is missing")
     replacements = {
         "web.m": "NativeServices.m : WebKit et événements DOM, validation partielle",
         "print.m": "NativeServices.m : sortie PDF et UI d’impression iOS, couverture partielle",
@@ -285,7 +290,7 @@ def main():
         missing_bridges = [entry["macOS"] for entry in libraries["bridges"] if not entry["embedded"]]
         gaps.append("Ponts du paquet macOS absents : " + ", ".join(missing_bridges))
     if stubs:
-        gaps.append(f"{len(stubs)} définitions NO/FAILS actives dans ios/stubs.c, dont Schannel, ARM/ARM64EC et fonctions d’intégration macOS")
+        gaps.append(f"{len(stubs)} définitions NO/FAILS actives dans ios/stubs.c, dont ARM/ARM64EC et fonctions d’intégration macOS")
     if public_api["absentFromIOSStaticArchive"]:
         gaps.append(f"{len(public_api['absentFromIOSStaticArchive'])} fonctions de l’API publique macOS absentes de l’archive iOS, et des symboles présents mais vides")
     if omitted:
@@ -296,10 +301,10 @@ def main():
              "Webviews, accessibilité du contenu Windows et sélecteurs natifs de fichiers Windows non transposés intégralement"]
     gaps += ["Windows x86 32 bits, ARM64 et ARM64EC non pris en charge par le lanceur iOS",
              "Notifications de fichiers iOS par échantillonnage : changements brefs non garantis, limites de charge, validation complète dans un programme Windows sur appareil non établie",
-             "Mono et SDL Windows : présence de l’image distincte d’une validation d’exécution sur iOS ; dispositions clavier Carbon non portées",
+             "Compatibilité étendue Mono et SDL Windows à valider sur iPhone ; dispositions clavier Carbon non portées",
              "Microphone porté avec accès par programme et validation physique en attente",
              "VideoToolbox et export MP4 raccordés. La validation vidéo sur iPhone reste ouverte.",
-             "Synthèse MIDI logicielle et USB/HID générique incomplets ou absents",
+             "MIDI à valider sur iPhone ; USB/HID générique incomplet",
              "GStreamer/plugins et gestion macOS des composants additionnels remplacés partiellement ou absents",
              "Isolation, sous-processus, UI, notifications d’hôte et durée de vie des ponts adaptés à iOS, sans parité générale établie"]
     full_port = not issues and not gaps

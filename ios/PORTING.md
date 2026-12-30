@@ -58,10 +58,11 @@ a count of individual Windows APIs.
 - [ ] Graphics engine coverage: bring over the D3DMetal backend when its iOS
   dependency is available. Validate presentation and workloads on iPhone for
   the ported Windows graphics bridges.
-- [ ] Schannel TLS, certificate-store integration and named key persistence
-  remain open. The Apple SDK build shares the Authenticode signer with macOS.
-  The simulator probe recognised a trusted signed PE, distinguished an
-  unsigned PE and rejected a corrupt copy of the signed file.
+- [ ] Certificate-store integration and named key persistence remain open.
+  The optional GnuTLS build runs the Windows Schannel TLS 1.2/1.3 client and
+  server in the simulator. The Apple SDK build shares the Authenticode signer
+  with macOS. The simulator probe recognised a trusted signed PE, distinguished
+  an unsigned PE and rejected a corrupt copy of the signed file.
 - [ ] Network configuration: the SDK build supplies DNS facts through the iOS resolver.
   Routes, DHCP and full per-interface parity remain open. TCP and UDP owner
   tables use only guest-owned descriptors. IPv4, IPv6, TCP state and UDP were

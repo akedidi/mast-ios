@@ -14,6 +14,7 @@
 # libSystem.tbd, as Zig ships them in lib/libc/include and lib/libc/darwin. CORE names a library to take for runtime/ in
 # place of what api-layer/build.sh wrote. BLOOD names Blood's compiler, as for readers/build.sh. The test runs on Linux, and
 # wants aarch64-linux-gnu-gcc, x86_64-w64-mingw32-gcc and, where that isn't on arm64, qemu-aarch64.
+# With an Apple SDK, GNUTLS_BUILT names the output of ios/tls/build.sh for Schannel.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=build/ios
@@ -57,7 +58,17 @@ readers() {
     --emit-header "$here/build/readers/readers.h" -o "$here/$out/libreaders.a")
 }
 host() {
-  local part own=() mac=() held=() asks=() locale=()
+  local part own=() mac=() held=() asks=() locale=() tls=()
+  if [ -n "${GNUTLS_BUILT:-}" ]; then
+    : "${IOS_SDK:?Schannel needs an Apple SDK}"
+    [ -f "$GNUTLS_BUILT/Frameworks/libgnutls.30.dylib" ] || { echo "Missing GnuTLS iOS libraries in $GNUTLS_BUILT" >&2; return 1; }
+    tls=(-DMAST_IOS_TLS)
+    compile -DMAST_IOS -Wall -Werror -I . -I "$GNUTLS_BUILT/include" -c host/tls.c -o "$out/tls.o"
+    locale+=("$out/tls.o")
+    mkdir -p "$out/Frameworks" "$out/licences"
+    cp "$GNUTLS_BUILT"/Frameworks/*.dylib "$out/Frameworks/"
+    cp -R "$GNUTLS_BUILT/licences/." "$out/licences/"
+  fi
   # What a program gets from the system is given back at its end, see ios/held.c, and its threads are stopped. Its environment is its own.
   for part in open openat fcntl ioctl mmap munmap getenv; do held+=("-D_$part=_mast_ios_$part"); done
   held+=(-D_pthread_create=_mast_ios_thread -D__exit=_mast_ios_exit)
@@ -83,7 +94,7 @@ host() {
   c -Dmast_gdi=mast_mac_gdi -Dopen=mast_ios_open -Dmkstemp=mast_ios_mkstemp -fblocks -Wno-incompatible-pointer-types -Wno-four-char-constants -Wno-multichar -c host/draw.c -o "$out/draw.o"
   # iOS doesn't tell which roots it trusts, so mast_trusted is one of ios/stubs.c's.
   c -Dmast_trusted=mast_mac_trusted -fblocks -c host/secure.c -o "$out/secure.o"
-  for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing services addons; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
+  for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing services addons; do c ${tls[@]+"${tls[@]}"} -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
   if [ -n "${IOS_SDK:-}" ]; then
     python3 ios/tools/cache-identity.py "$out" > "$out/cache-identity.h"
     compile -Wall -Werror -fobjc-arc -I . -I "$out" -c ios/cache-policy.m -o "$out/cache-policy.o"

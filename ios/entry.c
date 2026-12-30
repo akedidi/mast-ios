@@ -16,6 +16,7 @@
 #include "changes.h"
 #include "services.h"
 #include "cache-policy.h"
+#include "host/tls.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -50,6 +51,9 @@ int mast_ios_microphone_allowed(void) { return atomic_load(&microphone); }
 
 static void tidy(void) {
     mast_ios_native_reset();
+#ifdef MAST_IOS_TLS
+    mast_tls_end_all();
+#endif
 #ifdef MAST_IOS_CHANGES
     mast_ios_forget_changes();
 #endif

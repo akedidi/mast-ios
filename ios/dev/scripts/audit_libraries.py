@@ -17,7 +17,7 @@ MAC = MAST / "build/mast.framework/Versions/A"
 IOS = MAST / "build/ios/Payload/Mast.app"
 PORTS = {
     "Mullion": ("mullion", "Direct3D 9–12 / DXGI ; D3D12 validé sur Duo"),
-    "audio": ("audio", "Core Audio ; microphone et MIDI logiciel incomplets"),
+    "audio": ("audio", "Core Audio, microphone et synthèse General MIDI sur iOS"),
     "input": ("input", "GameController et commandes tactiles ; USB/HID générique incomplet"),
     "net": ("net", "Network/CFNetwork ; distinct de Schannel"),
     "media": ("media", "FFmpeg, VideoToolbox et export MP4 par AVFoundation"),
@@ -88,7 +88,7 @@ def macho(path):
     return info
 
 
-def dependency_role(path):
+def dependency_role(path, schannel):
     name = path.name
     if name == "libmast.dylib":
         return "Cœur statique iOS + libmast-copy1…7 ; processus hôtes macOS remplacés par slots iOS"
@@ -101,6 +101,8 @@ def dependency_role(path):
     if name.startswith(("libSDL", "libusb")):
         return "Remplacement partiel par GameController/UIKit ; périphériques USB/HID génériques non portés"
     if name.startswith(("libgnutls", "libnettle", "libhogweed", "libgmp", "libtasn1")):
+        if schannel:
+            return "Recompilé pour iOS et utilisé par le fournisseur Schannel"
         return "Absent : Schannel non porté ; HTTPS WinHTTP/WinINet utilise les API Apple du pont net"
     if name.startswith(("libglib", "libgobject", "libgmodule", "libintl", "libpcre2")):
         return "Non embarqué : dépendance de la pile macOS GStreamer/GLib non utilisée par la pile iOS actuelle"
@@ -166,10 +168,11 @@ def main():
         if len(set(owners)) > 1:
             issues.append(f"Duplicate Objective-C implementation: {name}")
     dependencies = []
+    schannel = "libgnutls.30.dylib" in bundled
     for path in sorted((mac / "Libraries").rglob("*.dylib")):
         if path.is_symlink():
             continue
-        role = dependency_role(path)
+        role = dependency_role(path, schannel)
         if role is None:
             issues.append(f"Unclassified macOS dependency: {path.name}")
         dependencies.append(dict(path=str(path.relative_to(mac)), iOS=role))
@@ -185,8 +188,9 @@ def main():
                   versions=versions,
                   complete=complete, packagingPassed=not issues, issues=issues, bridges=bridges,
                   binaries=binaries, objectiveCClasses=classes, macOSLibraries=dependencies, missingDLLDeclarations=missing,
-                  notCovered=["Windows 32-bit", "Direct3D 3–9 rendering on iPhone", "Schannel", "Named persisted keys", "Printing", ".NET execution on iOS", "Web views",
-                              "Physical microphone and VideoToolbox validation", "Software MIDI instrument", "Generic USB/HID"],
+                  notCovered=["Windows 32-bit", "Direct3D 3–9 rendering on iPhone", "Schannel on iPhone" if schannel else "Schannel",
+                              "Named persisted keys", "Physical printing", "Extended .NET compatibility on iPhone", "Web views",
+                              "Physical microphone, MIDI and VideoToolbox validation", "Generic USB/HID"],
                   lifecycle="New ddraw/drawing/gdiplus/services copies remain spent after exit until cleanup is implemented; four copies each")
     (folder / "audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     text = ["# Bibliothèques Mast macOS → iOS", "", "Audit reproductible : `python3 scripts/audit_libraries.py`.", "",
@@ -198,7 +202,7 @@ def main():
             "| Pont macOS | iOS embarqué | Portée / limite |", "| --- | --- | --- |"]
     text += [f"| {b['macOS']} | {b['iOS'] if b['embedded'] else 'Absent'} | {b['note']} |" for b in bridges]
     text += ["", "DLL sans fournisseur iOS déclaré : " + ", ".join(f"`{d}`" for d in missing) + ".", "",
-             "Même si `ddraw.dll` existe, cela ne couvre pas Direct3D 3–7 ; Direct3D 8 manque aussi.", "",
+             "Le pont DirectDraw fournit la voie 2D. Le build peut aussi inclure le profil DXVK/D7VK pour Direct3D 3 à 9.", "",
              "## Dépendances macOS", "", "| Bibliothèque | Traitement iOS |", "| --- | --- |"]
     text += [f"| `{d['path']}` | {d['iOS']} |" for d in dependencies]
     text += ["", "## Limites", "", report["lifecycle"], "", ", ".join(report["notCovered"]) + ".", "",

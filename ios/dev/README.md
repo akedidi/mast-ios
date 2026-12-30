@@ -36,6 +36,20 @@ python3 scripts/build_ios.py --skip-core --parts app --llvm /path/to/llvm/bin
 
 To add the Vulkan bridge, follow [the iOS graphics instructions](../GRAPHICS.md) before assembling the app.
 
+Schannel uses the same GnuTLS provider as Mast on macOS. Build its pinned
+libraries with the iOS SDK, then rebuild the host and its copies with
+`GNUTLS_BUILT` pointing to that output.
+
+```sh
+(
+  cd ../..
+  bash third_party/fetch.sh gmp nettle libtasn1 gnutls
+  bash ios/tls/build.sh build/ios-gnutls iphoneos
+)
+GNUTLS_BUILT="$(cd ../../build/ios-gnutls && pwd)" \
+  python3 scripts/build_ios.py --skip-core --parts host copies app --llvm /path/to/llvm/bin
+```
+
 The media bridge is needed by Control. The app is assembled in the repository's `build/ios/Payload/Mast.app`. Complete the needed bridges before launching it.
 
 ## Local framework

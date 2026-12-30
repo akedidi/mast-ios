@@ -21,6 +21,7 @@
 #ifdef MAST_IOS
 // GnuTLS doesn't know where iOS has a 32-bit program's memory.
 #include "host/bridge-parts.h"
+#include "ios/held.h"
 #define P(x) ((void *)(uintptr_t)bridge_far(x))
 #else
 #define P(x) ((void *)(uintptr_t)(x))
@@ -41,19 +42,23 @@ FUNCTIONS(DECLARE)
 
 static int there;
 static void load(void) {
+#ifdef MAST_IOS
+    void *l = dlopen("@executable_path/Frameworks/libgnutls.30.dylib", RTLD_NOW | RTLD_LOCAL);
+#else
     Dl_info own;
     char path[4096];
     if (!dladdr((void *)load, &own)) return;
     const char *end = strrchr(own.dli_fname, '/');
     snprintf(path, sizeof path, "%.*s/Bundled/libgnutls.30.dylib", (int)(end - own.dli_fname), own.dli_fname);
     void *l = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+#endif
     if (!l) { fprintf(stderr, "mast: %s\n", dlerror()); return; }
 #define FIND(f) if (!(p_##f = (__typeof__(p_##f))dlsym(l, #f))) { fprintf(stderr, "mast: GnuTLS has no " #f "\n"); return; }
     FUNCTIONS(FIND)
     there = p_gnutls_global_init() == 0;
 }
 
-typedef struct {
+typedef struct session {
     gnutls_session_t tls;
     gnutls_certificate_credentials_t own;
     const uint8_t *in;       // what the peer sent and the connection hasn't read, only during a call
@@ -63,7 +68,15 @@ typedef struct {
     int shown, waiting;      // the peer's certificates were told of, and the handshake's result waits
     int server;
     uint64_t result;
+#ifdef MAST_IOS
+    struct session *next, **previous;
+#endif
 } session;
+
+#ifdef MAST_IOS
+static pthread_mutex_t sessions_lock = PTHREAD_MUTEX_INITIALIZER;
+static session *sessions;
+#endif
 
 static ssize_t take(gnutls_transport_ptr_t c, void *to, size_t size) {
     session *s = c;
@@ -88,11 +101,26 @@ static ssize_t hand(gnutls_transport_ptr_t c, const void *from, size_t size) {
     return (ssize_t)size;
 }
 static void end(session *s) {
+    if (!s) return;
+#ifdef MAST_IOS
+    pthread_mutex_lock(&sessions_lock);
+    if (s->previous) {
+        *s->previous = s->next;
+        if (s->next) s->next->previous = s->previous;
+    }
+    pthread_mutex_unlock(&sessions_lock);
+#endif
     if (s->tls) p_gnutls_deinit(s->tls);
     if (s->own) p_gnutls_certificate_free_credentials(s->own);
     free(s->out);
     free(s);
 }
+#ifdef MAST_IOS
+// The runtime calls this after the guest and its visitors have stopped.
+void mast_tls_end_all(void) {
+    while (sessions) end(sessions);
+}
+#endif
 // The errors that `runtime/src/sspi.rt` knows, which are Secure Transport's numbers.
 static uint64_t error(int r) {
     int e;
@@ -138,6 +166,14 @@ static session *begin(const char *host, size_t size, uint64_t least, uint64_t mo
         name[size] = 0;
         if (inet_pton(AF_INET, name, address) != 1 && inet_pton(AF_INET6, name, address) != 1) p_gnutls_server_name_set(s->tls, GNUTLS_NAME_DNS, name, size);
     }
+#ifdef MAST_IOS
+    pthread_mutex_lock(&sessions_lock);
+    s->next = sessions;
+    s->previous = &sessions;
+    if (sessions) sessions->previous = &s->next;
+    sessions = s;
+    pthread_mutex_unlock(&sessions_lock);
+#endif
     return s;
 }
 // The connection's own certificate and those above it, each in DER with its size before it in 4 bytes, and its private key, which
@@ -227,7 +263,7 @@ static uint64_t suite(session *s) {
     return 0;
 }
 
-uint64_t mast_tls(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+static uint64_t tls(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     session *s = P(a);
     switch (what) {
     case 1: return N(begin(P(a), b, c, d, e));
@@ -267,4 +303,15 @@ uint64_t mast_tls(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d,
     case 12: return identify(s, P(b), c, P(d));
     }
     return 0;
+}
+
+uint64_t mast_tls(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+#ifdef MAST_IOS
+    mast_ios_busy();
+#endif
+    uint64_t result = tls(what, a, b, c, d, e, f);
+#ifdef MAST_IOS
+    mast_ios_free_to_stop();
+#endif
+    return result;
 }
