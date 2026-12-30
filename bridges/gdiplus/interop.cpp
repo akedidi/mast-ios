@@ -5,18 +5,21 @@
 #include "bytes.hpp"
 #include <unordered_map>
 
+namespace {
+std::mutex function_lock;
+std::map<std::string, mbi_addr> known_functions;
+}
+
 mbi_addr found_function(const char *module, const char *name) {
-    static std::mutex lock;
-    static std::map<std::string, mbi_addr> known;
     {
-        std::lock_guard g(lock);
-        auto i = known.find(name);
-        if (i != known.end()) return i->second;
+        std::lock_guard g(function_lock);
+        auto i = known_functions.find(name);
+        if (i != known_functions.end()) return i->second;
     }
     mbi_addr f = program_function(module, name);
     if (!f) say(MBI_LOG_WARNING, "%s has no %s", module, name);
-    std::lock_guard g(lock);
-    return known[name] = f;
+    std::lock_guard g(function_lock);
+    return known_functions[name] = f;
 }
 #define GDI(name, types, ...) program("gdi32.dll", #name, types, __VA_ARGS__)
 
@@ -155,6 +158,15 @@ std::unique_ptr<Graphics> graphics_of_window(HWND w) {
 struct Lent { std::unique_ptr<DeviceDC> dc; std::vector<DWORD> was; };
 static std::mutex lent_lock;
 static std::map<uint64_t, Lent> lent;
+
+#ifdef MAST_IOS
+bool gdip_clear_interop() {
+    if (!lent.empty()) return false;
+    known_functions.clear();
+    return true;
+}
+#endif
+
 uint64_t get_dc(Graphics &g) {
     if (g.dc) { g.given = g.dc->hdc; g.busy = true; return g.given; }
     int w = g.size.w(), h = g.size.h();

@@ -191,7 +191,7 @@ def main():
                   notCovered=["Windows 32-bit", "Direct3D 3–9 rendering on iPhone", "Schannel on iPhone" if schannel else "Schannel",
                               "Named persisted keys on iPhone", "Physical printing", "Extended .NET compatibility on iPhone", "Web views",
                               "Physical microphone, MIDI and VideoToolbox validation", "Generic USB/HID"],
-                  lifecycle="Since build 36, DirectDraw returns clean copies for reuse. Drawing, GDI+ and COM services still retire their copies after exit; four copies each.")
+                  lifecycle="DirectDraw returns clean copies since build 36, and GDI+ since build 39. Direct2D/DirectWrite/WIC and COM services still retire their copies after exit.")
     (folder / "audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     text = ["# Bibliothèques Mast macOS → iOS", "", "Audit reproductible : `python3 scripts/audit_libraries.py`.", "",
             f"Référence binaire macOS : {versions['macOSFramework']}. App iOS : {versions['iOS']} build {versions['build']}. "

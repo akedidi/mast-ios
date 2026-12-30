@@ -89,10 +89,10 @@ a count of individual Windows APIs.
   AUMIDISynth with nonzero stereo samples and completes a timed MIDI stream.
   Windows media tests write and read H.264 and HEVC MP4 using the AVFoundation
   writer.
-- [ ] Bridge reuse and process cleanup: DirectDraw returns clean copies for
-  reuse. The simulator exercised repeated offscreen draws and parent/child
-  overlap. A copy with a live guest object is retired. Presentation and the
-  cleanup of Direct2D/DirectWrite/WIC, GDI+ and COM services remain to verify.
+- [ ] Bridge reuse and process cleanup: DirectDraw and GDI+ return clean
+  copies for reuse. The simulator exercised repeated rendering and a copy
+  retirement when a Windows guest left an object alive. Presentation on
+  device and cleanup of Direct2D/DirectWrite/WIC and COM services remain open.
 - [ ] Additional-component management and public framework API: the iOS
   framework now exposes Mast's shared redistributable catalog through
   `mast_addon_name`. Dependency scanning, installer selection, approval and

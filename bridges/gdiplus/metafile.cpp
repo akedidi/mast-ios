@@ -132,6 +132,11 @@ void play_record(Playing &p, INT type, UINT flags, const BYTE *data, UINT size) 
     else p.gdi.emf(uint32_t(type), data, size);
 }
 }
+
+#ifdef MAST_IOS
+bool gdip_has_playback() { return !playing.empty(); }
+#endif
+
 Status play(Graphics &g, Metafile &f, const PointF (&to)[3], const RectF &from, INT unit, const ImageAttributes *a, EachRecord each, void *context) {
     if (f.recorder) return ObjectBusy;
     auto dots = [&](double dpi) { return unit == UnitPoint ? dpi / 72 : unit == UnitInch ? dpi : unit == UnitDocument ? dpi / 300 : unit == UnitMillimeter ? dpi / 25.4 : 1; };

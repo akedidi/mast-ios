@@ -38,6 +38,16 @@ GDIP_OBJECT(Path) GDIP_OBJECT(PathIterator) GDIP_OBJECT(Region) GDIP_OBJECT(Matr
 GDIP_OBJECT(ImageAttributes) GDIP_OBJECT(Brush) GDIP_OBJECT(Pen) GDIP_OBJECT(CustomCap) GDIP_OBJECT(Graphics) GDIP_OBJECT(Effect)
 GDIP_OBJECT(Font) GDIP_OBJECT(FamilyHandle) GDIP_OBJECT(Collection) GDIP_OBJECT(StringFormat)
 
+#ifdef MAST_IOS
+void *gdip_new(size_t size);
+void gdip_delete(void *pointer) noexcept;
+#define GDIP_HEAP \
+    static void *operator new(size_t size) { return gdip_new(size); } \
+    static void operator delete(void *pointer) noexcept { gdip_delete(pointer); }
+#else
+#define GDIP_HEAP
+#endif
+
 enum : INT { UnitWorld, UnitDisplay, UnitPixel, UnitPoint, UnitInch, UnitDocument, UnitMillimeter };
 enum : INT { FillAlternate, FillWinding };
 enum : INT { WrapTile, WrapTileFlipX, WrapTileFlipY, WrapTileFlipXY, WrapClamp };
@@ -138,6 +148,7 @@ Box bounds_of(const Shape &s);
 struct CustomCap;
 struct Pen;
 struct Path {
+    GDIP_HEAP
     uint32_t tag = 0x50617468;
     INT fill = FillAlternate;
     std::vector<PointF> points;
@@ -182,6 +193,7 @@ struct Node {
 };
 using NodeRef = std::shared_ptr<const Node>;
 struct Region {
+    GDIP_HEAP
     uint32_t tag = 0x5267696F;
     NodeRef root = infinite();
     static NodeRef infinite();
@@ -198,10 +210,15 @@ struct Region {
 };
 NodeRef region_from_scans(const Scans &s);
 
-struct Matrix { uint32_t tag = 0x4D617472; Xform m; };
+struct Matrix {
+    GDIP_HEAP
+    uint32_t tag = 0x4D617472;
+    Xform m;
+};
 
 struct ColorMatrix { REAL m[5][5]; };
 struct ImageAttributes {
+    GDIP_HEAP
     uint32_t tag = 0x41747472;
     struct Part {
         bool set = false, none = false;
@@ -229,6 +246,7 @@ struct Graphics;
 struct Encoding;
 enum : INT { ImageUnknown, ImageBitmap, ImageMetafile };
 struct Image {
+    GDIP_HEAP
     uint32_t tag = 0x496D6167;
     INT kind;
     GUID raw{};
@@ -314,6 +332,7 @@ void spread(Pixels &p, const std::vector<ARGB> &palette, INT dither, REAL thresh
 
 struct Metafile;
 struct Brush {
+    GDIP_HEAP
     uint32_t tag = 0x42727368;
     INT kind;
     explicit Brush(INT kind) : kind(kind) {}
@@ -362,6 +381,7 @@ std::unique_ptr<Paint> solid_paint(ARGB color);
 std::unique_ptr<Paint> paint_of(const Brush &b, const Graphics &g, const Box &area);
 
 struct CustomCap {
+    GDIP_HEAP
     uint32_t tag = 0x43617020;
     bool arrow = false, filled = true;
     REAL width = 0, height = 0, middle = 0;                     // the arrow's
@@ -371,6 +391,7 @@ struct CustomCap {
     void shape();                       // an arrow's paths from its numbers
 };
 struct Pen {
+    GDIP_HEAP
     uint32_t tag = 0x50656E20;
     REAL width = 1;
     INT unit = UnitWorld;
@@ -395,8 +416,19 @@ struct Family {
     bool has(INT style) const;
 };
 using FamilyRef = std::shared_ptr<Family>;
-struct FamilyHandle { uint32_t tag = 0x466D6C48; FamilyRef family; bool shared = false; };
-struct Collection { uint32_t tag = 0x436F6C6C; bool installed = false; std::vector<FamilyRef> families; std::vector<std::unique_ptr<FamilyHandle>> handles; };
+struct FamilyHandle {
+    GDIP_HEAP
+    uint32_t tag = 0x466D6C48;
+    FamilyRef family;
+    bool shared = false;
+};
+struct Collection {
+    GDIP_HEAP
+    uint32_t tag = 0x436F6C6C;
+    bool installed = false;
+    std::vector<FamilyRef> families;
+    std::vector<std::unique_ptr<FamilyHandle>> handles;
+};
 struct Face {
     CTFontRef font = nullptr;           // of the size of its em
     int em = 2048, ascent = 0, descent = 0, spacing = 0;
@@ -406,6 +438,7 @@ struct Face {
     ~Face() { if (font) CFRelease(font); }
 };
 struct Font {
+    GDIP_HEAP
     uint32_t tag = 0x466F6E74;
     FamilyRef family;
     REAL size;
@@ -418,6 +451,7 @@ FamilyRef generic(int which);           // 0 serif, 1 sans serif, 2 monospace
 
 struct CharacterRange { INT First, Length; };
 struct StringFormat {
+    GDIP_HEAP
     uint32_t tag = 0x53747246;
     UINT flags = 0;
     WORD language = 0, digit_language = 0;
@@ -453,6 +487,7 @@ struct DeviceDC {
     void draw(const Box &area, bool reads, const std::function<void(Target &)> &f);
 };
 struct Graphics {
+    GDIP_HEAP
     uint32_t tag = 0x47726170;
     State s;
     struct Saved { UINT id; State s; };

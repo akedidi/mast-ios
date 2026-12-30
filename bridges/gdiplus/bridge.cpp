@@ -9,13 +9,43 @@
 #include <unistd.h>
 #include "gdiplus.hpp"
 
+#ifdef MAST_IOS
+#include "../../ios/engine-cleanup.h"
+
+namespace {
+std::atomic<size_t> live_objects;
+std::mutex allocation_lock;
+std::set<void *> allocations;
+}
+
+void *gdip_new(size_t size) {
+    void *pointer = ::operator new(size);
+    ++live_objects;
+    return pointer;
+}
+void gdip_delete(void *pointer) noexcept {
+    if (!pointer) return;
+    ::operator delete(pointer);
+    --live_objects;
+}
+
+bool gdip_has_playback();
+bool gdip_clear_interop();
+void gdip_clear_fonts();
+void gdip_clear_text();
+#endif
+
 std::atomic<int> gdip_started{0};
 std::vector<mbi_export> &gdip_exports() { static std::vector<mbi_export> all; return all; }
 CGColorSpaceRef srgb() { static CGColorSpaceRef const s = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); return s; }
+
+namespace {
+std::mutex warning_lock;
+std::set<std::string> told;
+}
+
 Status not_done(const char *what) {
-    static std::mutex lock;
-    static std::set<std::string> told;
-    std::lock_guard g(lock);
+    std::lock_guard g(warning_lock);
     if (told.insert(what).second) say(MBI_LOG_WARNING, "%s is not there", what);
     return NotImplemented;
 }
@@ -34,11 +64,33 @@ static void shutdown(uintptr_t) { int n = gdip_started; while (n > 0 && !gdip_st
 static Status hook(mbi::out<uintptr_t> token) { NEED(token); *token = 1; return Ok; }
 static void unhook(uintptr_t) {}
 // A 32-bit program doesn't reach malloc's memory, and gets its own heap's.
-static void *allocate(size_t n) { return host->narrow ? program<void *>("kernel32.dll", "GlobalAlloc", "pIZ", 0, n ? n : 1) : malloc(n ? n : 1); }
+static void *allocate(size_t n) {
+    if (host->narrow) return program<void *>("kernel32.dll", "GlobalAlloc", "pIZ", 0, n ? n : 1);
+    void *pointer = malloc(n ? n : 1);
+#ifdef MAST_IOS
+    if (pointer) {
+        try {
+            std::lock_guard g(allocation_lock);
+            allocations.insert(pointer);
+        } catch (const std::bad_alloc &) {
+            free(pointer);
+            return nullptr;
+        }
+    }
+#endif
+    return pointer;
+}
 // What GdipAlloc never gave is left alone, where Windows' heap would only say no.
 static void release(void *p) {
     if (p && host->narrow) program("kernel32.dll", "GlobalFree", "pp", p);
-    else if (p && malloc_size(p)) free(p);
+    else if (p) {
+#ifdef MAST_IOS
+        std::lock_guard g(allocation_lock);
+        if (allocations.erase(p)) free(p);
+#else
+        if (malloc_size(p)) free(p);
+#endif
+    }
 }
 static const Exported rows[] = { mbi::row("GdiplusStartup", &startup), mbi::row("GdiplusShutdown", &shutdown), mbi::row("GdiplusNotificationHook", &hook), mbi::row("GdiplusNotificationUnhook", &unhook), mbi::row("GdipAlloc", &allocate), mbi::row("GdipFree", &release) };
 
@@ -49,6 +101,7 @@ class FileStream final : public Object<IStream> {
     int file;
     bool writes;
 public:
+    GDIP_HEAP
     FileStream(int f, bool writes) : file(f), writes(writes) {}
     ~FileStream() override { close(file); }
     HRESULT Read(void *to, ULONG size, mbi::out<ULONG> done) override { if (!to) return E_POINTER; ssize_t n = read(file, to, size); if (done) *done = ULONG(std::max<ssize_t>(0, n)); return n < 0 ? E_FAIL : ULONG(n) < size ? S_FALSE : S_OK; }
@@ -103,6 +156,21 @@ GDIP(GdipCreateStreamOnFile, const WCHAR *file, UINT access, IStream **out) {
     return Ok;
 }
 GDIP(GdipPlayTSClientRecord, void *) { return not_done("GdipPlayTSClientRecord"); }
+
+#ifdef MAST_IOS
+extern "C" int mast_engine_over() {
+    // Guest calls have stopped. Borrowed DCs and playback callbacks can
+    // hold guest addresses, and abandoned objects keep their own bridge.
+    if (gdip_started || !allocations.empty() || gdip_has_playback() || !gdip_clear_interop()) return MAST_ENGINE_RETAINED;
+    gdip_clear_text();
+    gdip_clear_fonts();
+    if (live_objects) return MAST_ENGINE_RETAINED;
+    told.clear();
+    host = nullptr;
+    // The exported tables and the host color space are process-wide.
+    return MAST_ENGINE_KEEP_STATICS;
+}
+#endif
 
 static mbi_status attach(const mbi_host *h) {
     if (h->abi_version != MBI_ABI_VERSION || h->size < sizeof(mbi_host)) return MBI_FAILED;

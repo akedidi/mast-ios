@@ -88,34 +88,36 @@ bool Family::has(INT style) const { return face(style) != nullptr; }
 
 // Made anew when the program adds fonts.
 using Names = std::map<std::u16string, std::string>;
+namespace {
+std::mutex names_lock, families_lock, collections_lock;
+std::shared_ptr<const Names> names, family_names, collection_names;
+std::map<std::u16string, FamilyRef> families;
+std::vector<std::unique_ptr<Collection>> collections;
+unsigned long names_version;
+}
+
 static std::shared_ptr<const Names> mac_families() {
-    static std::mutex lock;
-    static std::shared_ptr<const Names> all;
-    static unsigned long made;
     unsigned long now = mast_fonts_version();
-    std::lock_guard held(lock);
-    if (all && made == now) return all;
-    made = now;
-    all = [] {
+    std::lock_guard held(names_lock);
+    if (names && names_version == now) return names;
+    names_version = now;
+    names = [] {
         Names m;
         Held<CFArrayRef> names(CTFontManagerCopyAvailableFontFamilyNames());
         for (CFIndex i = 0; names && i < CFArrayGetCount(names); i++) { auto s = text_of(static_cast<CFStringRef>(CFArrayGetValueAtIndex(names, i))); if (!s.empty() && s[0] != '.') m[lower(s)] = narrow(s.c_str()); }
         return std::make_shared<const Names>(std::move(m));
     }();
-    return all;
+    return names;
 }
 FamilyRef family_named(const std::u16string &name, Collection *in) {
     if (name.empty()) return nullptr;
     std::u16string key = lower(name[0] == '@' ? name.substr(1) : name);
     if (in && !in->installed) { for (auto &f : in->families) if (lower(f->name) == key) return f; return nullptr; }
-    static std::mutex lock;
-    static std::map<std::u16string, FamilyRef> known;
-    static std::shared_ptr<const Names> of;
     auto all = mac_families();
-    std::lock_guard g(lock);
-    if (of != all) { of = all; known.clear(); }
-    auto i = known.find(key);
-    if (i != known.end()) return i->second;
+    std::lock_guard g(families_lock);
+    if (family_names != all) { family_names = all; families.clear(); }
+    auto i = families.find(key);
+    if (i != families.end()) return i->second;
     auto &mac = *all;
     std::string found, called;
     for (auto &s : SUBSTITUTES) if (lower(widen(s[0])) == key) { called = s[0]; found = s[1]; }
@@ -125,7 +127,7 @@ FamilyRef family_named(const std::u16string &name, Collection *in) {
     auto f = std::make_shared<Family>();
     f->name = widen(called);
     f->mac = found;
-    return known[key] = f;
+    return families[key] = f;
 }
 FamilyRef generic(int which) {
     FamilyRef f = family_named(which == 0 ? u"Times New Roman" : which == 1 ? u"Microsoft Sans Serif" : u"Courier New", nullptr);
@@ -156,25 +158,20 @@ METRIC(LineSpacing, spacing)
 
 // Collections.
 static Collection *installed() {
-    static std::mutex lock;
-    static std::shared_ptr<const Names> of;
-    static Collection *all;
     auto now = mac_families();
-    std::lock_guard held(lock);
-    if (all && of == now) return all;
-    of = now;
-    // Whoever has the one before keeps it.
-    all = [&] {
-        auto *c = new Collection;
-        c->installed = true;
-        std::map<std::u16string, std::u16string> names;
-        for (auto &m : *now) names[m.first] = widen(m.second);
-        for (auto &s : SUBSTITUTES) { auto n = widen(s[0]); names[lower(n)] = n; }
-        names[u"microsoft sans serif"] = u"Microsoft Sans Serif";
-        for (auto &n : names) if (auto f = family_named(n.second, nullptr)) c->families.push_back(f);
-        return c;
-    }();
-    return all;
+    std::lock_guard held(collections_lock);
+    if (!collections.empty() && collection_names == now) return collections.back().get();
+    auto c = std::make_unique<Collection>();
+    c->installed = true;
+    std::map<std::u16string, std::u16string> names;
+    for (auto &m : *now) names[m.first] = widen(m.second);
+    for (auto &s : SUBSTITUTES) { auto n = widen(s[0]); names[lower(n)] = n; }
+    names[u"microsoft sans serif"] = u"Microsoft Sans Serif";
+    for (auto &n : names) if (auto f = family_named(n.second, nullptr)) c->families.push_back(f);
+    // Callers may still use a collection issued before the font list changed.
+    collections.push_back(std::move(c));
+    collection_names = now;
+    return collections.back().get();
 }
 GDIP(GdipNewInstalledFontCollection, mbi::out<Collection *> out) { NEED(out); *out = installed(); return Ok; }
 GDIP(GdipNewPrivateFontCollection, mbi::out<Collection *> out) { NEED(out); *out = new Collection; return Ok; }
@@ -323,10 +320,34 @@ GDIP(GdipGetLogFontA, Font *f, Graphics *g, LogFont<char> *l) {
 
 // String formats.
 GDIP(GdipCreateStringFormat, INT flags, WORD language, mbi::out<StringFormat *> out) { NEED(out); auto *f = new StringFormat; f->flags = UINT(flags); f->language = language; *out = f; return Ok; }
-static StringFormat *shared_format(bool exact) {
-    static StringFormat *const both[2] = { [] { auto *f = new StringFormat; f->shared = true; return f; }(), [] { auto *f = new StringFormat; f->shared = true; f->flags = 0x6004; f->trimming = 0; f->leading = f->trailing = 0; f->tracking = 1; return f; }() };
-    return both[exact];
+static StringFormat generic_format(bool exact) {
+    StringFormat format;
+    format.shared = true;
+    if (exact) {
+        format.flags = 0x6004;
+        format.trimming = 0;
+        format.leading = format.trailing = 0;
+        format.tracking = 1;
+    }
+    return format;
 }
+static std::array<StringFormat, 2> &shared_formats() {
+    static std::array<StringFormat, 2> formats = { generic_format(false), generic_format(true) };
+    return formats;
+}
+static StringFormat *shared_format(bool exact) { return &shared_formats()[exact]; }
+
+#ifdef MAST_IOS
+void gdip_clear_fonts() {
+    collections.clear();
+    families.clear();
+    collection_names.reset();
+    family_names.reset();
+    names.reset();
+    shared_formats() = { generic_format(false), generic_format(true) };
+}
+#endif
+
 GDIP(GdipStringFormatGetGenericDefault, mbi::out<StringFormat *> out) { NEED(out); *out = shared_format(false); return Ok; }
 GDIP(GdipStringFormatGetGenericTypographic, mbi::out<StringFormat *> out) { NEED(out); *out = shared_format(true); return Ok; }
 GDIP(GdipDeleteStringFormat, StringFormat *f) { NEED(good(f)); if (f->shared) return Ok; f->tag = 0; delete f; return Ok; }

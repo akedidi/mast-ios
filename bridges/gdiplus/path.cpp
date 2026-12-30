@@ -232,6 +232,7 @@ GDIP(GdipIsOutlineVisiblePathPoint, Path *p, REAL x, REAL y, Pen *pen, Graphics 
 GDIP(GdipIsOutlineVisiblePathPointI, Path *p, INT x, INT y, Pen *pen, Graphics *g, BOOL *out) { NEED(good(pen)); return on_path(p, REAL(x), REAL(y), pen, g, out); }
 
 struct PathIterator {
+    GDIP_HEAP
     uint32_t tag = 0x49746572;
     std::vector<PointF> points;
     std::vector<BYTE> types;

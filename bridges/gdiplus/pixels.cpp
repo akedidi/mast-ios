@@ -133,10 +133,10 @@ std::vector<ARGB> default_palette(INT format, UINT *flags) {
 
 Bitmap::Bitmap(int w, int h, INT format, bool clear) : Image(ImageBitmap), w(w), h(h), format(format), stride(stride_of(w, format)) {
     raw = mbi::guid_of("B96B3CAA-0728-11D3-9D7B-0000F81EF32E");
+    palette = default_palette(format, &palette_flags);
     size_t size = size_t(stride) * size_t(h);
     bits = static_cast<BYTE *>(clear ? calloc(size + 16, 1) : malloc(size + 16));
     if (!bits) throw std::bad_alloc();
-    palette = default_palette(format, &palette_flags);
     if (format & FormatAlpha) flags = 2;
 }
 Bitmap::Bitmap(int w, int h, INT format, int stride, BYTE *bits) : Image(ImageBitmap), w(w), h(h), format(format), stride(stride), bits(bits), own(false) {
@@ -144,7 +144,15 @@ Bitmap::Bitmap(int w, int h, INT format, int stride, BYTE *bits) : Image(ImageBi
     palette = default_palette(format, &palette_flags);
     if (format & FormatAlpha) flags = 2;
 }
-Bitmap::~Bitmap() { if (own) free(bits); }
+static void free_conversion(BYTE *bits) {
+    if (!bits) return;
+    if (host->narrow) host->release(bits);
+    else free(bits);
+}
+Bitmap::~Bitmap() {
+    free_conversion(locked.made);
+    if (own) free(bits);
+}
 void Bitmap::load(int y, int x, int n, ARGB *to) const { load_row(format, row(y), palette, x, n, to); }
 void Bitmap::store(int y, int x, int n, const ARGB *from) { store_row(format, row(y), palette, x, n, from); }
 bool Bitmap::alpha() const { return format & FormatAlpha || (format & FormatIndexed && std::any_of(palette.begin(), palette.end(), [](ARGB c) { return c >> 24 != 255; })); }
@@ -220,7 +228,12 @@ GDIP(GdipBitmapLockBits, Bitmap *b, const RectI *rect, UINT mode, INT format, mb
             d->Scan0 = made = static_cast<BYTE *>(low);
             if (!d->Scan0) return OutOfMemory;
         }
-        if (mode & 1) for (int y = 0; y < r.Height; y++) copy_row(*b, b->format, b->row(r.Y + y), r.X, format, d->Scan0 + int64_t(d->Stride) * y, 0, r.Width);
+        try {
+            if (mode & 1) for (int y = 0; y < r.Height; y++) copy_row(*b, b->format, b->row(r.Y + y), r.X, format, d->Scan0 + int64_t(d->Stride) * y, 0, r.Width);
+        } catch (...) {
+            if (made) { free_conversion(made); d->Scan0 = nullptr; }
+            throw;
+        }
     }
     b->busy = true;
     b->locked = { r, mode, format, direct, buffer, made };
@@ -233,7 +246,7 @@ GDIP(GdipBitmapUnlockBits, Bitmap *b, mbi::io<BitmapData> d) {
     auto l = b->locked;
     if (!l.direct) {
         if (l.mode & 2) for (int y = 0; y < l.r.Height; y++) copy_row(*b, l.format, d->Scan0 + int64_t(d->Stride) * y, 0, b->format, b->row(l.r.Y + y), l.r.X, l.r.Width);
-        if (!l.buffer) { if (host->narrow) host->release(l.made); else free(l.made); d->Scan0 = nullptr; }
+        if (!l.buffer) { free_conversion(l.made); d->Scan0 = nullptr; }
     }
     b->busy = false;
     b->locked = {};

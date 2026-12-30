@@ -22,6 +22,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "engine-cleanup.h"
 #ifdef MAST_IOS_END_TRACE
 #include <stdio.h>
 #define END_NOTE(...) fprintf(stderr, "Mast engine cleanup: " __VA_ARGS__)
@@ -338,7 +339,7 @@ int __cxa_atexit(void (*f)(void *), void *with, void *library) { return 0; }
 
 // What else the engine made that goes on without a thread of its own: its own file says it, and lets go of it. One without
 // such a file stays its program's.
-__attribute__((weak)) int mast_engine_over(void) { return 0; }
+__attribute__((weak)) int mast_engine_over(void) { return MAST_ENGINE_RETAINED; }
 // Wakes the program's threads that wait in the engine, which `end` then ends. The caller does it until they are gone.
 __attribute__((visibility("default"))) void mast_engine_leave(void (*end)(void)) {
     stop = end;
@@ -367,12 +368,23 @@ __attribute__((visibility("default"))) int mast_engine_end(int ms) {
         REAL(nanosleep)(&bit, 0);
     }
     if (uncounted) { END_NOTE("untracked threads remain\n"); return 0; }
-    if (!mast_engine_over()) { END_NOTE("the engine retained its resources\n"); return 0; }
+    int cleanup = mast_engine_over();
+    if (!cleanup) { END_NOTE("the engine retained its resources\n"); return 0; }
     end_sources();
     for (int left = ms / 5; blocks; left--) {
         if (left <= 0) { END_NOTE("%d queued blocks remain\n", (int)blocks); return 0; }
         struct timespec bit = {0, 5000000};
         REAL(nanosleep)(&bit, 0);
+    }
+    // This engine has cleared its guest state and still owns its statics.
+    // Keep the pthread key. All workers that used it have already joined.
+    if (cleanup == MAST_ENGINE_KEEP_STATICS) {
+        pthread_mutex_lock(&lock);
+        int waiting = guests != NULL;
+        pthread_mutex_unlock(&lock);
+        if (waiting) { END_NOTE("guest threads are still waiting\n"); return 0; }
+        leaving = 0;
+        return 1;
     }
     // The next program's makes its own.
     pthread_once(&once, make);

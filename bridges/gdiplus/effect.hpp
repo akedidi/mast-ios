@@ -6,6 +6,7 @@
 #include "gdiplus.hpp"
 
 struct Effect {
+    GDIP_HEAP
     uint32_t tag = 0x45666665;
     int kind = 0;
     std::vector<uint8_t> parameters;

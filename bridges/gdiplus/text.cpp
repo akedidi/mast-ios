@@ -295,14 +295,17 @@ Layout lay_out(const WCHAR *text, INT n, const Face *face, double em, const Rect
 // Outlines.
 struct Outline { Held<CTFontRef> font; CGGlyph glyph; bool operator==(const Outline &o) const { return glyph == o.glyph && CFEqual(font, o.font); } };
 struct OutlineHash { size_t operator()(const Outline &o) const { return CFHash(o.font) * 31 + o.glyph; } };
+namespace {
+std::mutex outline_lock;
+std::unordered_map<Outline, std::shared_ptr<const Path>, OutlineHash> outlines;
+}
+
 std::shared_ptr<const Path> glyph_path(CTFontRef font, CGGlyph glyph) {
-    static std::mutex lock;
-    static std::unordered_map<Outline, std::shared_ptr<const Path>, OutlineHash> known;
     CFRetain(font);
     Outline key{ Held<CTFontRef>(font), glyph };
-    std::lock_guard g(lock);
-    auto i = known.find(key);
-    if (i != known.end()) return i->second;
+    std::lock_guard g(outline_lock);
+    auto i = outlines.find(key);
+    if (i != outlines.end()) return i->second;
     auto p = std::make_shared<Path>();
     p->fill = FillWinding;
     Held<CGPathRef> c(CTFontCreatePathForGlyph(font, glyph, nullptr));
@@ -320,8 +323,8 @@ std::shared_ptr<const Path> glyph_path(CTFontRef font, CGGlyph glyph) {
             case kCGPathElementCloseSubpath: p->close(); break;
         }
     });
-    if (known.size() > 4096) known.clear();
-    return known.emplace(std::move(key), p).first->second;
+    if (outlines.size() > 4096) outlines.clear();
+    return outlines.emplace(std::move(key), p).first->second;
 }
 void add_shape(Shape &to, const Face &face, CTFontRef font, CGGlyph glyph, const Xform &m) {
     auto p = glyph_path(font, glyph);
@@ -366,6 +369,8 @@ struct Letters {
         bool operator==(const Key &o) const { return m == o.m && x == o.x && y == o.y && bold == o.bold && of == o.of; }
     };
     struct KeyHash { size_t operator()(const Key &k) const { size_t h = OutlineHash()(k.of) * 31 + k.x * 8u + k.y; for (float v : k.m) h = h * 31 + std::hash<float>()(v); return h; } };
+    static inline std::mutex mask_lock;
+    static inline std::unordered_map<Key, std::shared_ptr<const Mask>, KeyHash> masks;
     struct One { std::shared_ptr<const Mask> mask; int x, y; };
     std::vector<One> all;
     Shape rest;
@@ -374,22 +379,20 @@ struct Letters {
         double size = CTFontGetSize(font) * std::max(length({ m.a, m.b }), length({ m.c, m.d }));
         if (!(size < 200) || !(std::abs(m.e) < 1e7) || !(std::abs(m.f) < 1e7)) { add_shape(rest, face, font, glyph, m); return; }
         double e = std::floor(m.e * 8 + 0.5) / 8, f = std::floor(m.f * 8 + 0.5) / 8, x = std::floor(e), y = std::floor(f);
-        static std::mutex lock;
-        static std::unordered_map<Key, std::shared_ptr<const Mask>, KeyHash> known;
         CFRetain(font);
         Key key{ { Held<CTFontRef>(font), glyph }, { float(m.a), float(m.b), float(m.c), float(m.d) }, uint8_t((e - x) * 8), uint8_t((f - y) * 8), uint8_t(face.embolden) };
         {
-            std::lock_guard g(lock);
-            if (auto i = known.find(key); i != known.end()) { if (!i->second->box.empty()) all.push_back({ i->second, int(x), int(y) }); return; }
+            std::lock_guard g(mask_lock);
+            if (auto i = masks.find(key); i != masks.end()) { if (!i->second->box.empty()) all.push_back({ i->second, int(x), int(y) }); return; }
         }
         Shape s;
         s.winding = true;
         add_shape(s, face, font, glyph, { m.a, m.b, m.c, m.d, e - x, f - y });
         auto mask = std::make_shared<const Mask>(s.polygons.empty() ? Mask{} : cover(s, { -4096, -4096, 4096, 4096 }));
         if (!mask->box.empty()) all.push_back({ mask, int(x), int(y) });
-        std::lock_guard g(lock);
-        if (known.size() > 8192) known.clear();
-        known.emplace(std::move(key), std::move(mask));
+        std::lock_guard g(mask_lock);
+        if (masks.size() > 8192) masks.clear();
+        masks.emplace(std::move(key), std::move(mask));
     }
     Mask mask(const Box &within) const {
         Mask m = rest.polygons.empty() ? Mask{} : cover(rest, within);
@@ -442,6 +445,13 @@ double least_bar(const Xform &m, double thick) { double k = std::sqrt(std::abs(m
 Xform upright(Xform m, const Face &f) { if (f.slant) { m.c -= f.slant * m.a; m.d -= f.slant * m.b; } return m; }
 const StringFormat PLAIN{};
 }
+
+#ifdef MAST_IOS
+void gdip_clear_text() {
+    Letters::masks.clear();
+    outlines.clear();
+}
+#endif
 
 Shape glyph_shape(const Font &font, CGGlyph g) { Shape s; s.winding = true; add_shape(s, *font.face(), font.face()->font, g, {}); return s; }
 

@@ -399,7 +399,11 @@ GDIP(GdipFindNextImageItem, Image *, void *) { return not_done("GdipFindNextImag
 GDIP(GdipGetImageItemData, Image *, void *) { return not_done("GdipGetImageItemData"); }
 
 // Cached bitmaps: the pixels as they go to a device.
-struct CachedBitmap { uint32_t tag = 0x43616368; std::unique_ptr<Bitmap> b; };
+struct CachedBitmap {
+    GDIP_HEAP
+    uint32_t tag = 0x43616368;
+    std::unique_ptr<Bitmap> b;
+};
 GDIP(GdipCreateCachedBitmap, Bitmap *b, Graphics *g, mbi::out<CachedBitmap *> out) {
     NEED(bitmap_of(b) && good(g) && out);
     std::lock_guard l(b->lock);
