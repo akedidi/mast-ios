@@ -1,8 +1,8 @@
 // Copyright 2026 MetalSharp
 // SPDX-License-Identifier: AGPL-3.0-only
 //
-// MIDI output on the Mac's General MIDI synthesizer, the MIDI stream functions, and .mid files for MCI; and sounds
-// from files, which the Mac decodes. MIDI input is in midiin.cpp.
+// MIDI output on Apple's General MIDI synthesizer, the MIDI stream functions, and .mid files for MCI; and sounds
+// from files, which the host decodes. MIDI input is in midiin.cpp.
 
 #include "../common/realtime.hpp"
 #include "winmm.hpp"
@@ -66,14 +66,19 @@ public:
     bool open() {
         audio::Device d;
         if (!audio::default_device(false, d)) return false;
-        AudioComponentDescription what = { kAudioUnitType_MusicDevice, kAudioUnitSubType_DLSSynth, kAudioUnitManufacturer_Apple, 0, 0 };
+#ifdef MAST_IOS
+        constexpr auto subtype = kAudioUnitSubType_MIDISynth;
+#else
+        constexpr auto subtype = kAudioUnitSubType_DLSSynth;
+#endif
+        AudioComponentDescription what = { kAudioUnitType_MusicDevice, subtype, kAudioUnitManufacturer_Apple, 0, 0 };
         AudioComponent c = AudioComponentFindNext(nullptr, &what);
         if (!c || AudioComponentInstanceNew(c, &unit)) return false;
         AudioStreamBasicDescription f = { static_cast<Float64>(rate), kAudioFormatLinearPCM, static_cast<AudioFormatFlags>(kAudioFormatFlagsNativeFloatPacked) | static_cast<AudioFormatFlags>(kAudioFormatFlagIsNonInterleaved), 4, 1, 4, 2, 32, 0 };
         UInt32 most = rate / 100;
-        AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &f, sizeof f);
-        AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &most, sizeof most);
-        if (AudioUnitInitialize(unit)) return false;
+        if (AudioUnitSetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &f, sizeof f) ||
+            AudioUnitSetProperty(unit, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &most, sizeof most) ||
+            AudioUnitInitialize(unit)) return false;
         stream = audio::open(d, { Sample::f32, 2, rate, 3 }, rate / 100 * 3, 0, false, audio::Route::standard);
         if (!stream) return false;
         stream->on_turn([this] { dispatch_semaphore_signal(bell); });

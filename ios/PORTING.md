@@ -1,9 +1,7 @@
 # iOS component completion
 
-Work branch: `codex/ios-component-completion`. This branch is not ready to merge
-into `akedidi/mast-ios:main`. It preserves the previously unpublished launcher
-integration before further platform changes. A compiled dependency, a declared
-symbol, an empty stub, or a simulated Windows backend is not functional parity.
+Work branch: `codex/ios-component-ports`. Use the component tests below to track
+functional coverage before merging into `akedidi/mast-ios:main`.
 
 ## New verified work
 
@@ -80,15 +78,18 @@ a count of individual Windows APIs.
   adapters for the Windows content, distinct from accessible SwiftUI buttons.
 - [ ] Printing through iOS-supported services: actual Windows document output,
   cancellation and main-thread presentation.
-- [ ] Audio and video coverage: port a software MIDI instrument and validate
-  microphone capture and VideoToolbox on iPhone. Synthetic Windows tests on
-  the simulator write and read H.264 and HEVC MP4 using the AVFoundation writer.
+- [ ] Audio and video coverage: validate MIDI output, microphone capture and
+  VideoToolbox on iPhone. On the simulator, a Windows guest plays MIDI through
+  AUMIDISynth with nonzero stereo samples and completes a timed MIDI stream.
+  Windows media tests write and read H.264 and HEVC MP4 using the AVFoundation
+  writer.
 - [ ] Bridge reuse and process cleanup: fix retained bridge copies; validate
   repeated launches and child processes without exhausting copies.
 - [ ] Additional-component management and public framework API: implement and
   validate the missing addon/lacks lifecycle rather than export empty symbols.
-- [ ] Mono/.NET and SDL: execute representative unmodified Windows applications;
-  packaged resource hashes alone do not certify runtime compatibility.
+- [ ] Mono/.NET and SDL: extend simulator coverage beyond the managed generics
+  and exception test and the eight SDL subsystem initializers. The input bridge
+  can be reused after running the SDL test three times in one simulator host.
 - [ ] Original per-game rules and optional engines: verify deferred rules and
   resource requirements before enabling them.
 - [ ] Shared game folders: new imports can opt into one C: container and a

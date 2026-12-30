@@ -12,7 +12,7 @@ typedef struct AudioComponentDescription { UInt32 componentType, componentSubTyp
 typedef UInt32 AudioUnitRenderActionFlags, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement;
 typedef OSStatus (*AURenderCallback)(void *client, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *at, UInt32 bus, UInt32 frames, AudioBufferList *data);
 typedef struct AURenderCallbackStruct { AURenderCallback inputProc; void *inputProcRefCon; } AURenderCallbackStruct;
-enum { kAudioUnitType_Output = 'auou', kAudioUnitType_MusicDevice = 'aumu', kAudioUnitSubType_RemoteIO = 'rioc', kAudioUnitSubType_DLSSynth = 'dls ', kAudioUnitManufacturer_Apple = 'appl' };
+enum { kAudioUnitType_Output = 'auou', kAudioUnitType_MusicDevice = 'aumu', kAudioUnitSubType_RemoteIO = 'rioc', kAudioUnitSubType_MIDISynth = 'msyn', kAudioUnitManufacturer_Apple = 'appl' };
 enum { kAudioUnitProperty_StreamFormat = 8, kAudioUnitProperty_MaximumFramesPerSlice = 14, kAudioUnitProperty_SetRenderCallback = 23 };
 enum { kAudioOutputUnitProperty_EnableIO = 2003, kAudioOutputUnitProperty_SetInputCallback = 2005 };
 enum { kAudioUnitScope_Global = 0, kAudioUnitScope_Input = 1, kAudioUnitScope_Output = 2 };

@@ -9,7 +9,12 @@ static mbi_status attach(const mbi_host *h) {
     host = h;
     return MBI_OK;
 }
-static void detach() { hid::leave(); pads::leave(); }
+void setup_leave();
+void input_leave() {
+    hid::leave();
+    pads::leave();
+    setup_leave();
+}
 
 extern "C" __attribute__((visibility("default"))) const mbi_bridge *mbi_bridge_entry() {
     static const std::vector<mbi_module> modules = [] {
@@ -27,6 +32,6 @@ extern "C" __attribute__((visibility("default"))) const mbi_bridge *mbi_bridge_e
         for (auto &part : { dinput_structures(), hidp_structures(), setup_structures() }) all.insert(all.end(), part.begin(), part.end());
         return all;
     }();
-    static const mbi_bridge bridge = { MBI_ABI_VERSION, sizeof(mbi_bridge), "input", "1.0", "AGPL-3.0-only", modules.data(), modules.size(), interfaces.data(), interfaces.size(), attach, detach, structures.data(), structures.size() };
+    static const mbi_bridge bridge = { MBI_ABI_VERSION, sizeof(mbi_bridge), "input", "1.0", "AGPL-3.0-only", modules.data(), modules.size(), interfaces.data(), interfaces.size(), attach, input_leave, structures.data(), structures.size() };
     return &bridge;
 }
