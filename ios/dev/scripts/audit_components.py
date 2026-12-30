@@ -156,6 +156,8 @@ def main():
         stubs = [name for name in stubs if name not in ("mast_own_key", "mast_keychain_quiet")]
     if "ios-changes.o" in members:
         stubs = [name for name in stubs if name != "mast_changes"]
+    if "signer.o" in members:
+        stubs = [name for name in stubs if name != "mast_signer"]
     replacements = {
         "web.m": "NativeServices.m : WebKit et événements DOM, validation partielle",
         "print.m": "NativeServices.m : sortie PDF et UI d’impression iOS, couverture partielle",
