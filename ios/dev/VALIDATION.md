@@ -1,5 +1,26 @@
 # Validation de la bêta source
 
+## Build 40
+
+Le build de développement arm64 compile pour iPhone. L’intégrité de l’IPA et
+de l’archive XCFramework, l’import Swift et la liaison Objective-C ont été
+vérifiés. Le build emploie le cœur Rust de développement. Les essais du build
+40 ont été menés sur simulateur iOS.
+
+- Sept phases de régression exécutent des programmes Windows x64 avec leurs
+  imports d’origine. Elles couvrent les notifications de fichiers, le PDF,
+  l’accessibilité, le sélecteur, WebKit, les sockets et le dossier partagé
+  dans un lancement parent-enfant. [Résultats](evidence/build40-services.json)
+- Le catalogue `folders.conf` fournit le même conteneur à deux exécutables.
+  Le programme Windows vérifie le lecteur D:, le dossier de travail et
+  l’ordre des arguments. Le dossier le plus profond a priorité et un dossier
+  explicitement fourni au lancement remplace les réglages du catalogue.
+- GDI+ passe 100 relances avec une seule copie du pont. Un bitmap laissé actif
+  entraîne le retrait de sa copie. Les deux relances suivantes réussissent.
+- L’audit compte 13 passerelles embarquées sur 14. Les cinq fonctions
+  publiques de détection et d’installation des redistribuables restent à
+  porter. [État du portage](../PORTING.md)
+
 ## Origine des résultats
 
 Les résultats physiques ci-dessous proviennent de l’espace de développement local. Ils ne constituent pas une reconstruction de cette copie de publication à partir d’un clone vierge. Les scripts publiés ont été adaptés aux chemins du dépôt et à la sélection explicite de votre appareil ; la signature utilise votre propre compte.

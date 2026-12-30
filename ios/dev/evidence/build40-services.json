@@ -1,0 +1,74 @@
+{
+  "passed": true,
+  "completed": true,
+  "windowsExitCodesPassed": true,
+  "windowsSocketTablesPassed": true,
+  "sharedFolderPassed": true,
+  "lowercaseFixtureImports": false,
+  "scope": "Real x64 Windows fixture running interpreted in the iOS simulator.",
+  "phases": [
+    {
+      "pdfPages": 1,
+      "phase": 0,
+      "pickerCancelled": false,
+      "runtimeError": 0,
+      "exitStatus": 0,
+      "accessibilityActivated": false
+    },
+    {
+      "pdfPages": 0,
+      "phase": 1,
+      "pickerCancelled": false,
+      "runtimeError": 0,
+      "exitStatus": 0,
+      "accessibilityActivated": true
+    },
+    {
+      "pdfPages": 0,
+      "phase": 2,
+      "pickerCancelled": true,
+      "runtimeError": 0,
+      "exitStatus": 0,
+      "accessibilityActivated": true
+    },
+    {
+      "pdfPages": 0,
+      "phase": 3,
+      "pickerCancelled": true,
+      "runtimeError": 0,
+      "exitStatus": 0,
+      "accessibilityActivated": true
+    },
+    {
+      "pdfPages": 0,
+      "phase": 4,
+      "pickerCancelled": true,
+      "runtimeError": 0,
+      "exitStatus": 0,
+      "accessibilityActivated": true
+    },
+    {
+      "pdfPages": 0,
+      "phase": 5,
+      "pickerCancelled": true,
+      "runtimeError": 0,
+      "exitStatus": 0,
+      "accessibilityActivated": true
+    },
+    {
+      "phase": 6,
+      "exitStatus": 0,
+      "accessibilityActivated": true,
+      "pickerCancelled": true,
+      "runtimeError": 0,
+      "pdfPages": 0
+    }
+  ],
+  "sources": {
+    "ios/dev/tests/windows_ios_services.c": "c60789f41e25ef370f30c450d948f467a5f532cd1979e6f3412359aeb5f0b01a",
+    "ios/dev/tests/ios_windows_services.m": "1cc490441987b10510eeb571082ecda7f75391cb35d8bfb00e123c26225da517",
+    "ios/entry.c": "057dbc0243666b333b68ca5500c60585391fc5e1b8abf050761b05579e9c6b60",
+    "ios/desktop.c": "f5a9a8459a7aa248721b8b6ac11ed899a6f7e42ebc0d497cf7bbc7a212ce9c49",
+    "ios/app/NativeServices.m": "84ea64df1097917a81f162f68ab7f463c483977e92a5b772388b0e738972401c"
+  }
+}

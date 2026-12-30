@@ -63,6 +63,62 @@ import Foundation
             } else { assert(!plan.usesClient && plan.executable == game.id) }
             assert(IOSStorePaths.program(plan.executable, documents:docs) != nil)
         }
+        // Compare native planning with the original Start selection for every
+        // non-Steam store. Steam has a separate route in original Playing.swift.
+        let user = ["-windowed", "two words"]
+        for game in snapshot.games {
+            let planned = try IOSStoreLaunch.plan(profile:game.id,game:game,environment:nil,userArguments:user,snapshot:snapshot,documents:docs)
+            if planned.usesClient {
+                assert(planned.arguments == game.launcher.startArguments(game.number), "Game arguments leaked into client CLI")
+                let raw = #"-windowed "two words""#
+                let choices = try IOSStoreLaunch.choices(for:planned,game:game,arguments:raw,documents:docs,legacyDirect3D:true)!
+                let read = LineFile(text:try String(contentsOfFile:choices,encoding:.utf8))
+                assert(read.first("choices") == "1" && read.first("game") == game.folder.path && read.first("arguments") == raw)
+                assert(read.first("bridges") == "DXVK")
+                do { _ = try IOSStoreLaunch.choices(for:planned,game:game,arguments:"-x\ngame /other",documents:docs);fatalError("Injected choices section") } catch {}
+                do { _ = try IOSStoreLaunch.choices(for:planned,game:game,arguments:String(repeating:"x",count:2001),documents:docs);fatalError("Exceeded original choices limit") } catch {}
+                _ = try IOSStoreLaunch.choices(for:planned,game:game,arguments:"",documents:docs)
+                assert(LineFile(text:try! String(contentsOfFile:choices,encoding:.utf8)).first("arguments") == "")
+            } else { assert(planned.arguments == user) }
+            if game.launcher != .steam {
+                var without = snapshot; without.clients.removeAll { $0.launcher == game.launcher }
+                let direct = try IOSStoreLaunch.plan(profile:game.id,game:game,environment:nil,userArguments:user,snapshot:without,documents:docs)
+                assert(!direct.usesClient && direct.arguments == user, "Original direct fallback missing")
+                let directChoices = try IOSStoreLaunch.choices(for:direct,game:game,arguments:"-windowed",documents:docs,legacyDirect3D:true)!
+                let directRules = LineFile(text:try String(contentsOfFile:directChoices,encoding:.utf8))
+                assert(directRules.first("bridges") == "DXVK" && directRules.first("arguments") == nil)
+                var manual = game; manual.byLauncher = false
+                let own = try IOSStoreLaunch.plan(profile:manual.id,game:manual,environment:nil,userArguments:user,snapshot:snapshot,documents:docs)
+                assert(!own.usesClient && own.arguments == user, "Manually added game was routed through a client")
+            }
+            // Explicit start choice remains inside this game and overrides
+            // protocol selection for non-Steam games, just like original Start.
+            let alternate=game.folder.appendingPathComponent("Alternate.exe"); try pe.write(to:alternate)
+            let chosen=try IOSStoreLaunch.plan(profile:game.id,game:game,environment:nil,userArguments:user,start:"Alternate.exe",snapshot:snapshot,documents:docs)
+            if game.launcher == .steam {
+                assert(chosen.usesClient)
+                let path=try IOSStoreLaunch.choices(for:chosen,game:game,arguments:"",start:"Alternate.exe",documents:docs)!
+                assert(LineFile(text:try! String(contentsOfFile:path,encoding:.utf8)).first("start") == "Alternate.exe")
+                do { _=try IOSStoreLaunch.choices(for:chosen,game:game,arguments:"",start:"../escape.exe",documents:docs);fatalError("Start choice escaped") } catch {}
+            } else {
+                assert(!chosen.usesClient && IOSStorePaths.program(chosen.executable,documents:docs).map(Files.real)==Files.real(alternate) && chosen.arguments==user)
+                do { _=try IOSStoreLaunch.plan(profile:game.id,game:game,environment:nil,userArguments:[],start:"../escape.exe",snapshot:snapshot,documents:docs);fatalError("Start choice escaped") } catch {}
+            }
+        }
+        // GOG imports live in Programs, outside the legacy C: tree.
+        let offline=docs.appendingPathComponent("Programs/OfflineGOG")
+        try fm.createDirectory(at:offline,withIntermediateDirectories:true)
+        try pe.write(to:offline.appendingPathComponent("Game.exe"))
+        try JSONSerialization.data(withJSONObject:["gameId":"offline-1","name":"Offline GOG","playTasks":[["isPrimary":true,"path":"Game.exe"]]]).write(to:offline.appendingPathComponent("goggame-offline-1.info"))
+        let offlineSnapshot=IOSStoreDiscovery.scan(documents:docs)
+        let offlineGame=offlineSnapshot.games.first { $0.number=="offline-1" }!
+        assert(!offlineGame.byLauncher)
+        let offlinePlan=try IOSStoreLaunch.plan(profile:offlineGame.id,game:offlineGame,environment:nil,userArguments:user,snapshot:offlineSnapshot,documents:docs)
+        assert(!offlinePlan.usesClient && offlinePlan.executable.hasPrefix("OfflineGOG/") && offlinePlan.arguments==user)
+        let steamGame = snapshot.games.first { $0.launcher == .steam }!
+        let updating = IOSDetectedStoreGame(id:steamGame.id,launcher:.steam,number:steamGame.number,name:steamGame.name,folder:steamGame.folder,environment:steamGame.environment,program:steamGame.program,state:.updating,metadata:steamGame.metadata)
+        assert(try! IOSStoreLaunch.plan(profile:updating.id,game:updating,environment:nil,userArguments:[],snapshot:snapshot,documents:docs).usesClient)
+        do { _=try IOSStoreLaunch.plan(profile:updating.id,game:updating,environment:nil,userArguments:[],throughClient:false,snapshot:snapshot,documents:docs);fatalError("Started an incomplete game directly") } catch {}
         let env = try IOSStorePaths.create(name:"Isolated Steam",launcher:.steam,documents:docs,id:"isolated-steam")
         let isolatedSteam = env.root(in:docs).appendingPathComponent(steamRoot)
         try fm.createDirectory(at:isolatedSteam,withIntermediateDirectories:true)
@@ -107,6 +163,6 @@ import Foundation
         let copied = Steam.macFolder(msiPlan.arguments[1],container:env.root(in:docs),drives:[:])!
         assert((try! Data(contentsOf:copied)) == compound && (try! Data(contentsOf:msi)) == compound)
         do { _ = try IOSStoreLaunch.plan(profile:imported.entries[0].id,game:nil,environment:env.id,userArguments:Array(repeating:"x",count:56),snapshot:two,documents:docs,resources:resources);fatalError("Exceeded native argument count") } catch {}
-        print("PASS: all seven original store readers and routes; two isolated copies of one Steam app; registry and saves preserved; path escape rejection; x86 rejection; MSI import, staging and argument limits")
+        print("PASS: original launch choices, custom arguments via child choices, direct fallbacks, per-game executable overrides, offline GOG; all seven original store readers and routes; two isolated copies of one Steam app; registry and saves preserved; path escape rejection; x86 rejection; MSI import, staging and argument limits")
     }
 }

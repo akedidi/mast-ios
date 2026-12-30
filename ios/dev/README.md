@@ -123,6 +123,15 @@ xcrun clang -Wall -Wextra -Werror -I ../app ../app/FrontendPad.c tests/ios_front
 /tmp/mast-pad-checks
 ```
 
+Pour reproduire les sept phases Windows sur un simulateur iOS démarré,
+indiquer les archives de son moteur arm64 et leurs ressources assemblées.
+
+```sh
+python3 scripts/test_windows_ios_services.py --simulator SIMULATOR_UUID \
+  --llvm /path/to/llvm-mingw/bin --build-dir /path/to/simulator-build \
+  --resources /path/to/MastResources --with-network --with-folders
+```
+
 The UI script uses a dedicated `Mast — UI adaptative` simulator and a simulated Windows backend. It renders 72 layouts and runs artwork/touch-control checks, not Windows-runtime or FPS tests. This initial script requires the iPhone-17e simulator type and iOS-27.3 runtime. It leaves its dedicated simulator booted for inspection.
 
 Physical tests select **no phone by default**. Use a separate LLVM-MinGW compiler to build the Windows validation programs, copy their output to the app's `Documents/Programs`, then explicitly choose the device and installed bundle:

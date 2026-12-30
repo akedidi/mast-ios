@@ -69,5 +69,45 @@
     ],
     "notes": "No NVIDIA runtime, weights or third-party DLSS mod imported. Public NGX SR uses MetalFX or the selected native FSR4 provider. Compatible NGX D3D12 SR data feeds Mast MetalFX x2 generation; the D3D11 automatic generation path remains unimplemented. A game must actually dispatch NGX. See reports/ngx-framegen22/README.md.",
     "frameGeneration": "Apple MetalFX x2, not NVIDIA Frame/Multi Frame Generation"
+  },
+  "legacy_direct3d_ios": {
+    "repository": "https://github.com/metalsharp/MetalVulkan.git",
+    "base_commit": "fbb83abd9ecf0476f0439849db31157226b924b3",
+    "ios_integration": "22fbe4544cdae9d46bcb2f4cf7c06058ae52b97a",
+    "patch": "ios/dev/patches/metalvulkan-ios-mbi.patch"
+  },
+  "opengl_ios": {
+    "repository": "https://github.com/metalsharp/MetalSharp-Wine.git",
+    "base_commit": "33c86afd54a039b776fd7f6e6744448de6ad115a",
+    "mast_bundle_commit": "119a721d24ce826641be68f33f006e332319128b",
+    "ios_integration": "f4544df2f7c544d62f967eb9e237d9ac5e54f25f",
+    "patch": "ios/dev/patches/winemetalgl-ios-mbi.patch"
+  },
+  "metalcl_ios": {
+    "repository": "https://github.com/metalsharp/MetalCL.git",
+    "base_commit": "5e106aa92201e4103594672db8425ee4efcf8b1f",
+    "ios_integration": "d01ca2a68cacd72c092eb0640c0c297f243c2b3f",
+    "patch": "ios/dev/patches/metalcl-ios-mbi.patch",
+    "llvm": "llvmorg-23.1.7",
+    "llvm_source_sha256": "dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c",
+    "host_toolchain": "toolchain-23.1.7-1",
+    "host_toolchain_arm64_sha256": "b2338ccc39207183833f0d1e88866f4dd3a5b032640a36fbe71c44e34d95a968",
+    "spirv_llvm_translator": "75fe29c7b6157648660d3e3b8b2eb4b9ea19fd39",
+    "spirv_headers": "7944ae8122329d77f6618b5984bd95335828eb1a"
+  },
+  "schannel_ios": {
+    "manifest": "third_party/sources.txt",
+    "build": "ios/tls/build.sh",
+    "gnutls": "3.8.14",
+    "nettle": "4.0",
+    "gmp": "6.3.0",
+    "libtasn1": "4.21.0"
+  },
+  "windows_runtime_extras": {
+    "release": "v1.0.40",
+    "manifest": "ios/resources/system-extras.json",
+    "preparation": "python3 ios/tools/resources.py --download",
+    "windows_files": 2988,
+    "functional_validation": "Mono x64 managed console and SDL2 subsystem initialization passed on the iOS simulator. Physical-device execution remains unverified."
   }
 }

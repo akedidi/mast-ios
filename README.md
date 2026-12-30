@@ -2,7 +2,7 @@
 
 A community port of [Mast](https://github.com/metalsharp/mast) for **iPhone**, with an interface adapted to compact displays and the Duo. Mast runs Windows x86-64 applications and games locally on Apple silicon. This fork builds on Mast’s existing experimental iOS port; the Windows runtime and translator were developed upstream.
 
-**Source version: `0.1.0-ios-beta.1` · Official baseline: Mast `v1.0.40` · Documented local state: build 23, December 30, 2026.** This first beta is intended for developers. Stability and compatibility are still being validated. **No GitHub release or downloadable application binary is available yet.** A release will follow once development has stabilized.
+**Source version `0.1.0-ios-beta.1` · Mast baseline `v1.0.40` · Local development build 40.** Build 40 was compiled for iPhone and tested on the iOS simulator. The screenshots and physical measurements below come from earlier builds. [Build 40 validation](ios/dev/VALIDATION.md#build-40).
 
 ## On-device screenshots
 
@@ -73,7 +73,7 @@ The host deployment target is iOS 17.4; documented device tests used iOS 27.3. F
 Clone into a path **without spaces**:
 
 ```sh
-git clone --branch ios --recurse-submodules https://github.com/akedidi/mast-ios.git
+git clone --branch main --recurse-submodules https://github.com/akedidi/mast-ios.git
 cd mast-ios/ios/dev
 ```
 
@@ -105,9 +105,9 @@ No game files, Apple certificates, provisioning profiles or signed IPA are suppl
 
 ## Beta limitations and next steps
 
-Nine of the fourteen bridges counted in the macOS audit are included in the audited iOS build; this does not guarantee complete API coverage. OpenGL/GLU, Vulkan, OpenCL and Direct3D 3–8 remain absent from the iOS package. The Mono runtime and Windows SDL2/SDL3 DLLs shipped in the macOS package are not included. The mini-window stays inside Mast and does not continue above other apps.
+The build 40 development package includes 13 of the 14 bridges audited against Mast macOS 1.0.40, including OpenGL/GLU, Vulkan, OpenCL and DXVK/D7VK. D3DMetal requires an iOS build of Apple's framework. DXVK rendering and OpenCL kernel execution need device validation. The simulator ran a Mono x64 console program and initialized all eight SDL2 subsystems. The mini-window stays inside Mast.
 
-Areas still requiring stabilization include movement and long sessions in Control, memory recovery and repeated relaunches, physical controllers/vibration/audible sound, application compatibility and deployment on other iPhones. The additional DirectDraw/drawing/GDI+/services bridges have a limited number of loadable copies; after four uses of the same bridge, reopening Mast and re-enabling JIT may be necessary. No new iPhone 14 test is claimed.
+DirectDraw and GDI+ reuse their bridge copies after clean Windows exits. Direct2D/DirectWrite/WIC and COM services can still exhaust their available copies. Windows x86 32-bit and ARM64/ARM64EC execution, redistributable installation, extended application compatibility and release validation with Rattle remain open. See [porting status](ios/PORTING.md).
 
 Reports should include the device/iOS version, settings, program, reproduction steps and whether FPS figures are rendered or interpolated. Remove personal information from logs before sharing them. **A release will be created once development has stabilized.**
 
