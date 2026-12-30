@@ -10,9 +10,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 dav1d=$(cd "$1" && pwd) ffmpeg=$(cd "$2" && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
-: "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?}" "${JOBS:=$(nproc)}"
+: "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?}" "${JOBS:=$(getconf _NPROCESSORS_ONLN)}"
 # What the configure scripts link their questions with: Apple's names, as they are on the Mac.
 sdk=$out/sdk
+host_cc=$LLVM/clang
+if [ -n "${IOS_SDK:-}" ]; then
+  host_cc=$(xcrun --find clang)
+  printf '#!/usr/bin/env bash\nexec "%s" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "%s" "$@"\n' \
+    "$host_cc" "$IOS_SDK" > "$out/cc"
+else
 mkdir -p "$sdk/usr/lib"
 ln -sfn "$DARWIN/any-darwin-any" "$sdk/usr/include"
 { printf -- "--- !tapi-tbd\ntbd-version: 4\ntargets: [ arm64-ios ]\ninstall-name: '/usr/lib/libSystem.B.dylib'\nexports:\n  - targets: [ arm64-ios ]\n"
@@ -20,6 +26,7 @@ ln -sfn "$DARWIN/any-darwin-any" "$sdk/usr/include"
 for part in m pthread; do ln -sf libSystem.tbd "$sdk/usr/lib/lib$part.tbd"; done
 printf '#!/usr/bin/env bash\nexec "%s/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "%s" --start-no-unused-arguments -mlinker-version=907 -fuse-ld=lld --end-no-unused-arguments "$@" -idirafter "%s" -idirafter "%s" -idirafter "%s"\n' \
   "$LLVM" "$sdk" "$here/include" "$here/../audio/include" "$here/../include" > "$out/cc"
+fi
 chmod +x "$out/cc"
 
 printf "[binaries]\nc = '%s'\nar = '%s'\nstrip = 'true'\nnm = '%s'\n[host_machine]\nsystem = 'darwin'\ncpu_family = 'aarch64'\ncpu = 'arm64'\nendian = 'little'\n" \
@@ -34,7 +41,7 @@ cd "$out/ffmpeg"
 video=h264,hevc,vp8,vp9,av1,libdav1d,theora,mpeg1video,mpeg2video,mpeg4,mjpeg,bink,smacker
 audio=aac_at,vorbis,opus,flac,mp1float,mp2float,mp3float,'pcm_*','adpcm_*',binkaudio_dct,binkaudio_rdft,smackaud
 export PKG_CONFIG_LIBDIR=$out/lib/pkgconfig
-"$ffmpeg/configure" --prefix="$out" --enable-cross-compile --target-os=darwin --arch=aarch64 --cc="$out/cc" --host-cc="$LLVM/clang" --ar="$LLVM/llvm-ar" \
+"$ffmpeg/configure" --prefix="$out" --enable-cross-compile --target-os=darwin --arch=aarch64 --cc="$out/cc" --host-cc="$host_cc" --ar="$LLVM/llvm-ar" \
   --ranlib="$LLVM/llvm-ranlib" --nm="$LLVM/llvm-nm" --strip=true --extra-ldflags='-undefined dynamic_lookup' --enable-static --disable-shared --enable-pic \
   --disable-everything --disable-autodetect --disable-iconv --disable-programs --disable-doc --disable-debug --disable-network \
   --disable-avdevice --enable-pthreads --enable-audiotoolbox --enable-libdav1d \

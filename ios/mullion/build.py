@@ -12,6 +12,8 @@ here = Path(__file__).resolve().parent
 root = here.parent.parent
 env = lambda name: Path(os.environ[name])
 llvm_source, llvm_built, sdk, cxx = env('LLVM_SOURCE'), env('LLVM_BUILT'), env('SYSROOT'), env('LIBCXX')
+apple_sdk = os.environ.get('IOS_SDK')
+if apple_sdk: sdk = Path(apple_sdk)
 out.mkdir(parents=True, exist_ok=True)
 
 src = mullion / 'src'
@@ -29,6 +31,7 @@ cpp += sources('d3d11') + [s for s in sources('d3d12') if not s.endswith('d3d12_
 cpp += [str(p) for p in sorted((mullion / 'libs/DXBCParser').glob('*.cpp'))]
 airconv = sources('airconv', end='airconv_cli_src')
 bridge = [s for s in sources('mast', "shared_library('mullion-bridge'", 'mast_tables ]')]
+bridge += [str(root / ("ios/dev/ports/amd-fidelityfx/" + part)) for part in ["MastFidelityFX.cpp", "MastFrameGeneration.cpp"]]
 objc = [str(src / s) for s in ('winemetal/winemetal_thunks.c', 'winemetal/winemetal_latency.c', 'winemetal/unix/airconv_bridge.c',
                                'winemetal/unix/diagnostics.c', 'winemetal/unix/dispatch.c', 'winemetal/unix/ipc_sync.c',
                                'winemetal/unix/metal_device.c', 'winemetal/unix/metal_encoders.c', 'winemetal/unix/metalfx.c',
@@ -46,6 +49,12 @@ base = f'-target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot {sdk} -O2 -fvisib
 defines = '-DNDEBUG -DMULLION_MAST=1 -DMULLION_NATIVE=1 -DMULLION_PAGE_SIZE=4096 -DMULLION_IOS=1'
 quiet = '-Wno-nullability-completeness -Wno-extern-c-compat -Wno-microsoft-exception-spec -Wno-unused-command-line-argument -Wno-unknown-pragmas -Wno-visibility -Wno-incompatible-pointer-types'
 library = f'-nostdinc++ -include {cxx}/libcxx/include/__config_site -isystem {cxx}/libcxx/include'
+if apple_sdk:
+    # Keep the C++ implementation in this image: its condition-variable waits
+    # must pass through ios/ends.c when a guest ends. The system dylib's waits
+    # cannot be intercepted here and can leave the graphics engine occupied.
+    library = f'-nostdinc++ -isystem {env("LIBCXX_BUILT")}/include/c++/v1'
+    cxxlib = []
 version = subprocess.run(['git', '-C', mullion, 'describe', '--always'], capture_output=True, text=True).stdout.strip() or 'unknown'
 inc = ' '.join(f'-I{i}' for i in includes)
 tools = os.environ.get('LLVM', '/usr/lib/llvm-18/bin')
@@ -53,7 +62,7 @@ rules = f'''cc = {tools}/clang
 base = {base}
 inc = {inc}
 rule objc
-  command = $cc $base -fobjc-runtime=ios-17.0 -x objective-c $inc {defines} {quiet} -MD -MF $out.d -c $in -o $out
+  command = $cc $base -fobjc-runtime=ios-17.0 -Werror=objc-method-access -x objective-c $inc {defines} {quiet} -MD -MF $out.d -c $in -o $out
   depfile = $out.d
   deps = gcc
 rule cpp

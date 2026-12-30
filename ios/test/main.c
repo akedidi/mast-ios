@@ -31,7 +31,7 @@ static void configure(void *layer, const mbi_layer_config *config) {}
 static void keep(void *layer) { __atomic_add_fetch((int *)layer, 1, __ATOMIC_SEQ_CST); }
 static void let_go(void *layer) { __atomic_sub_fetch((int *)layer, 1, __ATOMIC_SEQ_CST); }
 static uint64_t gpu(void) { return 1; }
-static const MastLayerKind kind = {make, configure, keep, let_go, gpu};
+static const MastLayerKind kind = {make, configure, keep, let_go, gpu, 0};
 static MastLayerPlace seen;
 static void see(void *layer, const MastLayerPlace *place) { seen = *place; if (place->gone) there--; }
 

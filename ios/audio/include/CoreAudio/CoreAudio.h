@@ -30,7 +30,9 @@ typedef struct AudioStreamBasicDescription {
     AudioFormatFlags mFormatFlags;
     UInt32 mBytesPerPacket, mFramesPerPacket, mBytesPerFrame, mChannelsPerFrame, mBitsPerChannel, mReserved;
 } AudioStreamBasicDescription;
+#ifndef __MACTYPES__
 enum { noErr = 0 };
+#endif
 enum : AudioFormatID { kAudioFormatLinearPCM = 'lpcm' };
 enum : AudioFormatFlags { kAudioFormatFlagIsFloat = 1, kAudioFormatFlagIsBigEndian = 2, kAudioFormatFlagIsSignedInteger = 4, kAudioFormatFlagIsPacked = 8, kAudioFormatFlagIsNonInterleaved = 32, kAudioFormatFlagsNativeFloatPacked = 9 };
 enum { kAudioTimeStampSampleTimeValid = 1 };

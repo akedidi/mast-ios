@@ -88,10 +88,16 @@ It is asked for once each time the app is opened, before the first program that 
 ## What is missing
 
 - **32-bit programs.** The menu leaves them out.
-- **OpenGL, Vulkan, .NET, printing, web views, GDI+ and Direct2D.** Their bridges aren't built for iOS yet.
+- **OpenGL, Vulkan, OpenCL, Direct3D 3–8, .NET, printing and web views.** These are not available in this iOS build. Native experimental iOS cores of MetalVulkan/MetalCL alone do not provide Mast Windows bridges.
 - **Windows' own TLS** (Schannel), **keys that are kept by a name**, the lists of sockets and of the network's settings, and being told of changes in a folder.
 - **A microphone, MIDI music without an instrument attached, writing films, and videos decoded by the graphics chip.**
 - **More than eight programs at a time**: the first and seven that it starts.
+
+This local development port also builds Mast's DirectDraw (2D), Direct2D/DirectWrite/WIC, GDI+ and COM services bridges.
+Targeted offscreen pixel, font and WMI tests pass on the physical Duo. This is not API-wide parity with Windows.
+The four bridges have four independent copies each, retained after exit until a safe resource cleanup is implemented;
+after four uses, reopen the app (and re-enable JIT). Objective-C implementations in copies have distinct names.
+Advanced WIC color-space conversion requires iOS 18; older systems return an unsupported-operation error.
 
 ---
 

@@ -1,0 +1,12 @@
+{
+  "mastCheck": "passed",
+  "localization": {
+    "passed": true,
+    "keysPerLanguage": 373
+  },
+  "uiSimulatorBuild": "passed; 2 pre-existing property warnings",
+  "fullCleanDeviceBuild": "not performed",
+  "screenshots": "3 reviewed physical-device captures, builds 21 and 23",
+  "privateDataScan": "passed for staged delta",
+  "links": "README and developer docs resolved"
+}

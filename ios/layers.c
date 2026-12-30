@@ -265,6 +265,7 @@ static mbi_status display_info(uint32_t number, mbi_display *out) {
         .red = {0.640f, 0.330f}, .green = {0.300f, 0.600f}, .blue = {0.150f, 0.060f}, .white = {0.3127f, 0.3290f} };
     static const char name[] = "\\\\.\\DISPLAY1";
     for (size_t i = 0; i < sizeof name; i++) d.name[i] = (uint8_t)name[i];
+    if (kind && kind->display) kind->display(&d);
     d.mode_count = modes(UINT32_MAX, 0, &d.mode);
     // The mode that the program gave its screen.
     uint64_t asked = mast_bridge_asks(ASK_SCREEN, 0, 0, 0, 0);

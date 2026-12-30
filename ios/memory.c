@@ -14,6 +14,7 @@
 
 #include <errno.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,8 +52,25 @@ extern uint64_t x86_address_bits;
 uint64_t mast_own_places(void) {
     x86_address_bits = (uint64_t)__builtin_frame_address(0) >> 39 ? 47 : 39;
     if (places[SHARED]) return (uint64_t)places;
-    for (block_size = 32 * GB; block_size >= 2 * GB; block_size /= 2) if ((block = take(0, block_size))) break;
+    uint64_t maximum = 32 * GB;
+    const char *asked = getenv("MAST_IOS_GUEST_GB");
+    if (asked) {
+        unsigned long gb = strtoul(asked, NULL, 10);
+        if (gb == 2 || gb == 4 || gb == 8 || gb == 16 || gb == 32) maximum = gb * GB;
+    }
+    // The largest reservation iOS accepts can consume its entire native mmap
+    // range even while RAM is free. Keep room for CPU-visible Metal heaps and
+    // native recording buffers while choosing the guest's range, then release
+    // that temporary reservation. It never commits physical pages.
+    const uint64_t native_size = 3 * GB;
+    uint64_t native_room = asked ? 0 : take(0, native_size);
+    for (block_size = maximum; block_size >= 2 * GB; block_size /= 2) if ((block = take(0, block_size))) break;
+    if (native_room) munmap((void *)native_room, native_size);
     if (!block) return 0;
+    if (getenv("MAST_IOS_HEAP_PROBE") || asked)
+        fprintf(stderr, "iOS guest virtual reservation: base=0x%llx bytes=%llu maximum=%llu nativeHeadroom=%llu\n",
+                (unsigned long long)block, (unsigned long long)block_size, (unsigned long long)maximum,
+                (unsigned long long)(native_room ? native_size : 0));
     image = take(IMAGE, IMAGE_SIZE);
     // The runtime wants programs, allocations and libraries in the order of their addresses.
     if (image && (image != IMAGE || block < IMAGE)) { munmap((void *)image, IMAGE_SIZE); image = 0; }
@@ -109,9 +127,12 @@ int mast_ios_mincore(void *address, size_t size, char *to) {
 }
 
 // Gives a page of the host's back, so that it is zeros when it is next used.
-static int empty(uint64_t at) {
-    if (mmap((void *)at, HOST_PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) return -1;
-    *use(at) = NONE;
+// A content reset must remain accessible throughout replacement: other guest
+// threads can still use committed pages while DiscardVirtualMemory runs.
+static int empty(uint64_t at, int protection) {
+    int native = protection == PROT_NONE ? PROT_NONE : PROT_READ | PROT_WRITE;
+    if (mmap((void *)at, HOST_PAGE, native, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED) return -1;
+    *use(at) = native == PROT_NONE ? NONE : OWN;
     return 0;
 }
 
@@ -133,14 +154,17 @@ void *mast_ios_mmap(void *address, size_t size, int protection, int flags, int f
         return p;
     }
     // The runtime takes pages back: whole ones of the host's go, and of one in part the guest's bytes become zeros.
+    // A RW replacement is MEM_RESET, which discards contents while keeping the
+    // pages committed. PROT_NONE is a decommit or a released reservation.
     for (uint64_t at = start & ~(HOST_PAGE - 1); at < end; at += HOST_PAGE) {
         uint8_t u = *use(at);
         uint64_t from = at < start ? start : at, to = at + HOST_PAGE < end ? at + HOST_PAGE : end;
         if (u == NONE) continue;
         if (u == FILE_BACKED || to - from == HOST_PAGE) {
-            if (empty(at)) return MAP_FAILED;
+            if (empty(at, protection)) return MAP_FAILED;
         } else memset((void *)from, 0, to - from);
     }
+    if (protection != PROT_NONE && mast_ios_mprotect(address, size, protection)) return MAP_FAILED;
     return address;
 }
 

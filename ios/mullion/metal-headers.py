@@ -175,7 +175,7 @@ for name, files in sources.items():
 # What metal-cpp has not, or has by a setter with a name that is not the property's.
 more = {('MTL', 'Device'): ['- (NSUInteger)supportsPlacementSparse;'],
         ('MTL', 'LogContainer'): ['- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id *)buffer count:(NSUInteger)count;'],
-        ('MTLFX', 'FrameInterpolatorBase'): ['- (void)setUiTexture:(id<MTLTexture>)texture;', '@property (getter=isUITextureComposited) BOOL uiTextureComposited;'],
+        ('MTLFX', 'FrameInterpolatorBase'): ['@property (retain, setter=setUITexture:) id<MTLTexture> uiTexture;', '@property (getter=isUITextureComposited, setter=setIsUITextureComposited:) BOOL uiTextureComposited;'],
         ('MTLFX', 'FrameInterpolatorDescriptor'): ['- (void)setUiTextureFormat:(MTLPixelFormat)format;']}
 for c, lines in more.items(): methods.setdefault(c, {}).update({f'more {i}': line for i, line in enumerate(lines)})
 def base_of(space, name):

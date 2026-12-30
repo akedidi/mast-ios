@@ -1,0 +1,56 @@
+[
+  {
+    "phase": 0,
+    "movingCamera": false,
+    "seconds": 20.70179009437561,
+    "renderFPS": 31.977910943066526,
+    "displayFPS": 64.00412688755762,
+    "thermal": "Chaud",
+    "failedFrames": 0
+  },
+  {
+    "phase": 1,
+    "movingCamera": true,
+    "seconds": 20.800586938858032,
+    "renderFPS": 31.729873870387742,
+    "displayFPS": 63.507823307245765,
+    "thermal": "Chaud",
+    "failedFrames": 0
+  },
+  {
+    "phase": 2,
+    "movingCamera": false,
+    "seconds": 20.7026948928833,
+    "renderFPS": 30.237609317963333,
+    "displayFPS": 60.475218635926666,
+    "thermal": "Chaud",
+    "failedFrames": 0
+  },
+  {
+    "phase": 3,
+    "movingCamera": true,
+    "seconds": 20.701937913894653,
+    "renderFPS": 31.73615932637094,
+    "displayFPS": 63.42401399623295,
+    "thermal": "Chaud",
+    "failedFrames": 0
+  },
+  {
+    "phase": 4,
+    "movingCamera": false,
+    "seconds": 20.803795099258423,
+    "renderFPS": 31.91725340650318,
+    "displayFPS": 63.83450681300636,
+    "thermal": "Chaud",
+    "failedFrames": 0
+  },
+  {
+    "phase": 5,
+    "movingCamera": true,
+    "seconds": 20.801353931427002,
+    "renderFPS": 31.776777712596445,
+    "displayFPS": 63.601629219009226,
+    "thermal": "Chaud",
+    "failedFrames": 0
+  }
+]

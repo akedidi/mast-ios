@@ -32,8 +32,18 @@ struct MastHandler {
 #undef valueChangedHandler
 
 // The end of this library after its program: see ios/ends.c. Nothing of the system's calls into it from here on.
+// Drain input callbacks while the guest's host services are still available.
+// A forced return to the library must do this before stopping guest threads.
+namespace hid { void leave(); }
+void setup_leave();
+extern "C" __attribute__((visibility("default"))) void mast_engine_quiesce(void) {
+    hid::leave();
+    pads::leave();
+    setup_leave();
+}
 extern "C" int mast_engine_over(void) {
     @autoreleasepool {
+        mast_engine_quiesce();
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         for (id w : watches) [center removeObserver:w];
         if (pads::arrivals) [center removeObserver:pads::arrivals];

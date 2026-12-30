@@ -1,0 +1,88 @@
+# Mast iOS development preview
+
+**0.1.0-ios-beta.1** — source preview on the `ios` branch of [akedidi/mast-ios](https://github.com/akedidi/mast-ios), a fork of [metalsharp/mast](https://github.com/metalsharp/mast). Pins: [sources.json](sources.json). Results and limits: [VALIDATION.md](VALIDATION.md).
+
+The quick Rust-generated core is for local experiments only. A distributable runtime requires a Rattle build, full validation and the applicable licences. No IPA, signing identity, provisioning profile, SDK, game or private device report is distributed here.
+
+## Requirements
+
+Apple silicon Mac, full Xcode with the iOS SDK and Metal tools, Rust with `aarch64-apple-ios`, LLVM 23 tools (`clang`, `clang++`, `lld`, `llvm-ar`, `llvm-nm`, `llvm-objcopy`, `llvm-ranlib`), Python 3.9+, CMake/Ninja. Validation used Xcode/iOS 27.3; the deployment target is 17.4. Device GPU and memory requirements depend on the program.
+
+Use a checkout path **without spaces**: some upstream Ninja/shell rules assume this. Use your own Apple team and bundle identifier.
+
+## Prepare and build
+
+Run these commands from `ios/dev`, after cloning with `--recurse-submodules`:
+
+```sh
+rustup target add aarch64-apple-ios
+python3 scripts/prepare_dev.py --download --mullion
+python3 scripts/build_ios.py --llvm /path/to/llvm/bin
+python3 scripts/build_ios.py --skip-core --parts input audio net ddraw drawing gdiplus services --llvm /path/to/llvm/bin
+```
+
+Preparation verifies the official Mast 1.0.3 developer archive checksum, copies only its instruction/data tables, fetches pinned Mullion through Mast's engine bundle and applies the separate iOS patch. An existing archive can be supplied with `--archive /path/to/Mast-1.0.3-dev-arm64.tar.gz` instead of `--download`.
+
+For Direct3D, extract the LLVM 23.1.6 source archive named in `sources.json` into `dependencies/llvm-project-23.1.6.src` and obtain Apple's [metal-cpp headers](https://developer.apple.com/metal/cpp/). The graphics build compiles LLVM and libc++ for iOS and takes substantial time/storage:
+
+```sh
+python3 scripts/build_graphics.py --llvm /path/to/llvm/bin --metal-cpp /path/to/metal-cpp --cmake-bin /path/to/cmake-and-ninja/bin
+python3 -m venv .build-tools
+.build-tools/bin/python -m pip install meson==1.11.2 ninja==1.13.2 pkgconf==2.4.3.post2
+python3 scripts/build_media.py --llvm /path/to/llvm/bin
+python3 scripts/build_ios.py --skip-core --parts app --llvm /path/to/llvm/bin
+```
+
+The media bridge is needed by Control. The app is assembled in the repository's `build/ios/Payload/Mast.app`. Complete the needed bridges before launching it.
+
+## Optional FSR4 resources
+
+The source tree includes the native API provider and the modified WinMac preparation scripts, with their notices under `ports/`. Models and prebuilt runtimes are not included. Obtain a compatible prepared runtime separately and retain its upstream licences:
+
+```sh
+python3 scripts/build_fsr4_ios.py --runtime /path/to/prepared/fsr4-runtime --stage-resources
+python3 scripts/build_graphics.py --llvm /path/to/llvm/bin --metal-cpp /path/to/metal-cpp --cmake-bin /path/to/cmake-and-ninja/bin --link-only
+```
+
+FSR4 requires iOS 26+, Apple9+ and compatible temporal game inputs. MetalFX generation requires the iOS 27+ path. The exact runtime preparation and a full clean build of this advanced path still need independent verification. The app can use other profiles when these optional resources are absent.
+
+## Sign with your own account
+
+Connect/unlock your development iPhone, enable Developer Mode, configure your account in Xcode, and obtain the explicit device identifier with `xcrun devicectl list devices`:
+
+```sh
+python3 scripts/sign_ios.py --device YOUR_DEVICE_ID --team YOUR_TEAM_ID --bundle io.github.yourname.mastios --increased-memory-limit
+xcrun devicectl device install app --device YOUR_DEVICE_ID ../../build/ios/Payload/Mast.app
+```
+
+The script verifies that the provisioning profile actually grants Memory+. Availability for another account/device is not promised. Extended Virtual Addressing is separate. JIT needs the documented Mast debugger assistance after a full app restart; `scripts/lldb_jit.py` implements that protocol for local testing.
+
+Install over the same bundle identifier to preserve its container. **Do not uninstall an app whose documents or game files you want to keep.** A different bundle identifier creates a separate container.
+
+## Tests
+
+```sh
+python3 scripts/check_localization.py
+python3 scripts/test_adaptive_ui.py
+xcrun clang -Wall -Wextra -Werror -I ../app ../app/FrontendPad.c tests/ios_frontend_pad.c -o /tmp/mast-pad-checks
+/tmp/mast-pad-checks
+```
+
+The UI script uses a dedicated `Mast — UI adaptative` simulator and a simulated Windows backend. It renders 72 layouts and runs artwork/touch-control checks, not Windows-runtime or FPS tests. This initial script requires the iPhone-17e simulator type and iOS-27.3 runtime. It leaves its dedicated simulator booted for inspection.
+
+Physical tests select **no phone by default**. Use a separate LLVM-MinGW compiler to build the Windows validation programs, copy their output to the app's `Documents/Programs`, then explicitly choose the device and installed bundle:
+
+```sh
+export MAST_IOS_DEVICE=YOUR_DEVICE_ID
+export MAST_IOS_BUNDLE=io.github.yourname.mastios
+python3 scripts/build_tests.py --llvm /path/to/llvm-mingw/bin
+python3 scripts/test_duo.py smoke --jit --repeat 3
+```
+
+The optional Control test requires your own game under `Documents/Programs/CONTROLResonant` and `--observe`; no game is downloaded. The library audit additionally needs a matching macOS reference framework under `../../build/mast.framework`.
+
+## Integration and licences
+
+`scripts/package_framework.py` generates local framework/support files under `artifacts/`; this does not make the quick core distributable. Include the `ios/app/Localizations/{fr,es,en}.lproj` folders when reusing the reference SwiftUI interface. Local signing outputs, reports, downloads and dependencies are ignored by Git.
+
+Mast adaptations/helpers follow [AGPL-3.0-only](../../LICENSE). Mullion remains separate under its own LGPL-2.1 licence and notices; this tree contains a patch and [licence text](patches/Mullion-LICENSE.txt), not a relicensed source copy. Its repository/base are pinned in `sources.json`. Apple SDK/metal-cpp, LLVM, FFmpeg, dav1d and other components retain their licences. Preserve all applicable notices. Read Mast's [clean-room rules](../../CLEANROOM.md) and [third-party licensing](../../third_party_licensing.md).

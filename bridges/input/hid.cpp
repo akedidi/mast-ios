@@ -30,11 +30,20 @@ std::mutex lock;
 std::vector<std::shared_ptr<Device>> all;
 std::map<uint64_t, std::function<void(Device &, const uint8_t *, size_t)>> listeners;
 uint64_t last_listener = 0;
+#ifdef MAST_IOS
+std::atomic<bool> quiesced;
+uint64_t pad_listener;
+#endif
 dispatch_queue_t queue;
 IOHIDManagerRef manager;
 std::string lower(std::string s) { for (auto &c : s) c = static_cast<char>(tolower(c)); return s; }
 std::string form(const char *f, ...) { char t[256]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); return t; }
-uint64_t kernel(const char *name, const char *types, std::initializer_list<uint64_t> a) { mbi_addr f = program_function("kernel32.dll", name); return f ? host->call_program(f, types, a.begin()) : 0; }
+uint64_t kernel(const char *name, const char *types, std::initializer_list<uint64_t> a) {
+#ifdef MAST_IOS
+    if (quiesced) return 0;
+#endif
+    mbi_addr f = program_function("kernel32.dll", name); return f ? host->call_program(f, types, a.begin()) : 0;
+}
 
 // A joystick or a wheel for DirectInput, from its input reports.
 class Stick final : public Source {
@@ -286,6 +295,9 @@ void add(std::shared_ptr<Device> d) {
     if (started) { announce(); device_told(d->path, true); }
 }
 void remove(const std::shared_ptr<Device> &d) {
+#ifdef MAST_IOS
+    if (quiesced) return;
+#endif
     { std::lock_guard g(lock); all.erase(std::remove(all.begin(), all.end(), d), all.end()); }
     d->there = false;
     if (d->source) d->source->gone();
@@ -294,6 +306,9 @@ void remove(const std::shared_ptr<Device> &d) {
 }
 // An input report in Windows' form, of the whole length.
 void reported(const std::shared_ptr<Device> &d, std::vector<uint8_t> r) {
+#ifdef MAST_IOS
+    if (quiesced) return;
+#endif
     r.resize(std::max<size_t>(d->info()->length[INPUT], 1));
     if (d->source) static_cast<Stick &>(*d->source).take(r.data(), r.size(), clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / 100);
     if (d->raw) host->input_report(d->raw, r.data(), r.size());
@@ -472,10 +487,18 @@ void start() {
         queue = dispatch_queue_create("mast.hid", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
         for (uint32_t i = 0; i < pads::MOST; i++) if (pads::State s; pads::state(i, s)) pad(i, true, s);
         // From here on on the queue, so that a pad's reports and its going away stay in order.
+#ifdef MAST_IOS
+        pad_listener =
+#endif
         pads::listen([](uint32_t i, bool there, const pads::State &s) {
             // A copy: a block keeps no more than the reference of a reference, and the state is gone when it runs.
             const pads::State now = s;
-            dispatch_async(queue, ^{ pad(i, there, now); });
+            dispatch_async(queue, ^{
+#ifdef MAST_IOS
+                if (quiesced) return;
+#endif
+                pad(i, there, now);
+            });
         });
         if (const char *f = getenv("MAST_HID")) {
             test_device(f);
@@ -520,7 +543,16 @@ std::shared_ptr<Device> by_path(const std::string &path) {
 }
 uint64_t listen(std::function<void(Device &, const uint8_t *, size_t)> l) { std::lock_guard g(lock); listeners[++last_listener] = std::move(l); return last_listener; }
 void unlisten(uint64_t n) { std::lock_guard g(lock); listeners.erase(n); }
-void leave() {}
+void leave() {
+#ifdef MAST_IOS
+    if (quiesced.exchange(true)) return;
+    if (pad_listener) { pads::unlisten(pad_listener); pad_listener = 0; }
+    if (poll) { dispatch_source_cancel(poll); poll = nullptr; }
+    if (queue) dispatch_sync(queue, ^{});
+    std::lock_guard g(lock);
+    for (auto &device : all) device->there = false;
+#endif
+}
 
 namespace {
 

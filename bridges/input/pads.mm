@@ -6,7 +6,11 @@
 //
 // MAST_PADS=FILE takes the place of the controllers, for tests: a line for each pad that is there, with its number, the
 // buttons in hexadecimal, both triggers and the four axes. The motors' values are written to FILE.motors.
+#ifdef MAST_APPLE_SDK
+#import <UIKit/UIKit.h>
+#else
 #import <AppKit/AppKit.h>
+#endif
 #import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 #import <IOKit/hid/IOHIDDevice.h>
@@ -17,6 +21,10 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#ifdef MAST_APPLE_SDK
+#include <dlfcn.h>
+#include "../../ios/app/controller-state.h"
+#endif
 #include "../../include/mbi.h"
 #include "pads.hpp"
 #include "sdl.hpp"
@@ -105,6 +113,16 @@ struct Pad {
 };
 std::mutex lock;
 Pad all[MOST];
+#ifdef MAST_APPLE_SDK
+State raw_states[MOST];
+int frontend_slot = -1;
+std::atomic<bool> frontend_stopping;
+int (*frontend_read)(MastFrontendPadState *);
+void (*frontend_map)(MastFrontendPadState *);
+void (*frontend_rumble)(uint16_t, uint16_t);
+float (*frontend_haptics_gain)(void);
+void refresh_frontend();
+#endif
 std::map<uint64_t, Listener> listeners;
 uint64_t next_listener = 1;
 std::atomic<bool> begun;         // the program asked for controllers
@@ -114,11 +132,31 @@ std::string fake;
 id arrivals, departures;
 
 void tell(uint32_t i, bool there, const State &s) {
+#ifdef MAST_APPLE_SDK
+    if (frontend_stopping) return;
+#endif
     std::vector<Listener> to;
     { std::lock_guard g(lock); for (auto &[n, l] : listeners) to.push_back(l); }
     for (auto &l : to) l(i, there, s);
 }
-void set(uint32_t i, const State &s) {
+void set(uint32_t i, const State &raw_state) {
+#ifdef MAST_APPLE_SDK
+    if (frontend_stopping) return;
+#endif
+    State s = raw_state;
+#ifdef MAST_APPLE_SDK
+    raw_states[i] = raw_state;
+    MastFrontendPadState input = {s.buttons, s.left, s.right, s.lx, s.ly, s.rx, s.ry}, touch = {};
+    if (i == 0 && frontend_read && frontend_read(&touch)) {
+        input.buttons |= touch.buttons;
+        input.left = std::max(input.left, touch.left); input.right = std::max(input.right, touch.right);
+        if (touch.lx || touch.ly) { input.lx = touch.lx; input.ly = touch.ly; }
+        if (touch.rx || touch.ry) { input.rx = touch.rx; input.ry = touch.ry; }
+    }
+    if (frontend_map) frontend_map(&input);
+    s.buttons = input.buttons; s.left = input.left; s.right = input.right;
+    s.lx = input.lx; s.ly = input.ly; s.rx = input.rx; s.ry = input.ry;
+#endif
     {
         std::lock_guard g(lock);
         if (!all[i].there || all[i].state == s) return;
@@ -165,6 +203,9 @@ uint64_t hash(const std::string &s) { uint64_t h = 0xCBF29CE484222325; for (char
 void arrived(GCController *c) {
     GCExtendedGamepad *g = c.extendedGamepad;
     if (!g) return;
+#ifdef MAST_APPLE_SDK
+    if (frontend_slot >= 0) { remove((uint32_t)frontend_slot); frontend_slot = -1; }
+#endif
     uint32_t place = MOST;
     {
         std::lock_guard g(lock);
@@ -188,7 +229,14 @@ void arrived(GCController *c) {
     { std::lock_guard g(lock); all[place].controller = c; }
     say(MBI_LOG_INFO, "pad %u: %s", place, info.name.c_str());
     add(place, info);
-    g.valueChangedHandler = ^(GCExtendedGamepad *pad, GCControllerElement *) { set(place, read(pad)); };
+    g.valueChangedHandler = ^(GCExtendedGamepad *pad, GCControllerElement *) {
+#ifdef MAST_APPLE_SDK
+        // A queued event from a disconnected controller must not change the
+        // replacement controller (or the touch controller) in the same slot.
+        { std::lock_guard g(lock); if (all[place].controller != c) return; }
+#endif
+        set(place, read(pad));
+    };
     set(place, read(g));
 }
 void left(GCController *c) {
@@ -203,6 +251,9 @@ void left(GCController *c) {
 void sdl_arrived(uint32_t id, const Info &info) {
     auto *i = new Info(info);
     dispatch_async(queue, ^{
+#ifdef MAST_APPLE_SDK
+        if (frontend_slot >= 0) { remove((uint32_t)frontend_slot); frontend_slot = -1; }
+#endif
         std::unique_ptr<Info> info(i);
         uint32_t place = MOST;
         {
@@ -247,6 +298,32 @@ void read_file() {
     for (uint32_t i = 0; i < MOST; i++) if (!seen[i]) remove(i);
 }
 
+#ifdef MAST_APPLE_SDK
+void refresh_frontend() {
+    if (frontend_stopping) return;
+    MastFrontendPadState touch = {};
+    bool wanted = frontend_read && frontend_read(&touch);
+    bool physical = false;
+    { std::lock_guard g(lock); for (auto &p : all) if (p.there && (p.controller || p.sdl)) physical = true; }
+    if (frontend_slot >= 0 && (!wanted || physical)) { remove((uint32_t)frontend_slot); frontend_slot = -1; }
+    if (wanted && !physical && frontend_slot < 0) {
+        Info info; info.name = "Mast Touch Controller"; info.identity = 0x4d415354; info.kind = Kind::playstation;
+        add(0, info); frontend_slot = 0; raw_states[0] = {};
+    }
+    for (uint32_t i = 0; i < MOST; i++) {
+        bool there;
+        GCController *controller;
+        { std::lock_guard g(lock); there = all[i].there; controller = all[i].controller; }
+        // Reconcile the current hardware snapshot as well as callbacks. A
+        // release missed during suspension or a reconnect cannot stay held.
+        if (there) {
+            set(i, controller.extendedGamepad ? read(controller.extendedGamepad) : raw_states[i]);
+            if (frontend_haptics_gain && frontend_haptics_gain() <= 0) rumble(i, 0, 0);
+        }
+    }
+}
+#endif
+
 } // namespace
 
 void start() {
@@ -280,6 +357,18 @@ void start() {
         dispatch_time_t until = dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC);
         start_sdl();
         if (!some) dispatch_semaphore_wait(first, until);
+#ifdef MAST_APPLE_SDK
+        frontend_read = reinterpret_cast<decltype(frontend_read)>(dlsym(RTLD_DEFAULT, "mast_frontend_pad_read"));
+        frontend_map = reinterpret_cast<decltype(frontend_map)>(dlsym(RTLD_DEFAULT, "mast_frontend_pad_map"));
+        frontend_rumble = reinterpret_cast<decltype(frontend_rumble)>(dlsym(RTLD_DEFAULT, "mast_frontend_rumble"));
+        frontend_haptics_gain = reinterpret_cast<decltype(frontend_haptics_gain)>(dlsym(RTLD_DEFAULT, "mast_frontend_haptics_gain"));
+        if (frontend_read || frontend_map) {
+            poll = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
+            dispatch_source_set_timer(poll, DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC, NSEC_PER_MSEC);
+            dispatch_source_set_event_handler(poll, ^{ refresh_frontend(); });
+            dispatch_resume(poll);
+        }
+#endif
     });
 }
 bool state(uint32_t pad, State &out, uint32_t *packet) {
@@ -303,6 +392,14 @@ bool info(uint32_t pad, Info &out) {
 void rumble(uint32_t pad, uint16_t low, uint16_t high) {
     if (pad >= MOST) return;
     start();
+#ifdef MAST_APPLE_SDK
+    bool virtual_pad;
+    { std::lock_guard g(lock); virtual_pad = all[pad].there && !all[pad].controller && !all[pad].sdl; }
+    if (!virtual_pad && frontend_haptics_gain) {
+        float gain = std::clamp(frontend_haptics_gain(), 0.0f, 1.0f);
+        low = (uint16_t)std::lround(low * gain); high = (uint16_t)std::lround(high * gain);
+    }
+#endif
     {
         std::lock_guard g(lock);
         auto &p = all[pad];
@@ -320,6 +417,9 @@ void rumble(uint32_t pad, uint16_t low, uint16_t high) {
         uint32_t other;
         { std::lock_guard g(lock); l = all[pad].low; h = all[pad].high; c = all[pad].controller; other = all[pad].sdl; }
         if (other) { sdl::rumble(other, low, high); return; }
+#ifdef MAST_APPLE_SDK
+        if (!c && frontend_rumble) { frontend_rumble(low, high); return; }
+#endif
         if (!c.haptics) return;
         if (!l) {
             NSSet *places = c.haptics.supportedLocalities;
@@ -338,9 +438,26 @@ uint64_t listen(Listener listener) { start(); std::lock_guard g(lock); listeners
 void unlisten(uint64_t number) { std::lock_guard g(lock); listeners.erase(number); }
 bool handles(void *device) { return [GCController supportsHIDDevice:static_cast<IOHIDDeviceRef>(device)]; }
 // The host's application object, which programs without windows have too, or haven't.
-bool in_front() { return NSApp && NSApp.active; }
+bool in_front() {
+#ifdef MAST_APPLE_SDK
+    return UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+#else
+    return NSApp && NSApp.active;
+#endif
+}
 std::string gpu() { id<MTLDevice> d = MTLCreateSystemDefaultDevice(); return d ? d.name.UTF8String : "Apple GPU"; }
 // Nothing is to be stopped, and no controller to be looked for, if the program asked for none: its DLLs are there for many that use none.
-void leave() { if (!begun) return; for (uint32_t i = 0; i < MOST; i++) rumble(i, 0, 0); if (queue) dispatch_sync(queue, ^{}); sdl::leave(); }
+void leave() {
+    if (!begun) return;
+#ifdef MAST_APPLE_SDK
+    if (frontend_stopping.exchange(true)) return;
+    if (arrivals) [NSNotificationCenter.defaultCenter removeObserver:arrivals];
+    if (departures) [NSNotificationCenter.defaultCenter removeObserver:departures];
+    if (poll) { dispatch_source_cancel(poll); poll = nullptr; }
+#endif
+    for (uint32_t i = 0; i < MOST; i++) rumble(i, 0, 0);
+    if (queue) dispatch_sync(queue, ^{});
+    sdl::leave();
+}
 
 } // namespace pads

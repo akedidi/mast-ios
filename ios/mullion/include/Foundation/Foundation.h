@@ -93,6 +93,7 @@ typedef NSString *NSErrorDomain, *NSErrorUserInfoKey;
 + (instancetype)arrayWithObject:(Type)object;
 + (instancetype)arrayWithObjects:(id)first, ...;
 - (instancetype)initWithObjects:(const Type *)objects count:(NSUInteger)count;
+- (instancetype)initWithObjects:(id)first, ...;
 - (Type)objectAtIndex:(NSUInteger)index;
 - (Type)objectAtIndexedSubscript:(NSUInteger)index;
 - (BOOL)containsObject:(id)object;
@@ -277,3 +278,11 @@ NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void);
 void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *);
 void NSLog(NSString *, ...);
 __END_DECLS
+
+// Foundation singleton used by the pipeline cache as its pending marker.
+@interface NSNull : NSObject
++ (instancetype)null;
+@end
+
+// Metal library compilation errors are identified by this public error domain.
+extern NSString * const MTLLibraryErrorDomain;

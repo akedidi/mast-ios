@@ -215,6 +215,15 @@ static void end(int id, int signal) {
 static void hear(uint32_t kind, uint32_t code, uint32_t down, int32_t x, int32_t y) { mast_ios_own_hear(kind, code, down, x, y); }
 const MastCopy mast_ios_own = {begin, end, mast_ios_take_event, mast_ios_own_layers, mast_ios_own_refreshed, hear, mast_ios_own_kept};
 
+void mast_ios_stop_all(void) {
+    for (int copy = MAST_COPIES - 1; copy >= 0; copy--) mast_ios_quiesce_engines(copy);
+    for (int copy = MAST_COPIES - 1; copy >= 0; copy--) {
+        int id = mast_ios_shared->id(copy);
+        const MastCopy *calls = mast_ios_calls(copy);
+        if (id > 0 && calls) calls->end(id, 15);
+    }
+}
+
 int mast_ios_run(const char *container, const char *resources, const char *program, int more, const char *const *others, int *status) {
     if (more < 0 || more > 57) return EINVAL;
     mast_ios_threads();

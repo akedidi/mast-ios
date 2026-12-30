@@ -8,6 +8,21 @@ set -euo pipefail
 source=$(cd "$1" && pwd)
 mkdir -p "$2"
 out=$(cd "$2" && pwd)
+if [ -n "${IOS_SDK:-}" ]; then
+  common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DLLVM_TARGETS_TO_BUILD= -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF
+          -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF
+          -DLLVM_ENABLE_LIBXML2=OFF -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF -DLLVM_ENABLE_RTTI=OFF)
+  cmake -S "$source/llvm" -B "$out/tools" "${common[@]}" -DCMAKE_C_COMPILER="$(xcrun -f clang)" -DCMAKE_CXX_COMPILER="$(xcrun -f clang++)" \
+    -DCMAKE_OSX_SYSROOT="$(xcrun --sdk macosx --show-sdk-path)"
+  ninja -C "$out/tools" -j "${JOBS:-3}" llvm-min-tblgen llvm-tblgen
+  cmake -S "$source/llvm" -B "$out" "${common[@]}" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=17.4 -DCMAKE_OSX_SYSROOT="$IOS_SDK" -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
+    -DCMAKE_C_COMPILER="$(xcrun -f clang)" -DCMAKE_CXX_COMPILER="$(xcrun -f clang++)" \
+    -DLLVM_NATIVE_TOOL_DIR="$out/tools/bin" -DLLVM_HOST_TRIPLE=arm64-apple-ios17.4 \
+    -DLLVM_BUILD_TOOLS=OFF -DLLVM_BUILD_UTILS=OFF -DLLVM_ENABLE_BACKTRACES=OFF -DLLVM_ENABLE_PIC=ON
+  ninja -C "$out" -j "${JOBS:-3}" LLVMPasses LLVMBitReader LLVMBitWriter LLVMIRReader LLVMLinker LLVMSymbolize
+  exit
+fi
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${SYSROOT:?}" "${LIBCXX:?}"
 flags="-nostdinc++ -include $LIBCXX/libcxx/include/__config_site -isystem $LIBCXX/libcxx/include -Wno-everything"
 # The tools that write some of LLVM's sources, for this system.

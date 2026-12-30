@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 out=build/ios
 mkdir -p "$out"
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?the folder with any-darwin-any and libSystem.tbd}"
-compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 "$@"; }
+compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 ${IOS_SDK:+-isysroot "$IOS_SDK"} "$@"; }
 c() { compile -DMAST_IOS -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
 
 # The last step of Rattle's writes LLVM's language for the Mac, build/NAME/arm64.ll, and the same makes iOS's object.
@@ -46,10 +46,13 @@ core() {
 }
 # The readers in Blood, as readers/build.sh makes them for the Mac. Its compiler wants a folder as Apple's SDK is, and /usr/bin/libtool.
 readers() {
-  local blood=${BLOOD:-$(bash tools/blood.sh)} here=$PWD sdk=$PWD/$out/sdk
-  mkdir -p "$sdk/usr/lib" build/blood/home build/readers
-  ln -sfn "$(cd "$DARWIN/any-darwin-any" && pwd)" "$sdk/usr/include"
-  cp "$DARWIN/libSystem.tbd" "$sdk/usr/lib/"
+  local blood=${BLOOD:-$(bash tools/blood.sh)} here=$PWD sdk=${IOS_SDK:-$PWD/$out/sdk}
+  mkdir -p build/blood/home build/readers
+  if [ -z "${IOS_SDK:-}" ]; then
+    mkdir -p "$sdk/usr/lib"
+    ln -sfn "$(cd "$DARWIN/any-darwin-any" && pwd)" "$sdk/usr/include"
+    cp "$DARWIN/libSystem.tbd" "$sdk/usr/lib/"
+  fi
   (cd readers && HOME=$here/build/blood/home BLOOD_IOS_SDK=$sdk "$blood" build readers --release --emit staticlib --target aarch64-apple-ios \
     --emit-header "$here/build/readers/readers.h" -o "$here/$out/libreaders.a")
 }
@@ -104,6 +107,11 @@ stub() { # stub NAME PATH FUNCTIONS
 link() { # link TO [OBJECT OR OPTION OF THE LINKER]...
   local to=$1 parts=("$out/libmast.a" "$out/runtime.a" "$out/libreaders.a") own=() f=System/Library/Frameworks part
   shift
+  if [ -n "${IOS_SDK:-}" ]; then
+    "$LLVM/ld64.lld" -arch arm64 -platform_version ios 17.4 27.3 -syslibroot "$IOS_SDK" -adhoc_codesign -dead_strip -no_fixup_chains -o "$to" \
+      "$@" "${parts[@]}" -lSystem -lcompression -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
+    return
+  fi
   for part; do case $part in *.o) own+=("$part");; esac; done
   # llvm-nm fails for a member that is no object, as a library of Rust's has one; what is missing the linker tells.
   { "$LLVM/llvm-nm" -u "${own[@]}" "${parts[@]}" 2> /dev/null || true; } | awk '{print $NF}' | grep '^_' | sort -u > "$out/undefined"
@@ -177,11 +185,30 @@ END
 # see there.
 dynamic=("$LLVM/ld64.lld" -arch arm64 -platform_version ios 17.4 26.0 -dead_strip -no_fixup_chains -dylib -x -S)
 bridge() { # bridge NAME TIMES CONF FILE [OPTION OF THE LINKER]...
-  local name=$1 times=$2 conf=$3 log=$out/bridge-$1 n file any with
+  local name=$1 times=$2 conf=$3 log=$out/bridge-$1 n file any with argument inputs
   shift 3
   local lld=("${dynamic[@]}" -exported_symbol _mbi_bridge_entry -exported_symbol _mast_engine_begin -exported_symbol _mast_engine_leave -exported_symbol _mast_engine_end)
+  if { [ "$name" = input ] || [ "$name" = mullion ]; } && [ -n "${IOS_SDK:-}" ]; then lld+=(-exported_symbol _mast_engine_quiesce); fi
   mkdir -p "$log" "$out/Frameworks" "$out/resources/bridges/$name"
-  c -fblocks -fvisibility=hidden -c ios/ends.c -o "$out/ends.o"
+  c -fblocks -fvisibility=hidden ${IOS_SDK:+-DMAST_IOS_END_TRACE} -c ios/ends.c -o "$out/ends.o"
+  if [ -n "${IOS_SDK:-}" ]; then
+    for ((n = 1; n <= times; n++)); do
+      file=$(sed -n 's/^library \(.*\)\.dylib$/\1/p' "$conf")$([ $n = 1 ] || echo "-$n").dylib
+      inputs=()
+      for argument in "$@"; do
+        if [[ $argument = *.o ]] && [ -f "$out/native-$name/copy-$n/${argument##*/}" ]; then
+          inputs+=("$out/native-$name/copy-$n/${argument##*/}")
+        else inputs+=("$argument"); fi
+      done
+      "${lld[@]}" -syslibroot "$IOS_SDK" -adhoc_codesign -install_name "@rpath/$file" -o "$out/Frameworks/$file" "$out/ends.o" "${inputs[@]}" \
+        -lSystem -lc++ -lobjc -lsqlite3 -lz -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO \
+        -framework Security -framework Network -framework CFNetwork -framework AudioToolbox -framework AVFAudio -framework CoreMIDI \
+        -framework UIKit -framework GameController -framework CoreHaptics -framework Metal -weak_framework MetalFX -framework QuartzCore \
+        "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
+    done
+    cp "$conf" "$out/resources/bridges/$name/bridge.conf"
+    return
+  fi
   "${lld[@]}" -undefined dynamic_lookup -o "$log/first" "$out/ends.o" "$@"
   apples "$log"
   for ((n = 1; n <= times; n++)); do
@@ -195,14 +222,19 @@ bridge() { # bridge NAME TIMES CONF FILE [OPTION OF THE LINKER]...
 # LLVM_BUILT are LLVM 23 and its libraries for iOS, see ios/mullion/llvm.sh, and there are ninja and sqlite3.h. As many programs as
 # ENGINES says can use it at a time. The app has to show the licences.
 mullion() {
-  local made=$PWD/$out/mullion from=src/mullion part
+  local made=$PWD/$out/mullion from=src/mullion part cxx=()
   export LLVM METAL_CPP=${METAL_CPP:?} LIBCXX=${LIBCXX:?} LLVM_SOURCE=${LLVM_SOURCE:?} LLVM_BUILT=${LLVM_BUILT:?} SYSROOT=$PWD/$out/sdk
   mkdir -p "$made" "$SYSROOT/usr" "$out/licences/mullion"
   ln -sfn "$(cd "$DARWIN/any-darwin-any" && pwd)" "$SYSROOT/usr/include"
-  python3 ios/mullion/metal-headers.py "$METAL_CPP" "$made/headers"
-  python3 ios/mullion/build.py "$from" "$made"
-  ninja -C "$made" ${JOBS:+-j "$JOBS"}
-  bridge mullion "${ENGINES:-4}" "$from/src/mast/bridge.conf" -force_load "$made/libmullion.a" "$made/libcxx.a" "$LLVM_BUILT"/lib/*.a
+  if [ -z "${MAST_IOS_GRAPHICS_LINK_ONLY:-}" ]; then
+    python3 ios/mullion/metal-headers.py "$METAL_CPP" "$made/headers"
+    python3 ios/mullion/build.py "$from" "$made"
+    ninja -C "$made" ${JOBS:+-j "$JOBS"}
+  fi
+  if [ -n "${IOS_SDK:-}" ]; then
+    cxx=("${LIBCXX_BUILT:?}/lib/libc++.a" "$LIBCXX_BUILT/lib/libc++abi.a")
+  else cxx=("$made/libcxx.a"); fi
+  bridge mullion "${ENGINES:-4}" "$from/src/mast/bridge.conf" -force_load "$made/libmullion.a" "${cxx[@]}" "$LLVM_BUILT"/lib/*.a
   cp "$from/LICENSE" "$from"/docs/licenses/*.txt "$out/licences/mullion/"
   cp "$from/external/nvapi/License.txt" "$out/licences/mullion/nvapi.txt"
   cp "$METAL_CPP/LICENSE.txt" "$out/licences/mullion/metal-cpp.txt"
@@ -210,6 +242,7 @@ mullion() {
 # Mast's own bridges with what iOS has otherwise. mullion makes C++'s library for them, so it runs first. A file in ios/NAME goes in
 # place of the one in bridges/NAME that has its name.
 native() { # native NAME TIMES [OPTION OF THE COMPILER]...
+  if [ -n "${IOS_SDK:-}" ]; then native_apple "$@"; return; fi
   local name=$1 times=$2 log=$out/native-$1 library=${LIBCXX:?} file
   shift 2
   [ -e "$out/mullion/libcxx.a" ] || { echo "error: ios/build.sh mullion makes the library of C++, so it runs first" >&2; return 1; }
@@ -224,8 +257,51 @@ native() { # native NAME TIMES [OPTION OF THE COMPILER]...
       -Wno-objc-root-class -Wno-objc-property-no-attribute -I "ios/$name/include" "$@"
   bridge "$name" "$times" "bridges/$name/bridge.conf" "$log"/*.o "$out/mullion/libcxx.a"
 }
+native_apple() {
+  local name=$1 times=$2 log=$out/native-$1 file compiler classes class n rename
+  shift 2
+  rm -rf "$log" && mkdir -p "$log"
+  for file in bridges/common/*.cpp bridges/"$name"/*.{cpp,mm} ios/"$name"/*.{c,m,cpp,mm}; do
+    [ -e "$file" ] || continue
+    if [[ $file != ios/* ]] && [ -e "ios/$name/${file##*/}" ]; then continue; fi
+    compiler=("$LLVM/clang")
+    case $file in *.cpp|*.mm) compiler=("$LLVM/clang++" -std=c++20);; esac
+    [[ $file != *.mm ]] || compiler+=(-fobjc-arc)
+    "${compiler[@]}" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "$IOS_SDK" -O2 -fblocks -fvisibility=hidden \
+      -DMAST_IOS -DMAST_APPLE_SDK -DMBI_STRICT -Wall -Werror -Wno-nullability-completeness -Wno-multichar -Wno-four-char-constants \
+      -Wno-objc-root-class -Wno-objc-property-no-attribute -I "ios/$name/include" "$@" -c "$file" -o "$log/${file##*/}.o"
+  done
+  # Objective-C classes are process-global even with RTLD_LOCAL. Each engine
+  # copy must have its own implementations, or callbacks use another guest's
+  # state. Only implementation names are renamed, never Apple declarations.
+  classes=$( { grep -hs '^@implementation ' bridges/"$name"/*.{m,mm} ios/"$name"/*.{m,mm} || true; } | awk '{print $2}' | sort -u)
+  if [ -n "$classes" ]; then
+    for ((n = 2; n <= times; n++)); do
+      mkdir -p "$log/copy-$n"
+      rename=()
+      for class in $classes; do rename+=("-D$class=${class}_Mast_${name}_$n"); done
+      for file in bridges/"$name"/*.{m,mm} ios/"$name"/*.{m,mm}; do
+        [ -e "$file" ] || continue
+        if [[ $file != ios/* ]] && [ -e "ios/$name/${file##*/}" ]; then continue; fi
+        compiler=("$LLVM/clang")
+        [[ $file != *.mm ]] || compiler=("$LLVM/clang++" -std=c++20)
+        "${compiler[@]}" -target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot "$IOS_SDK" -O2 -fblocks -fobjc-arc -fvisibility=hidden \
+          -DMAST_IOS -DMAST_APPLE_SDK -DMBI_STRICT -Wall -Werror -Wno-nullability-completeness -Wno-multichar -Wno-four-char-constants \
+          -Wno-objc-root-class -Wno-objc-property-no-attribute -I "ios/$name/include" "$@" "${rename[@]}" -c "$file" -o "$log/copy-$n/${file##*/}.o"
+      done
+    done
+  fi
+  bridge "$name" "$times" "bridges/$name/bridge.conf" "$log"/*.o
+}
 audio() { native audio "${ENGINES:-8}" -I ios/include; }
-input() { native input "${ENGINES:-8}" -I ios/mullion/include -I "$out/mullion/headers"; }
+input() {
+  if [ -n "${IOS_SDK:-}" ]; then native input "${ENGINES:-8}";
+  else native input "${ENGINES:-8}" -I ios/mullion/include -I "$out/mullion/headers"; fi
+}
+ddraw() { native ddraw "${ENGINES:-4}"; }
+drawing() { native drawing "${ENGINES:-4}"; }
+gdiplus() { native gdiplus "${ENGINES:-4}"; }
+services() { native services "${ENGINES:-4}"; }
 net() { native net "${ENGINES:-8}" -I ios/mullion/include; }
 # Videos, by FFmpeg, which is a library of its own, as its LGPL wants that it can be exchanged. FFMPEG_BUILT is what ios/media/ffmpeg.sh
 # made. The app has to show the licences.
@@ -236,6 +312,14 @@ media() {
     keep+=(-u "_$name" -exported_symbol "_$name")
   done
   keep+=(-install_name @rpath/libffmpeg.dylib "$ffmpeg"/lib/lib{avformat,avcodec,swresample,swscale,avutil,dav1d}.a)
+  if [ -n "${IOS_SDK:-}" ]; then
+    "${dynamic[@]}" -syslibroot "$IOS_SDK" -adhoc_codesign -o "$out/Frameworks/libffmpeg.dylib" "${keep[@]}" \
+      -lSystem -framework AudioToolbox -framework CoreFoundation -framework CoreMedia \
+      "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
+    cp "$ffmpeg"/licences/*.txt "$out/licences/media/"
+    native media "${ENGINES:-4}" -I "$ffmpeg/include" -I ios/audio/include
+    return
+  fi
   "${dynamic[@]}" -undefined dynamic_lookup -o "$log/first" "${keep[@]}"
   apples "$log"
   "${dynamic[@]}" -adhoc_codesign -o "$out/Frameworks/libffmpeg.dylib" "${keep[@]}" "${any[@]}" "${with[@]}"
@@ -246,8 +330,28 @@ media() {
 # process, one after another, and four of them end with much going on.
 # The app of ios/app as build/ios/Mast.ipa, not signed: whoever installs it signs it. It has what the parts before it made.
 app() {
-  local folder=$out/Payload/Mast.app any with part f=System/Library/Frameworks
+  local folder=$out/Payload/Mast.app any with part f=System/Library/Frameworks resources_name=mast
   rm -rf "$out/Payload" "$out/Mast.ipa" && mkdir -p "$folder" "$out/app"
+  if [ -n "${IOS_SDK:-}" ]; then
+    resources_name=MastResources # Mast and mast collide on the Mac's usual filesystem.
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -DMAST_APPLE_SDK -I . \
+      -c ios/app/main.m -o "$out/app/main.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/FrontendPad.c -o "$out/app/FrontendPad.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Statistics.m -o "$out/app/Statistics.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Graphics.m -o "$out/app/Graphics.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/GraphicsPolicy.m -o "$out/app/GraphicsPolicy.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/LaunchDiagnostics.m -o "$out/app/LaunchDiagnostics.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Haptics.m -o "$out/app/Haptics.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/MiniPlayer.m -o "$out/app/MiniPlayer.o"
+    SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$IOS_SDK" -target arm64-apple-ios17.4 -O -parse-as-library -whole-module-optimization \
+      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/ProgramImportView.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
+    SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -sdk "$IOS_SDK" -target arm64-apple-ios17.4 \
+      -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
+      -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,Library}.o "$out"/{libmast,runtime,libreaders}.a \
+      -lSystem -lobjc -lcompression -framework UIKit -framework SwiftUI -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
+      -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit \
+      "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
+  else
   "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -fobjc-runtime=ios-17.0 -isysroot "$out/sdk" -Wall -Werror -Wno-nullability-completeness \
     -Wno-objc-root-class -Wno-objc-property-no-attribute -Wno-objc-property-implementation -DMAST_MAC -I ios/app/include -I ios/include -I ios/input/include -I ios/mullion/include -I "$out/mullion/headers" -I . \
     -c ios/app/main.m -o "$out/app/main.o"
@@ -255,13 +359,38 @@ app() {
   "${lld[@]}" -undefined dynamic_lookup -o "$out/app/first"
   apples "$out/app"
   "${lld[@]}" -adhoc_codesign -rpath @executable_path/Frameworks -o "$folder/Mast" "${any[@]}" "${with[@]}"
+  fi
   cp ios/app/{Info.plist,debugger.js} "$folder/"
+  if [ -n "${IOS_SDK:-}" ]; then
+    # Compile the original Icon Composer document for iOS, including its
+    # system appearances and the PNG fallbacks for older OS versions.
+    xcrun actool assets/Mast.icon --compile "$folder" --platform iphoneos --minimum-deployment-target 17.4 \
+      --target-device iphone --target-device ipad --app-icon Mast --output-format human-readable-text \
+      --output-partial-info-plist "$out/app/icon-info.plist" --warnings --notices
+    python3 - "$folder/Info.plist" "$out/app/icon-info.plist" <<'PY'
+import plistlib, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+info = plistlib.loads(path.read_bytes())
+info.update(plistlib.loads(Path(sys.argv[2]).read_bytes()))
+path.write_bytes(plistlib.dumps(info))
+PY
+  fi
+  cp -R ios/app/Localizations/*.lproj "$folder/"
   cp -R "$out/Frameworks" "$folder/"
+  if [ -f "$out/fsr4/libmast-fsr4.dylib" ] && [ -d "$out/fsr4/resources/MastFSR4" ]; then
+    cp "$out/fsr4/libmast-fsr4.dylib" "$folder/Frameworks/"
+    cp -R "$out/fsr4/resources/MastFSR4" "$folder/"
+  fi
   rm -f "$folder"/Frameworks/libengine*.dylib
-  cp -R "$out/resources" "$folder/mast"    # not "resources": tools that sign take that name for a Mac bundle's
-  rm -rf "$folder/mast/bridges/engine"
+  mkdir -p "$out/resources/bridges/fidelityfx"
+  cp ios/mullion/fidelityfx.conf "$out/resources/bridges/fidelityfx/bridge.conf"
+  cp -R "$out/resources" "$folder/$resources_name"    # not "resources": signing tools treat that name as a Mac bundle's.
+  rm -rf "$folder/$resources_name/bridges/engine"
   mkdir -p "$folder/licences"
   cp LICENSE third_party_licensing.md "$folder/licences/"
+  cp ios/dev/ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
+  cp -R readers/licences "$folder/licences/readers"
   [ ! -d "$out/licences" ] || cp -R "$out/licences/." "$folder/licences/"
   (cd "$out" && zip -qry Mast.ipa Payload)
 }

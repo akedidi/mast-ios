@@ -41,3 +41,5 @@ static inline CGError CGDisplayRegisterReconfigurationCallback(void (*callback)(
     (void)callback; (void)info;
     return kCGErrorSuccess;
 }
+
+static inline uint32_t CGDisplayIsMain(CGDirectDisplayID display) { return display == CGMainDisplayID(); }

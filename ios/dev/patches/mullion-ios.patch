@@ -1,0 +1,885 @@
+diff --git a/mast-tests/dlss12.cpp b/mast-tests/dlss12.cpp
+index 987853ef..d78b9b8b 100644
+--- a/mast-tests/dlss12.cpp
++++ b/mast-tests/dlss12.cpp
+@@ -111,6 +111,15 @@ main(int argc, char **argv) {
+   QueryPerformanceFrequency(&rate);
+   QueryPerformanceCounter(&start);
+   for (; window_open() && (!frames || frame < frames); frame++) {
++#ifdef MAST_NGX_LIFECYCLE
++    if (frames > 0 && frame == frames / 2) {
++      core.release();
++      core.capabilities();
++      core.create(list);
++      finish();
++      printf("  NGX feature and parameters recreated at frame %d\n", frame);
++    }
++#endif
+     picture.draw(frame);
+     for (UINT i = 0; i < 3; i++) {
+       memcpy(memory + IN_SIZE * i, inputs[i].data, IN_PITCH * IN_HEIGHT);
+@@ -148,6 +157,14 @@ main(int argc, char **argv) {
+   GOOD(back_copy->Map(0, nullptr, &result));
+   picture.check(result, OUT_PITCH);
+   core.release();
++#ifdef MAST_NGX_LIFECYCLE
++  // Presentation after ReleaseFeature must not interpolate from retained stale inputs.
++  for (int i = 0; i < 8; ++i) {
++    finish();
++    GOOD(chain->Present(1, 0));
++  }
++  printf("  8 presentations after NGX release, without temporal inputs\n");
++#endif
+   NGX((core.function<unsigned (*)(ID3D12Device *)>("Shutdown1")(device)));
+   printf("dlss12: ok: %d frames in %.2f s\n", frame, double(end.QuadPart - start.QuadPart) / double(rate.QuadPart));
+   return 0;
+diff --git a/src/d3d12/d3d12_command_queue.cpp b/src/d3d12/d3d12_command_queue.cpp
+index 8077be4f..e5b88044 100644
+--- a/src/d3d12/d3d12_command_queue.cpp
++++ b/src/d3d12/d3d12_command_queue.cpp
+@@ -16,6 +16,10 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ 
++#ifdef MULLION_IOS
++#include <cstdint>
++extern "C" void mast_ios_tag_temporal_drawable(uint64_t drawable, bool generated);
++#endif
+ #include <deque>
+ #include <variant>
+ #include "util_cpu_fence.hpp"
+@@ -3314,7 +3318,7 @@ public:
+       IUnknown *swapchain, Presenter *presenter, ID3D12Resource *backbuffer, TextureViewKey view,
+       FrameLatency *latency, double after, uint64_t id, uint64_t number, ID3D12Resource *previous,
+       std::vector<PresentCopy> copies, SpatialScaler *scaler, WMT::Texture upscaled, bool occluded, UINT flags,
+-      AsyncPresenter *async_presenter
++      AsyncPresenter *async_presenter, bool generated_frame
+   ) override {
+     if (device_->NamesPasses()) {
+       std::chrono::steady_clock::time_point unset;
+@@ -3331,22 +3335,22 @@ public:
+               after, id, number, state,
+               previous = Com<MTLD3D12Resource, false>(static_cast<MTLD3D12Resource *>(previous)), copies,
+               scaler = Rc(scaler),
+-              upscaled = WMT::Reference<WMT::Texture>(upscaled), occluded, async_presenter = Rc(async_presenter)] {
++              upscaled = WMT::Reference<WMT::Texture>(upscaled), occluded, async_presenter = Rc(async_presenter), generated_frame] {
+           if (FAILED(Commit(
+                   presenter, backbuffer.ptr(), view, state, latency, after, id, number, previous.ptr(), copies,
+-                  scaler.ptr(), upscaled, occluded, async_presenter.ptr()
++                  scaler.ptr(), upscaled, occluded, async_presenter.ptr(), generated_frame
+               )))
+             latency->release();
+         }, defer))
+       return S_OK;
+     return Commit(
+         presenter, backbuffer, view, state, latency, after, id, number, previous, copies, scaler, upscaled,
+-        occluded, async_presenter
++        occluded, async_presenter, generated_frame
+     );
+   }
+ 
+   void
+-  DumpFrame(ID3D12Resource *backbuffer, InflightCommandBuffer &inflight, uint64_t id, uint64_t number) {
++  DumpFrame(ID3D12Resource *backbuffer, InflightCommandBuffer &inflight, uint64_t id, uint64_t number, bool generated_frame) {
+     static const auto range = [] {
+       std::array<uint64_t, 2> range{};
+       auto begin = dump_frames.data(), end = begin + dump_frames.size();
+@@ -3378,7 +3382,8 @@ public:
+     device_->GetCopyableFootprints(&desc, 0, 1, 0, &footprint, nullptr, &row, &size);
+     std::ostringstream name;
+     name << directory << env::getExeBaseName() << "_swap_" << GetCurrentProcessId() << "_" << id << "_"
+-         << std::setfill('0') << std::setw(std::numeric_limits<uint64_t>::digits10 + 1) << number << ".frame";
++         << std::setfill('0') << std::setw(std::numeric_limits<uint64_t>::digits10 + 1) << number
++         << (generated_frame ? "_generated.frame" : ".frame");
+     auto path = name.str();
+     WMTBufferInfo info{.length = size, .options = WMTResourceStorageModeShared};
+     info.memory.set(nullptr);
+@@ -3429,7 +3434,7 @@ public:
+       Presenter *presenter, ID3D12Resource *backbuffer, TextureViewKey shown, const Presenter::PresentState &state,
+       FrameLatency *latency, double after, uint64_t id, uint64_t number, ID3D12Resource *previous,
+       const std::vector<PresentCopy> &copies, SpatialScaler *scaler, WMT::Texture upscaled, bool occluded,
+-      AsyncPresenter *async_presenter
++      AsyncPresenter *async_presenter, bool generated_frame
+   ) {
+     Trace("Present");
+     FLIGHT_HEAVY(Present, "queue %p: Present %llu", this, number);
+@@ -3496,6 +3501,10 @@ public:
+       }
+     }
+ 
++    #ifdef MULLION_IOS
++    if (acquired && env::getEnvVar("MAST_IOS_FFX") == "1")
++      mast_ios_tag_temporal_drawable(acquired.handle, generated_frame);
++#endif
+     // no presentation passes while the window is occluded, or when the layer's drawable timed out
+     if (!occluded && (slot || !presenter->hasLayer() || acquired))
+       EncodePresent(scope, presenter, g->texture->view(shown).texture, state, after, scaler, upscaled, acquired, slot);
+@@ -3503,7 +3512,7 @@ public:
+       if (slot)
+         cmdbuf.encodeSignalEvent(async_presenter->readyEvent(), slot->ready_serial);
+     if (!dump_frames.empty()) {
+-      DumpFrame(backbuffer, *scope.inflight, id, number);
++      DumpFrame(backbuffer, *scope.inflight, id, number, generated_frame);
+       scope.inflight->settles = true;
+     }
+     scope.inflight->latency = latency;
+diff --git a/src/d3d12/d3d12_device.cpp b/src/d3d12/d3d12_device.cpp
+index b8192617..94d05b31 100644
+--- a/src/d3d12/d3d12_device.cpp
++++ b/src/d3d12/d3d12_device.cpp
+@@ -525,7 +525,11 @@ public:
+   Initialize() {
+     if (!format_caps.Inspect(GetMTLDevice()))
+       return DXGI_ERROR_UNSUPPORTED;
++    #ifdef MULLION_IOS
++    fully_typed_casts = false;
++#else
+     fully_typed_casts = GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
++#endif
+     WMT::Reference<WMT::Error> err;
+     residency_.set = adapter_->GetMTLDevice().newResidencySet(0, err);
+     if (!residency_.set) {
+diff --git a/src/d3d12/d3d12_device.hpp b/src/d3d12/d3d12_device.hpp
+index a2f00344..7280b4d6 100644
+--- a/src/d3d12/d3d12_device.hpp
++++ b/src/d3d12/d3d12_device.hpp
+@@ -190,7 +190,7 @@ public:
+       IUnknown *swapchain, Presenter *presenter, ID3D12Resource *backbuffer, TextureViewKey view,
+       FrameLatency *latency, double after, uint64_t id, uint64_t number, ID3D12Resource *previous = nullptr,
+       std::vector<PresentCopy> copies = {}, SpatialScaler *scaler = nullptr, WMT::Texture upscaled = {},
+-      bool occluded = false, UINT flags = 0, AsyncPresenter *async_presenter = nullptr
++      bool occluded = false, UINT flags = 0, AsyncPresenter *async_presenter = nullptr, bool generated_frame = false
+   ) = 0;
+   // true while the queue holds its work behind a Wait for a fence value no Signal has given yet: what it was given
+   // completes only once the application signals it
+diff --git a/src/d3d12/d3d12_fence.cpp b/src/d3d12/d3d12_fence.cpp
+index 89ca945f..15690cef 100644
+--- a/src/d3d12/d3d12_fence.cpp
++++ b/src/d3d12/d3d12_fence.cpp
+@@ -27,6 +27,10 @@
+ namespace mullion {
+ 
+ struct Completion;
++#ifdef MULLION_IOS
++class Watcher;
++static Watcher *ios_watcher;
++#endif
+ 
+ // the shared fences something has waited on. a notification of any of their events raises one event, which makes
+ // each fence that is still there take its event's value. the event and its wait last as long as the process: a
+@@ -55,10 +59,19 @@ public:
+     std::lock_guard lock(mutex_);
+     watched_.erase(position);
+   }
++#ifdef MULLION_IOS
++  void StopForIOS() {
++    if (stopping_.exchange(true, std::memory_order_acq_rel)) return;
++    SetEvent(reached);
++  }
++#endif
+ 
+ private:
+   mullion::mutex mutex_;
+   Watches watched_;
++#ifdef MULLION_IOS
++  std::atomic<bool> stopping_{false};
++#endif
+ 
+ #ifdef _WIN32
+   Watcher() {
+@@ -75,10 +88,17 @@ private:
+ #else
+   // no thread pool natively: a thread of its own waits on the event, for as long as the process
+   Watcher() {
++#ifdef MULLION_IOS
++    ios_watcher = this;
++#endif
+     std::thread([this] {
+       env::setThreadName("mullion-fence-watcher");
+-      while (WaitForSingleObject(reached, INFINITE) == WAIT_OBJECT_0)
++      while (WaitForSingleObject(reached, INFINITE) == WAIT_OBJECT_0) {
++#ifdef MULLION_IOS
++        if (stopping_.load(std::memory_order_acquire)) break;
++#endif
+         Look();
++      }
+     }).detach();
+   }
+ 
+@@ -86,6 +106,12 @@ private:
+ #endif
+ };
+ 
++#ifdef MULLION_IOS
++extern "C" void mast_mullion_stop_fence_watcher(void) {
++  if (ios_watcher) ios_watcher->StopForIOS();
++}
++#endif
++
+ // a shared fence's value is its event's, which the devices it is shared with signal too. Metal's events only rise, so
+ // a shared fence is not set back
+ struct Completion : Reached, std::enable_shared_from_this<Completion> {
+diff --git a/src/d3d12/d3d12_heap.cpp b/src/d3d12/d3d12_heap.cpp
+index 57798418..14e7ec46 100644
+--- a/src/d3d12/d3d12_heap.cpp
++++ b/src/d3d12/d3d12_heap.cpp
+@@ -120,12 +120,27 @@ public:
+ 
+     auto device = device_->GetMTLDevice();
+     heap = AllocateHeap(
+-        [&] { return memory::Admit(device, [&] { return uint64_t(info.size); }); },
++        [&] {
++          const bool admitted = memory::Admit(device, [&] { return uint64_t(info.size); });
++#ifdef MULLION_IOS
++          if (!admitted)
++            ERR("iOS heap rejected by memory budget: limit=", memory::Limit(device), " requested=", info.size,
++                " allocated=", device.currentAllocatedSize());
++#endif
++          return admitted;
++        },
+         [&] { return device.newHeap(info); }, [&] { device_->DrainPools(); }
+     );
+     // Metal makes no heap of a size it cannot give
+-    if (!heap)
++    if (!heap) {
++#ifdef MULLION_IOS
++      ERR("iOS heap allocation failed: requested=", info.size, " options=", uint64_t(info.options),
++          " type=", uint64_t(info.type), " sparsePageSize=", uint64_t(info.sparse_page_size),
++          " allocated=", device.currentAllocatedSize(), " recommended=", device.recommendedMaxWorkingSetSize(),
++          " maxBufferLength=", device.maxBufferLength());
++#endif
+       return FAIL(E_OUTOFMEMORY);
++    }
+ 
+     return S_OK;
+   }
+@@ -252,4 +267,4 @@ dxmt_open_existing_heap_from_fd(
+ }
+ #endif
+ 
+-}; // namespace mullion
+\ No newline at end of file
++}; // namespace mullion
+diff --git a/src/d3d12/d3d12_recording_arena.hpp b/src/d3d12/d3d12_recording_arena.hpp
+index 2d6b0683..2eb6f1aa 100644
+--- a/src/d3d12/d3d12_recording_arena.hpp
++++ b/src/d3d12/d3d12_recording_arena.hpp
+@@ -25,8 +25,15 @@ public:
+   struct Run {
+     size_t offset, length;
+   };
++  // iOS without Extended Virtual Addressing has a small native allocation range:
++  // two 1-GiB reservations compete with the guest and CPU-visible Metal heaps.
++  // Keep the same bounded recording scheme with a smaller iOS capacity.
++#ifdef MULLION_IOS
++  static constexpr size_t kSize = size_t(256) << 20;
++#else
+   // a sixteenth of the process's address space at most
+   static constexpr size_t kSize = std::min<size_t>(size_t(1) << 30, SIZE_MAX / 16 + 1);
++#endif
+ 
+   void *base = nullptr;
+ 
+diff --git a/src/d3d12/d3d12_swapchain.cpp b/src/d3d12/d3d12_swapchain.cpp
+index 5833956e..e43accd6 100644
+--- a/src/d3d12/d3d12_swapchain.cpp
++++ b/src/d3d12/d3d12_swapchain.cpp
+@@ -40,6 +40,10 @@
+ #include <cfloat>
+ #include <limits>
+ 
++#ifdef MULLION_IOS
++#include "../../../../ios/dev/ports/amd-fidelityfx/MastFrameGeneration.hpp"
++#endif
++
+ namespace mullion {
+ 
+ class MTLD3D12SwapChain final : public SwapChain<MTLD3D12Device> {
+@@ -63,6 +67,13 @@ class MTLD3D12SwapChain final : public SwapChain<MTLD3D12Device> {
+ 
+   InternalCommandLibrary lib;
+   Rc<AsyncPresenter> async_presenter_;
++#ifdef MULLION_IOS
++  bool ios_framegen_ = env::getEnvVar("MAST_IOS_FRAMEGEN") == "1";
++  bool ios_temporal_ = env::getEnvVar("MAST_IOS_FFX") == "1";
++  bool ios_deferred_framegen_ = env::getEnvVar("MAST_IOS_TEST_TOKEN").empty() ||
++                               env::getEnvVar("MAST_IOS_TEST_SKIP_HELD_FRAMEGEN") != "1";
++  mast::NativeFrameGeneration ios_interpolator_;
++#endif
+ 
+ public:
+   MTLD3D12SwapChain(
+@@ -80,7 +91,11 @@ public:
+ 
+     presenter =
+         Rc(new Presenter(pDevice->GetMTLDevice(), layer_weak_, lib, scale_factor, desc_.SampleDesc.Count, hWnd));
+-    if (AsyncPresentEnabled() && presenter->hasLayer()) {
++    if (AsyncPresentEnabled() && presenter->hasLayer()
++#ifdef MULLION_IOS
++        && !ios_temporal_
++#endif
++    ) {
+       auto residency = [dev = Com<MTLD3D12Device>(device_.ptr())](WMT::Texture texture, bool add) {
+         if (dev->UsesMetal4()) {
+           if (add)
+@@ -368,6 +383,40 @@ public:
+     auto *target = assigned ? presentation_queue_.ptr() : queue_.ptr();
+     const auto sequence = assigned ? ++presentation_sequence_ : 0;
+     HRESULT hr;
++#ifdef MULLION_IOS
++    // The application's queue has already received this frame. Encode interpolation after it, then show
++    // generated/real at half intervals. The extra reservation happens after submitting the generated frame,
++    // so even a maximum latency of one cannot deadlock on an unsubmitted real-frame reservation.
++    bool generated_shown = false;
++    const bool eligible_interpolation = ios_framegen_ && !assigned && !no_wait && !window_occluded;
++    const bool queue_held = eligible_interpolation && queue_->HoldsWork();
++    if (queue_held) mast::FrameGenerationQueueEvent(ios_deferred_framegen_);
++    // ExecuteCommandLists, Present and Signal retain their resources and defer to
++    // this queue in order. Recording interpolation must not wait for its gate:
++    // the presenting application may signal that gate only after Present returns.
++    if (eligible_interpolation && (ios_deferred_framegen_ || !queue_held)) {
++      auto *interpolated = ios_interpolator_.Generate(target, backbuffer.ptr());
++      if (interpolated) {
++        auto *resource = static_cast<MTLD3D12Resource *>(interpolated);
++        auto generated_eye = resource->texture->createView(
++            {resource->texture->pixelFormat(), WMTTextureType2D, 0, 1, 0, 1});
++        hr = target->Present(this, presenter.ptr(), interpolated, generated_eye, latency_.ptr(),
++                             vsync_duration * 0.5, dump_id_, presentation_count_, nullptr, {},
++                             metalfx_scaler_.ptr(), upscaled_, false, PresentFlags, nullptr, true);
++        if (FAILED(hr)) {
++          ios_interpolator_.Submitted(target);
++          if (!latency_->handle()) latency_->release();
++          return hr;
++        }
++        generated_shown = true;
++        if (!latency_->reserve(false, [&] { return FAILED(device_->RemovedReason()) || target->HoldsWork(); })) {
++          ios_interpolator_.Submitted(target);
++          return DXGI_ERROR_WAS_STILL_DRAWING;
++        }
++      }
++    }
++    if (generated_shown) vsync_duration *= 0.5;
++#endif
+     if ((assigned && (FAILED(hr = assigned->queue->Signal(assigned->ready.ptr(), sequence)) ||
+                       FAILED(hr = target->Wait(assigned->ready.ptr(), sequence)))) ||
+         FAILED(hr = target->Present(
+@@ -375,10 +424,16 @@ public:
+             presentation_count_, previous.ptr(), std::move(copies), metalfx_scaler_.ptr(), upscaled_, window_occluded,
+             PresentFlags, async_presenter_.ptr()
+         ))) {
++      #ifdef MULLION_IOS
++      ios_interpolator_.Submitted(target);
++#endif
+       if (!latency_->handle())
+         latency_->release();
+       return hr;
+     }
++#ifdef MULLION_IOS
++    ios_interpolator_.Submitted(target);
++#endif
+     // completion owns the frame now, even when either side of the return fence fails.
+     if (assigned && (FAILED(hr = target->Signal(present_finished_.ptr(), sequence)) ||
+                      FAILED(hr = assigned->queue->Wait(present_finished_.ptr(), sequence))))
+diff --git a/src/d3d12/d3d12_texture.cpp b/src/d3d12/d3d12_texture.cpp
+index 6f8de439..becbeae7 100644
+--- a/src/d3d12/d3d12_texture.cpp
++++ b/src/d3d12/d3d12_texture.cpp
+@@ -263,7 +263,12 @@ PopulateWMTTextureInfo(
+   // the lossless compression of every RGBA8 target: a frame that draws and samples 8 of them took 1.7 ms with it and
+   // 0.37 without on an M6 (d3d12_perf_probe tex_typed_targets, tex_typeless_targets). a GPU before those reports no
+   // casts of fully typed formats (CastingFullyTypedFormatSupported), so there only typeless ones need it
+-  if (Castable.empty() && !Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10) &&
++  #ifdef MULLION_IOS
++  const bool fast_family_views = false; // iOS validation requires explicit PixelFormatView.
++#else
++  const bool fast_family_views = Device->GetMTLDevice().supportsFamily(WMTGPUFamilyApple10);
++#endif
++  if (Castable.empty() && !fast_family_views &&
+       !DepthStencilPlanarFlags(WMTPixelFormat(ORIGINAL_FORMAT(InfoOut.pixel_format))))
+     CastableLayouts = (Format.Flag & MTL_DXGI_FORMAT_TYPELESS) && CastsAcrossLayouts(Desc.Format) != FormatCasts::None;
+   if (!Castable.empty() && Plane == ~0u) {
+diff --git a/src/mast/mast_end.m b/src/mast/mast_end.m
+index 5a1b19aa..5370ab81 100644
+--- a/src/mast/mast_end.m
++++ b/src/mast/mast_end.m
+@@ -100,6 +100,14 @@
+ }
+ 
+ // whether nothing of the program's is left with the GPU, and Mullion can be another program's
++#ifdef MULLION_IOS
++extern void mast_views_ended(void);
++extern void mast_mullion_stop_fence_watcher(void);
++extern void mast_fidelityfx_end_session(void);
++__attribute__((visibility("default"))) void mast_engine_quiesce(void) {
++  mast_mullion_stop_fence_watcher();
++}
++#endif
+ int
+ mast_engine_over(void) {
+   @autoreleasepool {
+@@ -114,6 +122,12 @@
+         return 0;
+       }
+     }
++#ifdef MULLION_IOS
++    mast_fidelityfx_end_session();
++    void (*native_end)(void) = dlsym(RTLD_DEFAULT, "mast_graphics_end");
++    if (native_end) native_end();
++    mast_views_ended();
++#endif
+     for (struct made *one = all; one; one = one->next) {
+       if (one->kind != MAST_RESIDENCY)
+         continue;
+diff --git a/src/mast/mast_exports.cpp b/src/mast/mast_exports.cpp
+index e91dfecf..13098b07 100644
+--- a/src/mast/mast_exports.cpp
++++ b/src/mast/mast_exports.cpp
+@@ -8,6 +8,9 @@
+ extern "C" void *nvapi_QueryInterface(unsigned id);
+ 
+ namespace mullion::mast {
++#ifdef MULLION_IOS
++std::span<const mbi_export> FidelityFXExports();
++#endif
+ 
+ std::span<const mbi_module>
+ Modules() {
+@@ -80,6 +83,9 @@ Modules() {
+ 
+   static const mbi_export nvapi[] = {{"nvapi_QueryInterface", (void *)nvapi_QueryInterface, "_pI", nullptr, 2}};
+   static const auto ngx = NgxExports();
++#ifdef MULLION_IOS
++  static const auto ffx = FidelityFXExports();
++#endif
+   // the driver's version, as the display driver's own DLLs have it
+   static const auto driver = [] {
+     auto &v = identity::kDriverWindows;
+@@ -88,6 +94,11 @@ Modules() {
+ 
+ #define MODULE(name) {#name ".dll", name, std::size(name), "10.0.17763.1"}
+   static const mbi_module modules[] = {
++      #ifdef MULLION_IOS
++      {"amd_fidelityfx_loader_dx12.dll", ffx.data(), ffx.size(), "4.1.2"},
++      {"amd_fidelityfx_upscaler_dx12.dll", ffx.data(), ffx.size(), "4.1.2"},
++      {"amd_fidelityfx_framegeneration_dx12.dll", ffx.data(), ffx.size(), "4.1.2"},
++#endif
+       MODULE(d3d9), MODULE(d3d10), MODULE(d3d10_1), MODULE(d3d10core), MODULE(d3d11), MODULE(d3d12), MODULE(dxgi),
+       {"nvapi64.dll", nvapi, std::size(nvapi), driver.c_str()},
+       // its name in 32-bit programs
+diff --git a/src/mast/mast_view.m b/src/mast/mast_view.m
+index 01b5d588..d2c618ff 100644
+--- a/src/mast/mast_view.m
++++ b/src/mast/mast_view.m
+@@ -29,6 +29,9 @@ @interface MastView : NSObject {
+   uint32_t color_space;
+   float max_nits;
+   bool pending, configured, set;
++#ifdef MULLION_IOS
++  struct MastView *next_for_program;
++#endif
+ }
+ @end
+ 
+@@ -42,6 +45,9 @@ - (void)dealloc {
+ /* the views there are, for what is asked of a display rather than of a window */
+ static os_unfair_lock views_lock = OS_UNFAIR_LOCK_INIT;
+ static uint64_t shown_windows[64];
++#ifdef MULLION_IOS
++static MastView *program_views;
++#endif
+ 
+ static const char view_key;
+ 
+@@ -88,6 +94,12 @@ - (void)dealloc {
+   if (mast_host->window_events(window, window_event, view) != MBI_OK)
+     mast_host->log(MBI_LOG_WARNING, "Mullion: no events for a window with a swap chain");
+   list_window(window, true);
++#ifdef MULLION_IOS
++  os_unfair_lock_lock(&views_lock);
++  view->next_for_program = (struct MastView *)program_views;
++  program_views = view;
++  os_unfair_lock_unlock(&views_lock);
++#endif
+   *layer = made;
+   return view;
+ }
+@@ -99,13 +111,40 @@ - (void)dealloc {
+     return;
+   list_window(view->window, false);
+   mast_host->window_events_end(view->window, window_event, view);
++#ifndef MULLION_IOS
+   /* a frame on another thread may be at the layer now, and an event on its way: both have ended long before this */
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+     if (view_of_layer(view->layer) == view)
+       objc_setAssociatedObject(view->layer, &view_key, nil, OBJC_ASSOCIATION_RETAIN);
+     [view release];
+   });
++#else
++  /* The iOS host ends a guest without ending the app. Keep its reference until
++   * mast_engine_over has drained the GPU, instead of scheduling a five-second
++   * block which outlives the engine's shutdown budget and prevents reuse. */
++#endif
++}
++
++#ifdef MULLION_IOS
++/* Called only after the guest and the engine's threads have stopped and every
++ * Metal queue has completed its work. Also releases views a guest left open. */
++void
++mast_views_ended(void) {
++  os_unfair_lock_lock(&views_lock);
++  MastView *view = program_views;
++  program_views = nil;
++  memset(shown_windows, 0, sizeof(shown_windows));
++  os_unfair_lock_unlock(&views_lock);
++  while (view) {
++    MastView *next = (MastView *)view->next_for_program;
++    mast_host->window_events_end(view->window, window_event, view);
++    if (view_of_layer(view->layer) == view)
++      objc_setAssociatedObject(view->layer, &view_key, nil, OBJC_ASSOCIATION_RETAIN);
++    [view release];
++    view = next;
++  }
+ }
++#endif
+ 
+ bool
+ mast_window(uint64_t window, mbi_window *out) {
+@@ -185,8 +224,8 @@ - (void)dealloc {
+   config.drawable_width = props.drawable_width < 1 ? 1 : (uint32_t)props.drawable_width;
+   config.drawable_height = props.drawable_height < 1 ? 1 : (uint32_t)props.drawable_height;
+   config.color_space = color_space == WMTColorSpaceHDR_PQ ? MBI_COLOR_HDR10_PQ
+-                       : color_space == WMTColorSpaceSRGBLinear || color_space == WMTColorSpaceHDR_scRGB
+-                           ? MBI_COLOR_SCRGB_LINEAR
++                       : color_space == WMTColorSpaceHDR_scRGB ? MBI_COLOR_SCRGB_LINEAR
++                       : color_space == WMTColorSpaceSRGBLinear ? MBI_COLOR_SRGB_LINEAR
+                            : MBI_COLOR_SRGB;
+   config.tearing = !props.display_sync_enabled;
+   config.drawable_count = 3;
+diff --git a/src/nvngx/nvngx.cpp b/src/nvngx/nvngx.cpp
+index fb991132..777542ba 100644
+--- a/src/nvngx/nvngx.cpp
++++ b/src/nvngx/nvngx.cpp
+@@ -11,6 +11,9 @@
+ #include <atomic>
+ #include <cmath>
+ #include <cstring>
++#ifdef MULLION_IOS
++#include "../../../../ios/dev/ports/graphics/TemporalTelemetry.hpp"
++#endif
+ 
+ namespace mullion {
+ #ifndef MULLION_NATIVE
+@@ -195,6 +198,9 @@ NVSDK_NGX_D3D11_EvaluateFeature(
+       desc.PreExposure = 1;
+ 
+     pCtxExt->TemporalUpscale(&desc);
++#ifdef MULLION_IOS
++    mast_temporal_dispatch(2, 1, true, dlss->width, dlss->height, dlss->target_width, dlss->target_height);
++#endif
+ 
+     return NVNGX_RESULT_OK;
+     break;
+@@ -458,4 +464,4 @@ extern "C" BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason,
+ }
+ #endif
+ 
+-}; // namespace mullion
+\ No newline at end of file
++}; // namespace mullion
+diff --git a/src/nvngx/nvngx_d3d12.cpp b/src/nvngx/nvngx_d3d12.cpp
+index 935e2dc4..32b0cacf 100644
+--- a/src/nvngx/nvngx_d3d12.cpp
++++ b/src/nvngx/nvngx_d3d12.cpp
+@@ -16,6 +16,10 @@
+ #include <mutex>
+ #include <string>
+ #include <vector>
++#ifdef MULLION_IOS
++#include "../../../../ios/dev/ports/graphics/TemporalTelemetry.hpp"
++#include "../../../../ios/dev/ports/amd-fidelityfx/MastFrameGeneration.hpp"
++#endif
+ 
+ namespace mullion {
+ 
+@@ -587,6 +591,9 @@ EvaluateFrameGeneration(
+     list->CopyResource(real, backbuffer);
+   if (!recording)
+     list->Close();
++#ifdef MULLION_IOS
++  mast::ExternalFrameGeneration(dlssg, GetOr(params, "DLSSG.EnableInterp", 0u) && result == NVNGX_RESULT_OK);
++#endif
+   return result;
+ }
+ 
+@@ -616,6 +623,9 @@ NVSDK_NGX_D3D12_EvaluateFeature(
+     desc.MotionVector = GetResource(parameters, NVNGX_Parameter_MotionVectors);
+     desc.ExposureTexture = GetResource(parameters, NVNGX_Parameter_ExposureTexture);
+     if (!desc.Color || !desc.Output || !desc.Depth || !desc.MotionVector) {
++#ifdef MULLION_IOS
++      mast::ForgetFrameGenerationInputs(dlss);
++#endif
+       ERR("NVSDK_NGX_D3D12_EvaluateFeature: DLSS without ", !desc.Color ? "color " : "", !desc.Output ? "output " : "",
+           !desc.Depth ? "depth " : "", !desc.MotionVector ? "motion vectors" : "");
+       return NVNGX_RESULT_INVALID_PARAMETER;
+@@ -641,7 +651,37 @@ NVSDK_NGX_D3D12_EvaluateFeature(
+         parameters, *dlss, desc.MotionVectorScaleX, desc.MotionVectorScaleY, desc.JitterOffsetX, desc.JitterOffsetY,
+         desc.PreExposure, desc.InReset
+     );
+-    return FAILED(ext->TemporalUpscale(&desc, &dlss->upscaler)) ? NVNGX_RESULT_FAIL : NVNGX_RESULT_OK;
++    HRESULT hr = ext->TemporalUpscale(&desc, &dlss->upscaler);
++#ifdef MULLION_IOS
++    mast_temporal_dispatch(3, 1, SUCCEEDED(hr), dlss->width, dlss->height, dlss->target_width, dlss->target_height);
++    if (SUCCEEDED(hr)) {
++      MTL_FRAME_INTERPOLATE_D3D12_DESC frame{};
++      frame.Depth = desc.Depth; frame.MotionVector = desc.MotionVector;
++      frame.DepthOffsetX = desc.DepthOffsetX; frame.DepthOffsetY = desc.DepthOffsetY;
++      frame.MotionVectorOffsetX = desc.MotionVectorOffsetX; frame.MotionVectorOffsetY = desc.MotionVectorOffsetY;
++      frame.MotionVectorScaleX = desc.MotionVectorScaleX; frame.MotionVectorScaleY = desc.MotionVectorScaleY;
++      frame.JitterOffsetX = desc.JitterOffsetX; frame.JitterOffsetY = desc.JitterOffsetY;
++      frame.DepthReversed = desc.DepthReversed; frame.InReset = desc.InReset;
++      frame.ContentWidth = desc.InputContentWidth ? desc.InputContentWidth : dlss->width;
++      frame.ContentHeight = desc.InputContentHeight ? desc.InputContentHeight : dlss->height;
++      if (desc.MotionVectorInDisplayRes) {
++        frame.ContentWidth = dlss->target_width; frame.ContentHeight = dlss->target_height;
++      }
++      // Super Resolution does not require camera matrices or a frame duration.
++      // Supply the motion-vector-only camera fallback, as MetalFX supports it.
++      frame.Near = 0.1f; frame.Far = 10000.f; frame.FieldOfView = 60.f;
++      frame.AspectRatio = float(dlss->target_width) / std::max(dlss->target_height, 1u);
++      LARGE_INTEGER now, frequency; QueryPerformanceCounter(&now); QueryPerformanceFrequency(&frequency);
++      frame.DeltaTime = dlss->last_counter ? float(now.QuadPart - dlss->last_counter) / float(frequency.QuadPart) : 1.f / 60;
++      if (!(frame.DeltaTime > 0) || frame.DeltaTime > 0.25f) frame.DeltaTime = 1.f / 60;
++      dlss->last_counter = now.QuadPart;
++      for (unsigned i = 0; i < 4; ++i) frame.WorldToView[i * 5] = frame.ViewToClip[i * 5] = 1;
++      mast::PublishFrameGenerationInputs(dlss, frame, dlss->target_width, dlss->target_height, 3);
++    } else {
++      mast::ForgetFrameGenerationInputs(dlss);
++    }
++#endif
++    return FAILED(hr) ? NVNGX_RESULT_FAIL : NVNGX_RESULT_OK;
+   }
+   case NVNGX_FEATURE_RAYRECONSTRUCTION: {
+     auto dlssd = static_cast<DLSSDFeature *>(common);
+@@ -701,6 +741,9 @@ NVSDK_NGX_D3D12_ReleaseFeature(unsigned int *handle) {
+   if (!handle)
+     return NVNGX_RESULT_INVALID_PARAMETER;
+   auto common = static_cast<CommonFeature *>((void *)handle);
++#ifdef MULLION_IOS
++  mast::ForgetFrameGenerationInputs(common);
++#endif
+   switch (common->feature) {
+   case NVNGX_FEATURE_SUPERSAMPLING:
+   case NVNGX_FEATURE_RAYRECONSTRUCTION: {
+diff --git a/src/nvngx/nvngx_feature.hpp b/src/nvngx/nvngx_feature.hpp
+index 673effe3..5572aad8 100644
+--- a/src/nvngx/nvngx_feature.hpp
++++ b/src/nvngx/nvngx_feature.hpp
+@@ -38,6 +38,7 @@ struct DLSSFeature : CommonFeature {
+   int enable_output_subrects;
+   // D3D12: the MetalFX scaler the command list made for it
+   IMTLD3D12Upscaler *upscaler = nullptr;
++  int64_t last_counter = 0;
+ };
+ 
+ // DLSS Ray Reconstruction (D3D12), on MetalFX's temporal denoised scaler
+diff --git a/src/util/util_env.cpp b/src/util/util_env.cpp
+index cc424bca..fce28412 100644
+--- a/src/util/util_env.cpp
++++ b/src/util/util_env.cpp
+@@ -14,6 +14,9 @@
+ #include <cstdlib>
+ #include <numeric>
+ #include <filesystem>
++#ifdef __APPLE__
++#include <pthread.h>
++#endif
+ 
+ #ifdef __linux__
+ #include <unistd.h>
+diff --git a/src/winemetal/unix/bridge_internal.h b/src/winemetal/unix/bridge_internal.h
+index ce1c3cf3..d8ad6111 100644
+--- a/src/winemetal/unix/bridge_internal.h
++++ b/src/winemetal/unix/bridge_internal.h
+@@ -51,6 +51,9 @@ obj_handle_t renderCommandEncoder(
+     obj_handle_t cmdbuf, const struct WMTRenderPassInfo *info, const struct WMTSampleBufferAttachmentInfo *sample
+ );
+ id scaling_commands(obj_handle_t cmdbuf, bool metal4, const obj_handle_t *textures, unsigned count);
++#ifdef MULLION_IOS
++id mast_scaling_queue(obj_handle_t cmdbuf, bool metal4);
++#endif
+ bool get_vm_statistics(vm_statistics64_data_t *stats);
+ NSString *resolve_cache_dir(NSString *path, bool path_is_file);
+ 
+diff --git a/src/winemetal/unix/metal_device.c b/src/winemetal/unix/metal_device.c
+index 76139fda..9ec03949 100644
+--- a/src/winemetal/unix/metal_device.c
++++ b/src/winemetal/unix/metal_device.c
+@@ -1,5 +1,8 @@
+ #include <mach/task_policy.h>
+ #include <os/lock.h>
++#ifdef MULLION_IOS
++#include <os/proc.h>
++#endif
+ #include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+@@ -1424,7 +1427,14 @@ unix_MTLDevice_newHeap(obj_handle_t device_handle, const struct WMTHeapInfo *inf
+       desc.maxCompatiblePlacementSparsePageSize = (MTLSparsePageSize)info->sparse_page_size;
+     desc.size = info->size;
+ 
+-    obj_handle_t ret = (obj_handle_t)MAST_MADE(MEMORY, [device newHeapWithDescriptor:desc]);
++    id<MTLHeap> made_heap = [device newHeapWithDescriptor:desc];
++#ifdef MULLION_IOS
++    if (!made_heap)
++      fprintf(stderr, "iOS Metal refused heap: size=%llu options=%llu processAvailable=%llu\n",
++              (unsigned long long)desc.size, (unsigned long long)desc.resourceOptions,
++              (unsigned long long)os_proc_available_memory());
++#endif
++    obj_handle_t ret = (obj_handle_t)MAST_MADE(MEMORY, made_heap);
+ 
+     [desc release];
+     return ret;
+diff --git a/src/winemetal/unix/metal_encoders.c b/src/winemetal/unix/metal_encoders.c
+index 19a89fca..fa794ba9 100644
+--- a/src/winemetal/unix/metal_encoders.c
++++ b/src/winemetal/unix/metal_encoders.c
+@@ -1312,6 +1312,15 @@ unix_MTL4CommandBuffer_present(obj_handle_t buffer, obj_handle_t drawable, doubl
+   }
+ }
+ 
++#ifdef MULLION_IOS
++id mast_scaling_queue(obj_handle_t cmdbuf, bool metal4) {
++  if (@available(macOS 26.0, iOS 26.0, *)) {
++    if (metal4) return ((MullionMetal4Buffer *)cmdbuf)->queue;
++  }
++  return [(id<MTLCommandBuffer>)cmdbuf commandQueue];
++}
++#endif
++
+ /* what a scaler encodes its own passes into. for a Metal 4 buffer its compute encoder ends first (updating the
+  * buffer's fence), and the textures are made resident in the buffer's residency set */
+ id
+diff --git a/src/winemetal/unix/metalfx.c b/src/winemetal/unix/metalfx.c
+index 4ad1348b..4e23b171 100644
+--- a/src/winemetal/unix/metalfx.c
++++ b/src/winemetal/unix/metalfx.c
+@@ -1,4 +1,6 @@
+ #include <signal.h>
++#include <dlfcn.h>
++#import <objc/runtime.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include <simd/simd.h>
+@@ -252,6 +254,26 @@ unix_MTLDevice_newSpatialScaler(obj_handle_t device_handle, const struct WMTFXSp
+   }
+ }
+ 
++#ifdef MULLION_IOS
++// Separate optional native graphics module; it never sees Windows core state.
++static char ios_fsr4_options;
++static void ios_temporal_options(id scaler, const struct WMTFXTemporalScalerInfo *info) {
++  if (!scaler) return;
++  unsigned flags = (info->auto_exposure ? 0x20 : 0) | (info->output_resolution_motion_vectors ? 2 : 0) |
++                   (info->jittered_motion_vectors ? 4 : 0);
++  objc_setAssociatedObject(scaler, &ios_fsr4_options, @(flags), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
++static bool ios_fsr4_encode(id buffer, id queue, id device, id scaler, const struct WMTFXTemporalScalerProps *props, bool metal4) {
++  if (props->color_offset_x || props->color_offset_y || props->depth_offset_x || props->depth_offset_y ||
++      props->motion_offset_x || props->motion_offset_y || props->reactive_offset_x || props->reactive_offset_y)
++    return false;
++  int (*encode)(id, id, id, id, uint64_t, int) = dlsym(RTLD_DEFAULT, "mast_fsr4_encode_scaler");
++  if (!encode) return false;
++  unsigned flags = [objc_getAssociatedObject(scaler, &ios_fsr4_options) unsignedIntValue] | (props->depth_reversed ? 8 : 0);
++  return encode(buffer, queue, device, scaler, flags, metal4) != 0;
++}
++#endif
++
+ obj_handle_t
+ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXTemporalScalerInfo *info, bool metal4) {
+   @autoreleasepool {
+@@ -283,6 +305,9 @@ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXT
+         if (![MTLFXTemporalScalerDescriptor supportsMetal4FX:device] || !(compiler = device_compiler(device)))
+           return NULL_OBJECT_HANDLE;
+         scaler = [desc newTemporalScalerWithDevice:device compiler:compiler];
++#ifdef MULLION_IOS
++        ios_temporal_options(scaler, info);
++#endif
+         if (scaler && warm)
+           temporal_scaler_warm4(device, scaler, info);
+         return (obj_handle_t)scaler;
+@@ -301,6 +326,9 @@ unix_MTLDevice_newTemporalScaler(obj_handle_t device_handle, const struct WMTFXT
+     }
+ 
+     id<MTLFXTemporalScaler> scaler = [desc newTemporalScalerWithDevice:device];
++#ifdef MULLION_IOS
++    ios_temporal_options(scaler, info);
++#endif
+     if (scaler && warm)
+       temporal_scaler_warm(device, scaler, info);
+ 
+@@ -375,7 +403,7 @@ unix_MTLDevice_newFrameInterpolator(
+       desc.depthTextureFormat = to_metal_pixel_format(info->depth_format);
+       desc.motionTextureFormat = to_metal_pixel_format(info->motion_format);
+       if (info->ui_format != WMTPixelFormatInvalid)
+-        desc.uiTextureFormat = to_metal_pixel_format(info->ui_format);
++        [desc setUITextureFormat:to_metal_pixel_format(info->ui_format)];
+       desc.inputWidth = info->input_width;
+       desc.inputHeight = info->input_height;
+       desc.outputWidth = info->output_width;
+@@ -464,7 +492,13 @@ unix_MTLCommandBuffer_encodeTemporalScale(
+   scaler.jitterOffsetY = props->jitter_offset_y;
+   scaler.preExposure = props->pre_exposure;
+   temporal_scaler_offsets(scaler, props);
+-  [scaler encodeToCommandBuffer:scaling_commands(cmdbuf, metal4, textures, sizeof(textures) / sizeof(textures[0]))];
++  id commands = scaling_commands(cmdbuf, metal4, textures, sizeof(textures) / sizeof(textures[0]));
++#ifdef MULLION_IOS
++  id queue = mast_scaling_queue(cmdbuf, metal4);
++  id device = [queue device];
++  if (ios_fsr4_encode(commands, queue, device, scaler, props, metal4)) return;
++#endif
++  [scaler encodeToCommandBuffer:commands];
+ }
+ 
+ 
+@@ -552,7 +586,7 @@ unix_MTLCommandBuffer_encodeFrameInterpolation(
+     interpolator.prevColorTexture = nil;
+     interpolator.depthTexture = (id<MTLTexture>)args->depth;
+     interpolator.motionTexture = (id<MTLTexture>)args->motion;
+-    interpolator.uiTexture = (id<MTLTexture>)args->ui;
++    [interpolator setUITexture:(id<MTLTexture>)args->ui];
+     interpolator.outputTexture = (id<MTLTexture>)args->output;
+     interpolator.fence = (id<MTLFence>)args->fence;
+     interpolator.motionVectorScaleX = args->motion_vector_scale_x;
+@@ -566,7 +600,7 @@ unix_MTLCommandBuffer_encodeFrameInterpolation(
+     interpolator.jitterOffsetY = args->jitter_offset_y;
+     interpolator.shouldResetHistory = args->reset;
+     interpolator.depthReversed = args->depth_reversed;
+-    interpolator.uiTextureComposited = args->ui_composited;
++    [interpolator setIsUITextureComposited:args->ui_composited];
+     frame_interpolator_camera(interpolator, args);
+     frame_interpolator_content(interpolator, args);
+     [interpolator encodeToCommandBuffer:scaling_commands(cmdbuf, metal4, textures, sizeof(textures) / sizeof(textures[0]))];
+diff --git a/src/winemetal/unix/window_display.c b/src/winemetal/unix/window_display.c
+index 8b125bd8..ab2c5066 100644
+--- a/src/winemetal/unix/window_display.c
++++ b/src/winemetal/unix/window_display.c
+@@ -919,3 +919,19 @@ unix_WMTPresentStatistics_get(obj_handle_t statistics, struct WMTPresentStatisti
+   }
+   out->now = CACurrentMediaTime();
+ }
++
++#ifdef MULLION_IOS
++// The distinction follows the actual drawable, not the number of frames submitted by the CPU.
++void mast_ios_tag_temporal_drawable(uint64_t handle, bool generated) {
++  typedef uint64_t (*Epoch)(void);
++  typedef void (*Event)(int, uint64_t, double);
++  Epoch epoch = (Epoch)dlsym(RTLD_DEFAULT, "mast_graphics_session_id");
++  Event event = (Event)dlsym(RTLD_DEFAULT, "mast_graphics_frame_event");
++  if (!handle || !epoch || !event) return;
++  uint64_t session = epoch();
++  event(generated ? 2 : 1, session, 0);
++  [(id<MTLDrawable>)handle addPresentedHandler:^(id<MTLDrawable> drawable) {
++    if (drawable.presentedTime > 0) event(generated ? 4 : 3, session, drawable.presentedTime);
++  }];
++}
++#endif

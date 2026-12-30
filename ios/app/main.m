@@ -6,20 +6,51 @@
 // build it and how it is used.
 
 #import <UIKit/UIKit.h>
+#ifdef MAST_APPLE_SDK
+#import <GameController/GameController.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#include <mach/mach.h>
+#include <os/proc.h>
+#else
+typedef NSUInteger UIInterfaceOrientationMask;
+typedef NSUInteger UIRectEdge;
+typedef NSInteger UITextAutocorrectionType;
+typedef NSInteger UITextAutocapitalizationType;
+typedef NSInteger UITextSpellCheckingType;
+#endif
 
 #include "../desktop.h"
 #include "../ios.h"
 #include "../jit.h"
 #include "../layers.h"
 #include "front.h"
+#ifdef MAST_APPLE_SDK
+#import "Frontend.h"
+#import "Statistics.h"
+#import "Graphics.h"
+#import "MiniPlayer.h"
+#import "LaunchDiagnostics.h"
+#import "Haptics.h"
+extern void *MastCreateLibraryController(void);
+static void frontend_apply(NSString *program);
+static void frontend_refresh_policy(void);
+static NSString *frontend_localized(NSString *key);
+extern void MastCancelTouchContacts(void);
+static BOOL benchmark_input_locked;
+static BOOL test_session_input_locked;
+#endif
+static BOOL launch_cancelled;
 
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <mach/mach_time.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 // What programs print and what Mast and the app tell: all of it goes to the file by descriptors 1 and 2, so that the last words before an end
@@ -44,7 +75,7 @@ static void show_text(void) {
     for (ssize_t i = 0; i < have; i++) if (end[i] == '\n' || (end[i] >= 32 && end[i] < 127)) end[n++] = end[i];
     end[n] = 0;
     text.text = [NSString stringWithUTF8String:end];
-    [text scrollRangeToVisible:NSMakeRange(n ? (NSUInteger)n - 1 : 0, 1)];
+    if (n) [text scrollRangeToVisible:NSMakeRange((NSUInteger)n - 1, 1)];
 }
 static void why_it_stops(NSException *e) { say("The app stops: %s: %s\n", e.name.UTF8String, e.reason.UTF8String); }
 
@@ -54,6 +85,11 @@ static void why_it_stops(NSException *e) { say("The app stops: %s: %s\n", e.name
 enum { STIKDEBUG, COMPUTER, NOBODY, GIVERS };
 static NSString *const givers[] = {@"Translated, by StikDebug", @"Translated, by a computer's debugger", @"Interpreted"};
 static int giver;
+static BOOL translated;
+#ifdef MAST_APPLE_SDK
+static int display_preset;
+static NSString *const displays[] = {@"Écran Windows : 960 × 540", @"Écran Windows : 1280 × 720"};
+#endif
 static BOOL open_stikdebug(void) {
     NSData *script = [NSData dataWithContentsOfFile:[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"debugger.js"]];
     const char *data = [script base64EncodedStringWithOptions:0].UTF8String;
@@ -87,18 +123,37 @@ static void get_jit(void) {
     else if (error == 1) {
         say(giver == STIKDEBUG ? "Waiting for StikDebug. Come back here when it is done.\n" : "Waiting for a debugger, for process %d.\n", getpid());
         // A debugger that is attached has to go on before it can answer.
-        for (int i = 0; i < 1200 && !mast_ios_debugged(); i++) usleep(100000);
+        int ticks = 300;
+        const char *test_wait = getenv("MAST_IOS_TEST_JIT_WAIT_SECONDS");
+        if (test_wait && getenv("MAST_IOS_TEST_TOKEN")) {
+            int seconds = atoi(test_wait);
+            ticks = (seconds < 0 ? 0 : seconds > 30 ? 30 : seconds) * 10;
+        }
+        for (int i = 0; i < ticks && !mast_ios_debugged() && !launch_cancelled; i++) usleep(100000);
         if (mast_ios_debugged()) usleep(1500000);
         error = mast_ios_get_jit();
     }
-    if (error) say("The program is interpreted, which is slow: %s.\n", why[error]);
+    if (error) say("JIT not available: %s. The requested JIT launch is cancelled.\n", why[error]);
     else say("%s", why[0]);
+    translated = error == 0;
 }
 
 // The programs: those of 64 bits in Documents/Programs, up to four folders deep.
 
 static NSMutableArray<NSString *> *programs;
 static NSString *folder;
+#ifdef MAST_APPLE_SDK
+static BOOL shell_console_mode, shell_show_fps = YES, shell_ready, shell_profile_launch, shell_chrome_hidden;
+static double shell_fps;
+static NSString *active_program, *profile_note;
+static NSString *last_session_message;
+static NSDictionary *active_settings;
+static NSArray<NSString *> *launch_arguments;
+static UIViewController *shell_controller;
+static CADisplayLink *graphics_display_link;
+static int host_link_observed_hz = 60;
+static MastMiniPlayerHost *mini_player_host;
+#endif
 static int is_program(const char *path) {
     unsigned char head[64], signature[6] = "";
     int f = open(path, O_RDONLY | O_CLOEXEC);
@@ -115,7 +170,7 @@ static void look_in(NSString *path, NSString *name, int deeper) {
         if (!part) continue;
         NSString *one = [path stringByAppendingPathComponent:part], *called = [name stringByAppendingPathComponent:part];
         struct stat about;
-        if (stat(one.fileSystemRepresentation, &about)) continue;
+        if (lstat(one.fileSystemRepresentation, &about) || S_ISLNK(about.st_mode)) continue;
         size_t n = strlen(e->d_name);
         if (S_ISDIR(about.st_mode)) { if (deeper) look_in(one, called, deeper - 1); }
         else if (n > 4 && !strcasecmp(e->d_name + n - 4, ".exe") && is_program(one.fileSystemRepresentation)) [programs addObject:called];
@@ -124,7 +179,13 @@ static void look_in(NSString *path, NSString *name, int deeper) {
 }
 static void look(void) {
     [programs removeAllObjects];
-    look_in(folder, @"", 4);
+    look_in(folder, @"", 12);
+#ifdef MAST_APPLE_SDK
+    NSString *windows = [folder.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"Windows"];
+    for (NSString *name in @[@"Program Files", @"Program Files (x86)", @"Users/User/AppData/Local/Programs"]) {
+        look_in([windows stringByAppendingPathComponent:name], [@"@windows" stringByAppendingPathComponent:name], 10);
+    }
+#endif
     [programs sortUsingComparator:^(NSString *a, NSString *b) {
         int order = strcasecmp(a.UTF8String, b.UTF8String);
         return (NSComparisonResult)(order > 0) - (NSComparisonResult)(order < 0);
@@ -132,21 +193,80 @@ static void look(void) {
 }
 
 static BOOL running;
+static int across, down;
 static void show_menu(void);
 static void *run(void *given) {
     @autoreleasepool {
         NSString *program = CFBridgingRelease(given);
         NSString *home = NSHomeDirectory(), *bundle = NSBundle.mainBundle.bundlePath;
+        NSString *programPath = [folder stringByAppendingPathComponent:program];
+        int argumentCount = 0;
+        const char *argumentValues[57] = {0};
+#ifdef MAST_APPLE_SDK
+        if ([program hasPrefix:@"@windows/"]) programPath = [[home stringByAppendingPathComponent:@"Documents/Windows"] stringByAppendingPathComponent:[program substringFromIndex:9]];
+        NSArray<NSString *> *arguments = [launch_arguments copy] ?: @[];
+        for (NSString *argument in arguments) if (argumentCount < 57) argumentValues[argumentCount++] = argument.UTF8String;
+#endif
+#ifdef MAST_APPLE_SDK
+        say("Mast iOS — essai local. Mode %s.\n", giver == NOBODY ? "interprété" : "JIT demandé");
+        say("Écran Windows : %d × %d.\n", across, down);
+#endif
         say("%s\n", program.UTF8String);
+        translated = NO;
+#ifdef MAST_APPLE_SDK
+        mast_launch_phase(giver == NOBODY ? "engine" : "jit");
+#endif
         if (giver != NOBODY) get_jit();
+#ifdef MAST_APPLE_SDK
+        if (launch_cancelled || (giver != NOBODY && !translated)) {
+            mast_launch_end(launch_cancelled ? "cancelled" : "jit-unavailable", 0, 0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!launch_cancelled) last_session_message = frontend_localized(@"Le JIT n’a pas été activé. Activez-le avec le Mac ou StikDebug, puis relancez le jeu. Le mode Interprétation reste un choix explicite dans les réglages.");
+                running = NO; show_menu();
+            });
+            return 0;
+        }
+        mast_launch_phase("engine");
+#endif
         mast_ios_translate(giver != NOBODY);
-        int status = 0;
-        int error = mast_ios_run([home stringByAppendingPathComponent:@"Documents/Windows"].fileSystemRepresentation,
-                                 [bundle stringByAppendingPathComponent:@"mast"].fileSystemRepresentation, [folder stringByAppendingPathComponent:program].fileSystemRepresentation, 0,
-                                 0, &status);
+        int status = 0, error = 0, completed = 0, repetitions = 1;
+#ifdef MAST_APPLE_SDK
+        const char *repeat = getenv("MAST_IOS_TEST_REPEATS");
+        if (repeat) { int asked = atoi(repeat); if (asked >= 1 && asked <= 3) repetitions = asked; }
+#endif
+        for (int attempt = 0; attempt < repetitions; attempt++) {
+        error = mast_ios_run([home stringByAppendingPathComponent:@"Documents/Windows"].fileSystemRepresentation,
+#ifdef MAST_APPLE_SDK
+                                 [bundle stringByAppendingPathComponent:@"MastResources"].fileSystemRepresentation,
+#else
+                                 [bundle stringByAppendingPathComponent:@"mast"].fileSystemRepresentation,
+#endif
+                                 programPath.fileSystemRepresentation, argumentCount,
+                                 argumentValues, &status);
+        completed++;
+        if (error || status) break;
+        }
+        (void)completed;
+#ifdef MAST_APPLE_SDK
+        mast_launch_end(launch_cancelled ? "cancelled" : "ended", status, error);
+#endif
         if (error) say("The program couldn't be run: %s.\n\n", strerror(error));
         else say("The program ended with %d (0x%x).\n\n", status, (unsigned)status);
-        dispatch_async(dispatch_get_main_queue(), ^{ running = NO; show_menu(); });
+#ifdef MAST_APPLE_SDK
+        NSDictionary *result = @{@"program": program, @"runtimeError": @(error), @"exitStatus": @(status), @"translated": @(translated),
+                                 @"width": @(across), @"height": @(down), @"completed": @(completed), @"system": UIDevice.currentDevice.systemVersion,
+                                 @"testToken": NSProcessInfo.processInfo.environment[@"MAST_IOS_TEST_TOKEN"] ?: @"",
+                                 @"finishedAt": @([NSDate.date timeIntervalSince1970])};
+        NSData *json = [NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil];
+        [json writeToFile:[home stringByAppendingPathComponent:@"Documents/last-run.json"] atomically:YES];
+#endif
+        dispatch_async(dispatch_get_main_queue(), ^{
+#ifdef MAST_APPLE_SDK
+            last_session_message = error ? [NSString stringWithFormat:frontend_localized(@"Le programme n’a pas pu être ouvert (%s). Consultez le journal Mast pour les détails."), strerror(error)] :
+                status && status != 143 && status != 3010 ? [NSString stringWithFormat:frontend_localized(@"Le programme s’est fermé avec le code %d. Consultez le journal Mast pour identifier une dépendance ou une fonction manquante."), status] : nil;
+#endif
+            running = NO; show_menu();
+        });
     }
     return 0;
 }
@@ -155,9 +275,9 @@ static void *run(void *given) {
 
 static UIViewController *controller;
 static UIView *desktop;
-static int across, down;
 static double scale_of(double *left, double *top) {
     CGSize all = desktop.bounds.size;
+    if (across <= 0 || down <= 0) { *left = *top = 0; return 0; }
     double scale = all.width / across < all.height / down ? all.width / across : all.height / down;
     *left = (all.width - across * scale) / 2;
     *top = (all.height - down * scale) / 2;
@@ -171,6 +291,34 @@ static id<MTLDevice> gpu(void) {
     dispatch_once(&once, ^{ device = MTLCreateSystemDefaultDevice(); });
     return device;
 }
+#ifdef MAST_APPLE_SDK
+static void probe_heaps(const char *phase) {
+    task_vm_info_data_t memory = {0};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    kern_return_t result = task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&memory, &count);
+    say("Memory probe %s: status=%d virtual=%llu resident=%llu footprint=%llu regions=%d available=%zu\n", phase,
+        result, memory.virtual_size, memory.resident_size, memory.phys_footprint, memory.region_count, os_proc_available_memory());
+    say("Memory address bounds %s: min=0x%llx max=0x%llx\n", phase, memory.min_address, memory.max_address);
+    void *mapping = mmap(NULL, 16 * 1024 * 1024, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    say("Native VM probe %s: 16MiB created=%d errno=%d\n", phase, mapping != MAP_FAILED, mapping == MAP_FAILED ? errno : 0);
+    if (mapping != MAP_FAILED) munmap(mapping, 16 * 1024 * 1024);
+    if (@available(iOS 26.0, *)) {
+        id<MTLDevice> device = gpu();
+        const MTLStorageMode modes[] = {MTLStorageModeShared, MTLStorageModePrivate};
+        const MTLSparsePageSize pages[] = {0, MTLSparsePageSize16, MTLSparsePageSize64};
+        for (unsigned m = 0; m < 2; m++) for (unsigned p = 0; p < 3; p++) {
+            MTLHeapDescriptor *desc = [[MTLHeapDescriptor alloc] init];
+            desc.resourceOptions = (MTLResourceOptions)(modes[m] << MTLResourceStorageModeShift);
+            desc.type = MTLHeapTypePlacement;
+            if (pages[p]) desc.maxCompatiblePlacementSparsePageSize = pages[p];
+            desc.size = 16 * 1024 * 1024;
+            id<MTLHeap> heap = [device newHeapWithDescriptor:desc];
+            say("Native Metal heap probe %s: storage=%lu sparse=%lu created=%d\n", phase, (unsigned long)modes[m],
+                (unsigned long)pages[p], heap != nil);
+        }
+    }
+}
+#endif
 static void changing(void) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -179,9 +327,46 @@ static void changed(void) {
     [CATransaction commit];
     if (!pthread_main_np()) [CATransaction flush];
 }
+#ifdef MAST_APPLE_SDK
+// Count drawable presentation notifications, not display-link callbacks or
+// command buffers. Apple's presentedTime is zero for an unpresented drawable.
+typedef struct { uint64_t count; double time; } PresentedFrames;
+static PresentedFrames presented_frames;
+static pthread_mutex_t presented_lock = PTHREAD_MUTEX_INITIALIZER;
+static PresentedFrames frame_sample(void) {
+    pthread_mutex_lock(&presented_lock);
+    PresentedFrames sample = presented_frames;
+    pthread_mutex_unlock(&presented_lock);
+    return sample;
+}
+@interface MastMeasuredMetalLayer : CAMetalLayer
+@end
+@implementation MastMeasuredMetalLayer
+- (id<CAMetalDrawable>)nextDrawable {
+    id<CAMetalDrawable> drawable = [super nextDrawable];
+    if (drawable && (getenv("MAST_IOS_TEST_TOKEN") || shell_ready)) {
+        uint64_t launch_generation = mast_launch_generation();
+        [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+            double time = shown.presentedTime;
+            if (time <= 0) return;
+            mast_launch_presented(launch_generation, time);
+            pthread_mutex_lock(&presented_lock);
+            presented_frames.count++;
+            if (time > presented_frames.time) presented_frames.time = time;
+            pthread_mutex_unlock(&presented_lock);
+        }];
+    }
+    return drawable;
+}
+@end
+#endif
 static void *make_layer(int width, int height) {
     changing();
+#ifdef MAST_APPLE_SDK
+    CAMetalLayer *l = [[MastMeasuredMetalLayer alloc] init];
+#else
     CAMetalLayer *l = [[CAMetalLayer alloc] init];
+#endif
     l.device = gpu();
     l.opaque = YES;
     l.contentsGravity = @"resize";
@@ -207,6 +392,9 @@ static void configure_layer(void *layer, const mbi_layer_config *config) {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
     l.colorspace = space;
     CGColorSpaceRelease(space);
+#ifdef MAST_APPLE_SDK
+    mast_graphics_configure(l, config);
+#endif
     changed();
 }
 static void keep_layer(void *layer) { CFRetain(layer); }
@@ -227,16 +415,25 @@ static void (*commit_buffer)(id, SEL), (*commit_some)(id, SEL, const id __unsafe
 static void (*commit_with)(id, SEL, const id __unsafe_unretained *, NSUInteger, id);
 static void buffer_committed(id self, SEL s) {
     front_begin(!pthread_main_np());
+#ifdef MAST_APPLE_SDK
+    mast_statistics_record((id<MTLCommandBuffer>)self);
+#endif
     [(id<MTLCommandBuffer>)self addScheduledHandler:^(id<MTLCommandBuffer> b) { front_end(); }];
     commit_buffer(self, s);
 }
 // Metal 4 doesn't say when work has reached the GPU, only that its call is over.
 static void some_committed(id self, SEL s, const id __unsafe_unretained *all, NSUInteger n) {
+#ifdef MAST_APPLE_SDK
+    mast_statistics_metal4_submission();
+#endif
     front_begin(!pthread_main_np());
     commit_some(self, s, all, n);
     front_end();
 }
 static void with_committed(id self, SEL s, const id __unsafe_unretained *all, NSUInteger n, id options) {
+#ifdef MAST_APPLE_SDK
+    mast_statistics_metal4_submission();
+#endif
     front_begin(!pthread_main_np());
     commit_with(self, s, all, n, options);
     front_end();
@@ -253,18 +450,23 @@ static void mind_the_front(void) {
         put_before([[gpu() newCommandQueue] commandBuffer], @"commit", (void *)buffer_committed, &commit_buffer);
         if (![(id)gpu() respondsToSelector:NSSelectorFromString(@"newMTL4CommandQueue")]) return;
         // Either may call the other, and is then counted twice, which does no harm.
-        id queue = [gpu() newMTL4CommandQueue];
-        put_before(queue, @"commit:count:options:", (void *)with_committed, &commit_with);
-        put_before(queue, @"commit:count:", (void *)some_committed, &commit_some);
+        if (@available(iOS 26.0, *)) {
+            id queue = [gpu() newMTL4CommandQueue];
+            put_before(queue, @"commit:count:options:", (void *)with_committed, &commit_with);
+            put_before(queue, @"commit:count:", (void *)some_committed, &commit_some);
+        }
     });
 }
 
 static CGImageRef image_of(const uint32_t *pixels, int width, int height, uint32_t alpha) {
     static CGColorSpaceRef space;
     if (!space) space = CGColorSpaceCreateDeviceRGB();
+    if (!space || !pixels || width <= 0 || height <= 0) return NULL;
     size_t row = 4 * (size_t)width;
     CFDataRef data = CFDataCreate(0, (const UInt8 *)pixels, (CFIndex)(row * (size_t)height));
+    if (!data) return NULL;
     CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
+    if (!from) { CFRelease(data); return NULL; }
     CGImageRef image = CGImageCreate((size_t)width, (size_t)height, 8, 32, row, space, kCGBitmapByteOrder32Little | alpha, from, 0, 0, 0);
     CGDataProviderRelease(from);
     CFRelease(data);
@@ -274,6 +476,13 @@ static CGImageRef image_of(const uint32_t *pixels, int width, int height, uint32
 // A mouse. While a program is on the screen the app asks for the system's pointer: that one hides then and stays where it is, the mouse
 // tells how far it went, and the program's pointer is drawn here.
 static BOOL playing, has_mouse;
+static BOOL playing_fullscreen(void) {
+#ifdef MAST_APPLE_SDK
+    return playing && !mini_player_host.active;
+#else
+    return playing;
+#endif
+}
 static CALayer *pointer;
 static BOOL is_locked(void) { return desktop.window.windowScene.pointerLockState.locked; }
 // The parts of a movement that are less than one stay for the next.
@@ -310,7 +519,11 @@ static void watch_mouse(void) {
 }
 static void show_pointer(void) {
     static MastCursor cursor;
-    int number = cursor.number, seen = has_mouse && is_locked() && mast_ios_cursor(&cursor);
+    BOOL virtualMouse = NO;
+#ifdef MAST_APPLE_SDK
+    virtualMouse = playing && [active_settings[@"inputMode"] isEqualToString:@"trackpad"];
+#endif
+    int number = cursor.number, seen = ((has_mouse && is_locked()) || virtualMouse) && mast_ios_cursor(&cursor);
     if (!pointer) {
         pointer = [[CALayer alloc] init];
         pointer.zPosition = 1000;
@@ -319,7 +532,10 @@ static void show_pointer(void) {
     pointer.hidden = !seen;
     if (!seen) return;
     double left, top, scale = scale_of(&left, &top);
-    if (cursor.number != number && cursor.pixels) pointer.contents = CFBridgingRelease(image_of(cursor.pixels, cursor.width, cursor.height, kCGImageAlphaPremultipliedFirst));
+    if (cursor.number != number && cursor.pixels) {
+        CGImageRef image = image_of(cursor.pixels, cursor.width, cursor.height, kCGImageAlphaPremultipliedFirst);
+        if (image) pointer.contents = CFBridgingRelease(image);
+    }
     pointer.frame = CGRectMake(left + (cursor.x - cursor.hot_x) * scale, top + (cursor.y - cursor.hot_y) * scale, cursor.width * scale, cursor.height * scale);
 }
 
@@ -327,11 +543,51 @@ static void show_pointer(void) {
 @interface Controller : UIViewController
 @end
 @implementation Controller
-- (BOOL)prefersPointerLocked { return playing && has_mouse; }
-- (BOOL)prefersStatusBarHidden { return playing; }
-- (BOOL)prefersHomeIndicatorAutoHidden { return playing; }
-- (NSUInteger)supportedInterfaceOrientations { return playing ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll; }
-- (NSUInteger)preferredScreenEdgesDeferringSystemGestures { return playing ? UIRectEdgeAll : 0; }
+#ifdef MAST_APPLE_SDK
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    static CGRect previous;
+    CGRect available = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    if (running && ![active_settings[@"kind"] isEqualToString:@"game"]) {
+        // Keep the Windows menu/title and document area clear of the native
+        // desktop controls. The guest resolution itself remains unchanged.
+        CGRect keyboard = self.view.keyboardLayoutGuide.layoutFrame;
+        if (keyboard.size.height > self.view.safeAreaInsets.bottom + 20 && keyboard.origin.y > available.origin.y) {
+            available.size.height = fmin(available.size.height, keyboard.origin.y - available.origin.y);
+        }
+        CGFloat bar = fmin(fmax(64, [UIFont preferredFontForTextStyle:UIFontTextStyleBody].lineHeight + 44), available.size.height / 3);
+        available.origin.y += bar;
+        available.size.height = fmax(1, available.size.height - 2 * bar);
+    }
+    if (desktop.superview == self.view) desktop.frame = available;
+    // The Duo can change its available size without changing orientation.
+    // Keep the guest resolution stable while its window is running.
+    if (!running && !CGRectEqualToRect(previous, available)) {
+        previous = available;
+        across = display_preset ? 1280 : 960;
+        down = display_preset ? 720 : 540;
+        mast_ios_screen(across, down);
+        show_menu();
+    }
+}
+#endif
+- (BOOL)prefersPointerLocked {
+#ifdef MAST_APPLE_SDK
+    if (mini_player_host.active) return NO;
+#endif
+    return playing && has_mouse;
+}
+- (BOOL)prefersStatusBarHidden { return playing_fullscreen(); }
+- (BOOL)prefersHomeIndicatorAutoHidden { return playing_fullscreen(); }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+#ifdef MAST_APPLE_SDK
+    BOOL game = [active_settings[@"kind"] isEqualToString:@"game"];
+    return (playing_fullscreen() && game) || (!running && shell_console_mode) ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
+#else
+    return playing ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
+#endif
+}
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return playing_fullscreen() ? UIRectEdgeAll : 0; }
 @end
 
 // What the display has for programs. One of 120 Hz changes between that and less as it likes, and programs count on a rate.
@@ -346,12 +602,185 @@ enum { REFRESHES = 60 };
     UIAlertController *_box;
     int _question;
     unsigned _times;
+#ifdef MAST_APPLE_SDK
+    UILabel *_fps;
+    CFTimeInterval _fps_checked;
+    PresentedFrames _fps_before;
+#endif
 }
+#ifdef MAST_APPLE_SDK
+// Local development tests use the same input functions as touch and keyboards.
+// Only the current explicit test launch can consume a command; stale commands
+// from another run are ignored. Nothing is read during ordinary app launches.
+- (void)testInputAtTime:(CFTimeInterval)timestamp {
+    const char *token = getenv("MAST_IOS_TEST_TOKEN");
+    if (!token || !getenv("MAST_IOS_TEST_PROGRAM")) return;
+    static CFTimeInterval checked;
+    static NSString *last;
+    if (timestamp - checked < 0.1) return;
+    checked = timestamp;
+    NSString *documents = folder.stringByDeletingLastPathComponent;
+    NSData *data = [NSData dataWithContentsOfFile:[documents stringByAppendingPathComponent:@"test-input.json"]];
+    NSDictionary *command = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![command isKindOfClass:NSDictionary.class] || ![command[@"testToken"] isEqualToString:[NSString stringWithUTF8String:token]]) return;
+    NSString *identifier = command[@"id"], *action = command[@"action"];
+    if (![identifier isKindOfClass:NSString.class] || [last isEqualToString:identifier] || ![action isKindOfClass:NSString.class]) return;
+    last = identifier;
+    double hold = fmax(0.02, fmin(10.0, [command[@"hold"] doubleValue]));
+    NSMutableDictionary *answer = [@{@"testToken": [NSString stringWithUTF8String:token], @"id": identifier, @"action": action} mutableCopy];
+    void (^done)(void) = ^{
+        answer[@"frontend"] = [MastFrontend state];
+        answer[@"handledAt"] = @([NSDate.date timeIntervalSince1970]);
+        NSData *encoded = [NSJSONSerialization dataWithJSONObject:answer options:0 error:nil];
+        [encoded writeToFile:[documents stringByAppendingPathComponent:@"test-input-result.json"] atomically:YES];
+        // Unique names avoid an external file-transfer session retaining an old
+        // inode when the shared acknowledgement is replaced atomically.
+        if ([[NSUUID alloc] initWithUUIDString:identifier]) {
+            NSString *resultName = [NSString stringWithFormat:@"test-input-%@-result.json", identifier];
+            [encoded writeToFile:[documents stringByAppendingPathComponent:resultName] atomically:YES];
+        }
+        say("Mast test input completed: %s (%s)\n", identifier.UTF8String, action.UTF8String);
+    };
+    if ([action isEqualToString:@"shell"]) {
+        NSString *name = command[@"name"];
+        if ([name isEqualToString:@"state"]) { done(); return; }
+        if ([name isEqualToString:@"test-input-lock"] || [name isEqualToString:@"test-input-unlock"]) {
+            test_session_input_locked = [name isEqualToString:@"test-input-lock"];
+            MastCancelTouchContacts(); [MastFrontend releaseControls]; done(); return;
+        }
+        if ([name isEqualToString:@"graphics-probe"]) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                NSDictionary *probe = mast_graphics_probe();
+                dispatch_async(dispatch_get_main_queue(), ^{ answer[@"graphicsProbe"] = probe; done(); });
+            });
+            return;
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:@"MastShellTestAction" object:nil userInfo:@{@"action": name ?: @""}];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), done);
+    } else if ([action isEqualToString:@"launch"]) {
+        [MastFrontend startGame:command[@"program"]]; done();
+    } else if ([action isEqualToString:@"text"]) {
+        [MastFrontend typeText:command[@"text"] ?: @""]; done();
+    } else if ([action isEqualToString:@"shortcut"]) {
+        [MastFrontend shortcut:[command[@"usage"] intValue] modifiers:[command[@"modifiers"] intValue]]; done();
+    } else if ([action isEqualToString:@"settings"]) {
+        [MastFrontend saveSettings:command[@"settings"] forGame:command[@"program"]]; done();
+    } else if ([action isEqualToString:@"pad"]) {
+        int axis = [command[@"axis"] intValue];
+        [MastFrontend axis:axis value:[command[@"value"] floatValue]];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [MastFrontend axis:axis value:0]; done(); });
+    } else if ([action isEqualToString:@"benchmark"]) {
+        double seconds = fmax(1.0, fmin(30.0, [command[@"seconds"] doubleValue]));
+        int usage = [command[@"usage"] intValue];
+        uint16_t character = (uint16_t)[command[@"character"] unsignedIntValue];
+        NSMutableArray *axes = [NSMutableArray array];
+        if ([command[@"axes"] isKindOfClass:NSArray.class]) for (id pair in command[@"axes"]) {
+            if (![pair isKindOfClass:NSArray.class] || [pair count] != 2) continue;
+            int index = [pair[0] intValue]; float value = [pair[1] floatValue];
+            if (index >= 0 && index <= 5 && isfinite(value) && value >= -1 && value <= 1)
+                [axes addObject:@[@(index), @(value)]];
+        }
+        // This handler requires the launch test token. Keep physical contacts
+        // from altering the scripted route; normal play is never locked.
+        benchmark_input_locked = YES;
+        MastCancelTouchContacts();
+        [MastFrontend releaseControls];
+        PresentedFrames before = frame_sample();
+        double begun = CACurrentMediaTime();
+        if (usage >= 4 && usage <= 0xe7) mast_ios_key(usage, 1, 0, character, 0);
+        if (command[@"axis"]) [MastFrontend axis:[command[@"axis"] intValue] value:[command[@"value"] floatValue]];
+        for (NSArray *pair in axes) [MastFrontend axis:[pair[0] intValue] value:[pair[1] floatValue]];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (usage >= 4 && usage <= 0xe7) mast_ios_key(usage, 0, 0, character, 0);
+            if (command[@"axis"]) [MastFrontend axis:[command[@"axis"] intValue] value:0];
+            for (NSArray *pair in axes) [MastFrontend axis:[pair[0] intValue] value:0];
+            benchmark_input_locked = NO;
+            PresentedFrames after = frame_sample();
+            double elapsed = after.time - before.time;
+            answer[@"presentedFrames"] = @(after.count - before.count);
+            answer[@"presentedSeconds"] = @(elapsed);
+            answer[@"wallSeconds"] = @(CACurrentMediaTime() - begun);
+            answer[@"fps"] = @(elapsed > 0 ? (after.count - before.count) / elapsed : 0);
+            answer[@"source"] = @"CAMetalDrawable.addPresentedHandler / presentedTime";
+            answer[@"keyUsage"] = @(usage);
+            answer[@"axes"] = axes;
+            answer[@"touchInputIsolated"] = @YES;
+            done();
+        });
+    } else if ([action isEqualToString:@"key"]) {
+        int usage = [command[@"usage"] intValue];
+        uint16_t character = (uint16_t)[command[@"character"] unsignedIntValue];
+        if (usage < 4 || usage > 0xe7) return;
+        mast_ios_key(usage, 1, 0, character, 0);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            mast_ios_key(usage, 0, 0, character, 0); done();
+        });
+    } else if ([action isEqualToString:@"tap"]) {
+        double x = [command[@"x"] doubleValue], y = [command[@"y"] doubleValue];
+        mast_ios_pointer(0, 1, x, y);
+        mast_ios_pointer(1, 1, x, y);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            mast_ios_pointer(2, 1, x, y); done();
+        });
+    } else if ([action isEqualToString:@"wheel"]) {
+        mast_ios_pointer(0, 1, [command[@"x"] doubleValue], [command[@"y"] doubleValue]);
+        mast_ios_mouse_wheel([command[@"right"] intValue], [command[@"up"] intValue]);
+        done();
+    } else if ([action isEqualToString:@"hideKeyboard"]) {
+        _keyboard = NO;
+        [self reloadInputViews];
+        [self resignFirstResponder];
+        done();
+    }
+}
+- (void)testInputTimer:(NSTimer *)timer {
+    // Keep the local test channel responsive while a SwiftUI sheet is open.
+    // The actual input remains on the main thread.
+    [self testInputAtTime:CACurrentMediaTime()];
+}
+- (void)showFPS:(CADisplayLink *)link {
+    if ((!getenv("MAST_IOS_TEST_TOKEN") && !running) || link.timestamp - _fps_checked < 1) return;
+    _fps_checked = link.timestamp;
+    PresentedFrames sample = frame_sample();
+    if (!_fps) {
+        _fps = [[UILabel alloc] initWithFrame:CGRectMake(12, 16, 230, 36)];
+        _fps.backgroundColor = [UIColor colorWithWhite:0 alpha:0.75];
+        _fps.textColor = UIColor.whiteColor;
+        _fps.font = [UIFont monospacedDigitSystemFontOfSize:18 weight:UIFontWeightSemibold];
+        _fps.layer.zPosition = 950;
+        [self addSubview:_fps];
+    }
+    double seconds = sample.time - _fps_before.time;
+    if (_fps_before.time > 0 && seconds > 0) {
+        double fps = (sample.count - _fps_before.count) / seconds;
+        shell_fps = fps;
+        _fps.text = [NSString stringWithFormat:@"  %.1f FPS · Metal", fps];
+        say("Mast Metal FPS: %llu frames / %.6f s = %.3f\n", (unsigned long long)(sample.count - _fps_before.count), seconds, fps);
+    }
+    _fps.hidden = shell_ready || !shell_show_fps;
+    _fps_before = sample;
+}
+#endif
 - (void)refresh:(CADisplayLink *)link {
+#ifdef MAST_APPLE_SDK
+    [self showFPS:link];
+    static CFTimeInterval display_checked;
+    if (link.timestamp - display_checked >= 1) {
+        display_checked = link.timestamp;
+        mast_graphics_update_screen(self.window.screen);
+        frontend_refresh_policy();
+    }
+#endif
     BOOL shown = mast_ios_windows() > 0;
     if (!shown && _times++ % 10 == 0) show_text();
     [self ask];
+#ifdef MAST_APPLE_SDK
+    CAFrameRateRange range = graphics_display_link.preferredFrameRateRange;
+    host_link_observed_hz = mast_graphics_link_rate(link.timestamp, link.targetTimestamp, (int)(range.maximum ?: REFRESHES), (int)(range.preferred ?: REFRESHES));
+    mast_ios_refreshed(mach_absolute_time(), host_link_observed_hz);
+#else
     mast_ios_refreshed(mach_absolute_time(), REFRESHES);
+#endif
     watch_mouse();
     changing();
     mast_ios_layers(place_layer);
@@ -366,11 +795,15 @@ enum { REFRESHES = 60 };
         [controller setNeedsUpdateOfHomeIndicatorAutoHidden];
         [controller setNeedsUpdateOfSupportedInterfaceOrientations];
         [controller setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+        [controller.view setNeedsLayout];
     }
     if (_wait && !--_wait) [self press];
     int width, height;
     const uint32_t *pixels = shown ? mast_ios_frame(&width, &height) : 0;
-    if (pixels) self.layer.contents = CFBridgingRelease(image_of(pixels, width, height, kCGImageAlphaNoneSkipFirst));
+    if (pixels) {
+        CGImageRef image = image_of(pixels, width, height, kCGImageAlphaNoneSkipFirst);
+        if (image) self.layer.contents = CFBridgingRelease(image);
+    }
 }
 // A message box of the program's.
 - (void)ask {
@@ -451,11 +884,16 @@ enum { REFRESHES = 60 };
     [self becomeFirstResponder];
 }
 - (BOOL)hasText { return YES; }
-- (void)insertText:(NSString *)more { for (NSUInteger i = 0; i < more.length; i++) mast_ios_type([more characterAtIndex:i]); }
+- (void)insertText:(NSString *)more {
+#ifdef MAST_APPLE_SDK
+    if (more.length > 1 && ![active_settings[@"kind"] isEqualToString:@"game"]) { [MastFrontend typeText:more]; return; }
+#endif
+    for (NSUInteger i = 0; i < more.length; i++) mast_ios_type([more characterAtIndex:i]);
+}
 - (void)deleteBackward { mast_ios_type(8); }
-- (NSInteger)autocorrectionType { return 1; } // none, and none of the next two
-- (NSInteger)autocapitalizationType { return 0; }
-- (NSInteger)spellCheckingType { return 1; }
+- (UITextAutocorrectionType)autocorrectionType { return 1; } // none, and none of the next two
+- (UITextAutocapitalizationType)autocapitalizationType { return 0; }
+- (UITextSpellCheckingType)spellCheckingType { return 1; }
 - (void)keys:(NSSet<UIPress *> *)presses down:(BOOL)pressed {
     for (UIPress *press in presses) {
         UIKey *key = press.key;
@@ -475,7 +913,11 @@ enum { REFRESHES = 60 };
 
 static UIScrollView *menu;
 static GCVirtualController *pad;
-enum { WHO, PAD, AGAIN, FIRST }; // the lines of the menu, and then the programs
+enum { WHO, PAD, AGAIN,
+#ifdef MAST_APPLE_SDK
+       DISPLAY,
+#endif
+       FIRST }; // the lines of the menu, and then the programs
 @interface Menu : NSObject
 @end
 @implementation Menu
@@ -484,11 +926,30 @@ enum { WHO, PAD, AGAIN, FIRST }; // the lines of the menu, and then the programs
         NSUInteger which = (NSUInteger)(line.tag - FIRST);
         if (running || which >= programs.count) return;
         running = YES;
+#ifdef MAST_APPLE_SDK
+        launch_cancelled = NO;
+        active_program = programs[which];
+        frontend_apply(active_program);
+#endif
         pthread_t thread;
         void *program = (void *)CFBridgingRetain(programs[which]);
         if (pthread_create(&thread, 0, run, program)) { running = NO; CFRelease(program); }
         else pthread_detach(thread);
-    } else if (line.tag == WHO) giver = (giver + 1) % GIVERS;
+    } else if (line.tag == WHO) {
+        giver = (giver + 1) % GIVERS;
+#ifdef MAST_APPLE_SDK
+        [NSUserDefaults.standardUserDefaults setInteger:giver forKey:@"executionMode"];
+#endif
+    }
+#ifdef MAST_APPLE_SDK
+    else if (line.tag == DISPLAY) {
+        display_preset = !display_preset;
+        [NSUserDefaults.standardUserDefaults setInteger:display_preset forKey:@"displayPreset"];
+        across = display_preset ? 1280 : 960;
+        down = display_preset ? 720 : 540;
+        mast_ios_screen(across, down);
+    }
+#endif
     else if (line.tag == PAD && pad) {
         [pad disconnect];
         pad = nil;
@@ -510,11 +971,15 @@ static void show_menu(void) {
     if (!target) target = [[Menu alloc] init];
     [menu removeFromSuperview];
     menu = nil;
+#ifdef MAST_APPLE_SDK
+    if (shell_ready) { text.hidden = YES; if (!running) mast_frontend_pad_enable(0); return; }
+#endif
     UIView *back = controller.view;
     CGSize all = back.bounds.size;
     UIEdgeInsets in = back.safeAreaInsets;
     // The text has the whole view while a program runs, and else what the menu leaves.
-    double wide = all.width < 540 ? all.width - 40 : 500, top = in.top + 130;
+    double usable = all.width - in.left - in.right;
+    double wide = usable < 540 ? usable - 32 : 500, top = in.top + 130;
     text.frame = CGRectMake(in.left + 16, in.top, all.width - in.left - in.right - 32, running ? all.height - in.top - in.bottom : 125);
     text.autoresizingMask = UIViewAutoresizingFlexibleWidth | (running ? UIViewAutoresizingFlexibleHeight : 0);
     if (running) return;
@@ -522,22 +987,58 @@ static void show_menu(void) {
     menu = [[UIScrollView alloc] initWithFrame:CGRectMake((all.width - wide) / 2, top, wide, all.height - top - in.bottom)];
     menu.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleHeight;
     menu.backgroundColor = UIColor.blackColor;
-    menu.contentSize = (CGSize){wide, 60 * (double)(FIRST + programs.count)};
+    menu.contentSize = (CGSize){wide, 60 * (double)(FIRST + programs.count) + 100};
     for (NSUInteger i = 0; i < FIRST + programs.count; i++) {
         UIButton *line = [UIButton buttonWithType:0];
         line.frame = CGRectMake(0, 60 * (double)i, wide, 50);
         line.backgroundColor = [UIColor colorWithWhite:i < FIRST ? 0.15 : 0.3 alpha:1];
         line.tag = (NSInteger)i;
-        [line setTitle:i == WHO ? givers[giver] : i == PAD ? (pad ? @"A controller on the screen: on" : @"A controller on the screen: off") : i == AGAIN ? @"Look for programs again" : programs[i - FIRST]
+        [line setTitle:i == WHO ? givers[giver] : i == PAD ? (pad ? @"A controller on the screen: on" : @"A controller on the screen: off") : i == AGAIN ? @"Look for programs again" :
+#ifdef MAST_APPLE_SDK
+              i == DISPLAY ? displays[display_preset] :
+#endif
+              programs[i - FIRST]
               forState:0];
+#ifdef MAST_APPLE_SDK
+        if (i == DISPLAY) [line setTitle:displays[display_preset] forState:0];
+        if (i == WHO) [line setTitle:(@[@"JIT avec StikDebug", @"JIT avec le débogueur du Mac", @"Interprétation — lente, sans JIT"])[giver] forState:0];
+        if (i == PAD) [line setTitle:pad ? @"Manette tactile : activée" : @"Manette tactile : désactivée" forState:0];
+        if (i == AGAIN) [line setTitle:@"Actualiser les programmes" forState:0];
+        line.titleLabel.numberOfLines = 2;
+        line.titleLabel.textAlignment = NSTextAlignmentCenter;
+        line.accessibilityIdentifier = i == WHO ? @"executionMode" : i == PAD ? @"virtualController" : i == AGAIN ? @"refreshPrograms" : i == DISPLAY ? @"displayPreset" : @"windowsProgram";
+#endif
         [line addTarget:target action:@selector(chosen:) forControlEvents:UIControlEventTouchUpInside];
         [menu addSubview:line];
     }
+#ifdef MAST_APPLE_SDK
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(0, 60 * (FIRST + programs.count), wide, 90)];
+    hint.text = programs.count ? @"Version expérimentale. La présence d’un jeu ne garantit pas sa compatibilité." : @"Ajoutez le dossier complet d’un programme dans Fichiers → Sur mon iPhone → Mast iOS → Programs.";
+    hint.textColor = UIColor.secondaryLabelColor;
+    hint.numberOfLines = 0;
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.font = [UIFont systemFontOfSize:14];
+    [menu addSubview:hint];
+#endif
     [back addSubview:menu];
 }
 
+#ifdef MAST_APPLE_SDK
+#include "Frontend.inc"
+#endif
+
+#ifdef MAST_APPLE_SDK
+@interface MastTouchWindow : UIWindow
+@end
+@implementation MastTouchWindow
+- (void)sendEvent:(UIEvent *)event {
+    if ((benchmark_input_locked || test_session_input_locked) && event.type == UIEventTypeTouches) return;
+    [super sendEvent:event]; MastObserveTouchEvent((__bridge void *)event);
+}
+@end
+#endif
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
-@property (strong) UIWindow *window;
+@property (nonatomic, strong) UIWindow *window;
 @end
 @implementation SceneDelegate
 - (void)sceneDidEnterBackground:(UIScene *)scene { front_leave(1000); }
@@ -547,8 +1048,21 @@ static void show_menu(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:@"MastIsBack" object:nil];
 }
 - (void)scene:(UIWindowScene *)scene willConnectToSession:(id)session options:(id)options {
-    static const MastLayerKind kind = {make_layer, configure_layer, keep_layer, let_layer_go, gpu_number};
+#ifdef MAST_APPLE_SDK
+    static const MastLayerKind kind = {make_layer, configure_layer, keep_layer, let_layer_go, gpu_number, mast_graphics_display};
+    mast_graphics_update_screen(((UIWindowScene *)scene).screen);
+#else
+    static const MastLayerKind kind = {make_layer, configure_layer, keep_layer, let_layer_go, gpu_number, 0};
+#endif
+#ifdef MAST_APPLE_SDK
+    self.window = [[MastTouchWindow alloc] initWithWindowScene:scene];
+#else
     self.window = [[UIWindow alloc] initWithWindowScene:scene];
+#endif
+#ifdef MAST_APPLE_SDK
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    shell_console_mode = [NSUserDefaults.standardUserDefaults boolForKey:@"mast.consoleMode"];
+#endif
     controller = [[Controller alloc] init];
     self.window.rootViewController = controller;
     [self.window makeKeyAndVisible];
@@ -586,6 +1100,9 @@ static void show_menu(void) {
     screen.hidden = YES;
     screen.layer.magnificationFilter = @"nearest";
     [back addSubview:screen];
+#ifdef MAST_APPLE_SDK
+    mini_player_host = [[MastMiniPlayerHost alloc] initWithContent:screen parent:back];
+#endif
     UIButton *keyboard = [UIButton buttonWithType:0];
     keyboard.frame = CGRectMake(all.size.width - 110, all.size.height - 40, 100, 36);
     keyboard.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
@@ -594,13 +1111,56 @@ static void show_menu(void) {
     [keyboard addTarget:screen action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
     keyboard.layer.zPosition = 900; // above the layers of bridges
     [screen addSubview:keyboard];
+#ifdef MAST_APPLE_SDK
+    keyboard.hidden = YES;
+#endif
 
     CADisplayLink *link = [CADisplayLink displayLinkWithTarget:screen selector:@selector(refresh:)];
     link.preferredFramesPerSecond = REFRESHES;
+#ifdef MAST_APPLE_SDK
+    graphics_display_link = link;
+#endif
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+#ifdef MAST_APPLE_SDK
+    if (getenv("MAST_IOS_TEST_TOKEN")) {
+        NSTimer *testTimer = [NSTimer timerWithTimeInterval:0.1 target:screen selector:@selector(testInputTimer:) userInfo:nil repeats:YES];
+        [NSRunLoop.mainRunLoop addTimer:testTimer forMode:NSRunLoopCommonModes];
+    }
+#endif
     UIApplication.sharedApplication.idleTimerDisabled = YES;
+#ifdef MAST_APPLE_SDK
+    say("Mast iOS — iPhone et Duo\nEssai local du moteur Mast. Sans débogueur, le code Windows est interprété.\n\n");
+#else
     say("Mast. Put each program's folder into this app's folder Programs with the Files app.\n\n");
+#endif
     show_menu();
+#ifdef MAST_APPLE_SDK
+    shell_controller = CFBridgingRelease(MastCreateLibraryController());
+    [controller addChildViewController:shell_controller];
+    shell_controller.view.frame = back.bounds;
+    shell_controller.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    shell_controller.view.backgroundColor = UIColor.clearColor;
+    [back addSubview:shell_controller.view];
+    [shell_controller didMoveToParentViewController:controller];
+    shell_ready = YES;
+    show_menu();
+    frontend_watch_controllers();
+    const char *test_program = getenv("MAST_IOS_TEST_PROGRAM");
+    if (getenv("MAST_IOS_HEAP_PROBE")) {
+        probe_heaps("before-game");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ probe_heaps("after-startup"); });
+    }
+    if (test_program && !getenv("MAST_IOS_TEST_NO_AUTOSTART")) {
+        NSString *requested = [NSString stringWithUTF8String:test_program];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            NSUInteger index = [programs indexOfObject:requested];
+            if (index == NSNotFound) { say("Test program not found: %s\n", requested.UTF8String); return; }
+            UIButton *choice = [UIButton buttonWithType:0];
+            choice.tag = FIRST + (NSInteger)index;
+            [[[Menu alloc] init] chosen:choice];
+        });
+    }
+#endif
 }
 @end
 
@@ -612,13 +1172,35 @@ static void show_menu(void) {
 
 int main(int count, char **arguments) {
     @autoreleasepool {
+#ifdef MAST_APPLE_SDK
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{@"executionMode": @(NOBODY), @"displayPreset": @0}];
+        giver = (int)[NSUserDefaults.standardUserDefaults integerForKey:@"executionMode"];
+        if (giver < 0 || giver >= GIVERS) giver = NOBODY;
+        display_preset = [NSUserDefaults.standardUserDefaults integerForKey:@"displayPreset"] == 1;
+        const char *test_resolution = getenv("MAST_IOS_TEST_RESOLUTION");
+        if (test_resolution) display_preset = !strcmp(test_resolution, "720p");
+        const char *test_mode = getenv("MAST_IOS_TEST_MODE");
+        if (test_mode) giver = !strcmp(test_mode, "jit") ? COMPUTER : NOBODY;
+#endif
         NSString *documents = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
         folder = [documents stringByAppendingPathComponent:@"Programs"];
         programs = [NSMutableArray arrayWithCapacity:16];
         mkdir(documents.fileSystemRepresentation, 0700);
         mkdir(folder.fileSystemRepresentation, 0700);
         mkdir([documents stringByAppendingPathComponent:@"Windows"].fileSystemRepresentation, 0700);
-        // The text of the time before stays too, which may have ended in the middle.
+        if (getenv("MAST_IOS_TEST_TOKEN") && getenv("MULLION_D3D12_DUMP_FRAMES")) {
+            NSString *captures = [documents stringByAppendingPathComponent:@"FrameCaptures"];
+            mkdir(captures.fileSystemRepresentation, 0700);
+            setenv("MULLION_LOG_PATH", captures.fileSystemRepresentation, 1);
+        }
+        // Retain five process logs, including crashes, rather than replacing
+        // the only previous log after a second relaunch.
+        for (int i = 4; i >= 1; i--) {
+            NSString *old = i == 1 ? @"mast-before.txt" : [NSString stringWithFormat:@"mast-before-%d.txt", i];
+            NSString *next = [NSString stringWithFormat:@"mast-before-%d.txt", i + 1];
+            rename([documents stringByAppendingPathComponent:old].fileSystemRepresentation,
+                   [documents stringByAppendingPathComponent:next].fileSystemRepresentation);
+        }
         const char *told = [documents stringByAppendingPathComponent:@"mast.txt"].fileSystemRepresentation;
         rename(told, [documents stringByAppendingPathComponent:@"mast-before.txt"].fileSystemRepresentation);
         int file = open(told, O_RDWR | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0600);

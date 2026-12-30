@@ -1,0 +1,28 @@
+# Validation de la bêta source
+
+## Origine des résultats
+
+Les résultats physiques ci-dessous proviennent de l’espace de développement local. Ils ne constituent pas une reconstruction de cette copie de publication à partir d’un clone vierge. Les scripts publiés ont été adaptés aux chemins du dépôt et à la sélection explicite de votre appareil ; la signature utilise votre propre compte.
+
+## Control et FPS
+
+- Build 23 : capture réelle au point de reprise, HUD 32 FPS rendus / 64 FPS affichés. Mesure instantanée ; benchmarks contrôlés en déplacement encore incomplets. Aucun gain attribué aux nouvelles optimisations tactiles.
+- Build 21 : six fenêtres de vingt secondes, alternance point fixe/rotation, MetalFX Performance, entrée 400 × 225, sortie 800 × 450, génération ×2, trois tampons, Handheld, SDR, sans ray tracing, téléphone chaud. Plage des moyennes : 30,2–32,0 images réelles/s ; 60,5–64,0 affichées/s. Zéro échec de génération sur ces fenêtres. Voir [données sélectionnées](evidence/build21-sustain.json).
+- Des passages en déplacement plus anciens ont donné 27,0 puis 44,67 FPS sur des scènes différentes : ils ne prouvent aucun gain causal et ne sont pas directement comparables aux chiffres interpolés ci-dessus.
+- Build 22 : test synthétique D3D12/NGX, 150 reconstructions / 144 images interpolées, aucun échec. Ce n’est pas un résultat DLSS dans Control. Le profil automatique Control utilise l’entrée AMD.
+
+Les compteurs utilisent les présentations des drawables Metal. Le compteur de rafraîchissement de l’interface n’est pas un benchmark de jeu. Les FPS interpolés ne mesurent pas la latence des commandes. Les données sélectionnées ne contiennent pas d’identifiant d’appareil, de compte Apple ou de chemin personnel.
+
+## Vérifications historiques dans l’espace de travail
+
+Build 23 : compilation/signature Memory+ et installation sur le Duo ; 373 clés par langue, 72 rendus d’interface et 100 cycles de contacts simultanés selon le rapport local. Aucun benchmark validé du gain en déplacement. La suite iOS sur appareil a auparavant vérifié exécution Windows/JIT, GDI, pixels D3D12, import/texte Windows et des ponts supplémentaires ; ces essais ne valident pas toutes les fonctions ni toutes les applications.
+
+Memory+ : environ 8,58 Go disponibles à l’ouverture et zone virtuelle Windows de 32 Gio ; les deux valeurs ne mesurent pas la même chose. Réservation V8 et défaut de remise à zéro des pages dépassés dans les essais. Aucun correctif Wine Madeira repris dans Mast.
+
+## Limites ouvertes
+
+Longues sessions, fluidité en déplacement, récupération mémoire et nombreuses relances, manette physique/vibrations et son audible, autres appareils, parité macOS complète, fonctionnalités GPU avancées selon iOS/GPU. La capture d’accueil date du build 21, celle du HUD principal du build 23. Aucun nouvel essai iPhone 14.
+
+## Vérifications de publication
+
+Les résultats de vérification de la copie de publication sont consignés dans le rapport local de publication. Aucune nouvelle installation ni exécution du jeu n’est nécessaire pour documenter les captures historiques.

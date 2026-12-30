@@ -1,0 +1,71 @@
+{
+  "mast": {
+    "repository": "https://github.com/metalsharp/mast.git",
+    "commit": "3d1493946f2eecf4167a71d2be81dfec0a57c155",
+    "submodule_mast_rattle": "443be8b304b104a9c3e7d54b7327198206b501c8",
+    "release": "v1.0.40"
+  },
+  "developer_tables": {
+    "release": "v1.0.3",
+    "archive_commit": "66e21d1acb97b921eaff6630764c5359baf04b6e",
+    "url": "https://github.com/metalsharp/mast/releases/download/v1.0.3/Mast-1.0.3-dev-arm64.tar.gz",
+    "sha256": "6db0f40bb867ac676410215b3db428617297b188a9271057fe2d1d9e219e9205",
+    "usage": "Instruction probe and host text tables for the local iOS quick core; signature resources are regenerated from the pinned checkout. The macOS baseline uses the archived official framework."
+  },
+  "mullion": {
+    "repository": "https://github.com/aaf2tbz/mullion.git",
+    "commit": "2660f26dfdf77085a85e7057f5d3777f69bf9704"
+  },
+  "llvm": {
+    "version": "23.1.6",
+    "source": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.6/llvm-project-23.1.6.src.tar.xz"
+  },
+  "ffmpeg": {
+    "version": "9.1",
+    "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+    "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+  },
+  "dav1d": {
+    "version": "1.5.5",
+    "source": "https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+    "sha256": "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e"
+  },
+  "minimum_ios": "17.4",
+  "validated_host_xcode": "27.3 (27C47)",
+  "validated_device_ios": "27.3",
+  "winmac_fsr4": {
+    "repository": "https://github.com/sahib453/WinMac",
+    "commit": "1cff14ca14533bc285e911e0a8a3c1ee39a682ee",
+    "paths": [
+      "tools/macos/fsr4/build.sh",
+      "tools/macos/fsr4/simd_kernels.py"
+    ],
+    "model": "FSR 4.1.2 INT8 Lite",
+    "native_runtime": "fsr4-native-macos-v4.7; locally prepared models and shaders recompiled for iOS; original macOS installation read-only",
+    "license": "GPL-3.0-or-later with preserved WinMac notices; native FSR runtime and AMD model retain their MIT notices",
+    "packagedVariants": "1080 tier, low-resolution unjittered motion, linear input, standard/reversed depth, auto-exposure off/on. Missing standard-depth shader graphs are generated offline in the local build tree, then compiled for iOS."
+  },
+  "amd_fidelityfx_api": {
+    "repository": "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK",
+    "pathsRoot": "Kits/FidelityFX",
+    "localHeaders": "ports/amd-fidelityfx/sdk",
+    "license": "MIT",
+    "usage": "Public API type layouts only; native provider implemented independently in ports/amd-fidelityfx. No AMD swapchain/framegeneration provider implementation."
+  },
+  "dlss_compatibility": {
+    "provider": "Mullion NGX public API -> native Apple MetalFX",
+    "nativeNvidiaModel": false,
+    "latestOfficialSdkChecked": "310.9.16",
+    "sdkUrl": "https://github.com/NVIDIA/DLSS/releases/tag/v310.9.16",
+    "sdkPlatforms": [
+      "Windows",
+      "Linux"
+    ],
+    "tests": [
+      "src/mullion/mast-tests/dlss11.cpp",
+      "src/mullion/mast-tests/dlss12.cpp"
+    ],
+    "notes": "No NVIDIA runtime, weights or third-party DLSS mod imported. Public NGX SR uses MetalFX or the selected native FSR4 provider. Compatible NGX D3D12 SR data feeds Mast MetalFX x2 generation; the D3D11 automatic generation path remains unimplemented. A game must actually dispatch NGX. See reports/ngx-framegen22/README.md.",
+    "frameGeneration": "Apple MetalFX x2, not NVIDIA Frame/Multi Frame Generation"
+  }
+}

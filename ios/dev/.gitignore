@@ -1,0 +1,13 @@
+artifacts/
+dependencies/
+downloads/
+logs/
+reports/
+.build-tools/
+__pycache__/
+*.pyc
+*.ipa
+*.mobileprovision
+*.p12
+*.p8
+*.pem
