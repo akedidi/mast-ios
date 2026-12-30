@@ -32,6 +32,7 @@ typedef NSInteger UITextSpellCheckingType;
 #import "MiniPlayer.h"
 #import "LaunchDiagnostics.h"
 #import "Haptics.h"
+#import "NativeServices.h"
 #include "FrameTiming.h"
 extern void *MastCreateLibraryController(void);
 static void frontend_apply(NSString *program);
@@ -846,6 +847,9 @@ enum { REFRESHES = 60 };
 - (void)refresh:(CADisplayLink *)link {
 #ifdef MAST_APPLE_SDK
     [self showFPS:link];
+    double native_left, native_top;
+    double native_scale = scale_of(&native_left, &native_top);
+    mast_native_services_layout(native_left, native_top, native_scale);
     static CFTimeInterval display_checked;
     if (link.timestamp - display_checked >= 1) {
         display_checked = link.timestamp;
@@ -1180,6 +1184,7 @@ static void show_menu(void) {
     screen.layer.magnificationFilter = @"nearest";
     [back addSubview:screen];
 #ifdef MAST_APPLE_SDK
+    mast_native_services_install(controller, screen);
     mini_player_host = [[MastMiniPlayerHost alloc] initWithContent:screen parent:back];
 #endif
     UIButton *keyboard = [UIButton buttonWithType:0];

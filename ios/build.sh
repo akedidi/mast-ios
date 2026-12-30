@@ -83,14 +83,16 @@ host() {
   c -Dmast_gdi=mast_mac_gdi -Dopen=mast_ios_open -Dmkstemp=mast_ios_mkstemp -fblocks -Wno-incompatible-pointer-types -Wno-four-char-constants -Wno-multichar -c host/draw.c -o "$out/draw.o"
   # iOS doesn't tell which roots it trusts, so mast_trusted is one of ios/stubs.c's.
   c -Dmast_trusted=mast_mac_trusted -fblocks -c host/secure.c -o "$out/secure.o"
-  for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
+  for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing changes services addons; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
   if [ -n "${IOS_SDK:-}" ]; then
+    python3 ios/tools/cache-identity.py "$out" > "$out/cache-identity.h"
+    compile -Wall -Werror -fobjc-arc -I . -I "$out" -c ios/cache-policy.m -o "$out/cache-policy.o"
     compile -DMAST_IOS -Dgetenv=mast_ios_getenv -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/locale.m -o "$out/locale.o"
     compile -Wall -Werror -Wno-deprecated-declarations -c ios/cache-key.c -o "$out/cache-key.o"
-    locale+=("$out/locale.o" "$out/cache-key.o")
+    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o")
   fi
   rm -f "$out/libmast.a"
-  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o "${locale[@]}"
+  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,ios-changes,ios-services,ios-addons,draw,secure,cpu}.o "${locale[@]}"
 }
 resources() {
   # Bridge descriptors belong to the separately built native libraries. Keep
@@ -360,14 +362,15 @@ app() {
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/GraphicsPolicy.m -o "$out/app/GraphicsPolicy.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/LaunchDiagnostics.m -o "$out/app/LaunchDiagnostics.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Haptics.m -o "$out/app/Haptics.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -I . -c ios/app/NativeServices.m -o "$out/app/NativeServices.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/MiniPlayer.m -o "$out/app/MiniPlayer.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$IOS_SDK" -target arm64-apple-ios17.4 -O -parse-as-library -whole-module-optimization \
       -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/MastStoreCore.swift ios/app/StoreIntegration.swift ios/app/ProgramImportView.swift ios/app/LauncherViews.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -sdk "$IOS_SDK" -target arm64-apple-ios17.4 \
       -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
-      -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,Library}.o "$out"/{libmast,runtime,libreaders}.a \
+      -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,NativeServices,Library}.o "$out"/{libmast,runtime,libreaders}.a \
       -lSystem -lobjc -lcompression -framework UIKit -framework SwiftUI -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
-      -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit \
+      -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit -framework WebKit -framework UniformTypeIdentifiers \
       "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
   else
   "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -fobjc-runtime=ios-17.0 -isysroot "$out/sdk" -Wall -Werror -Wno-nullability-completeness \

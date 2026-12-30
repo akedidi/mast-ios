@@ -89,11 +89,13 @@ It is asked for once each time the app is opened, before the first program that 
 ## What is missing
 
 - **32-bit programs.** The menu leaves them out.
-- **OpenGL, Vulkan, OpenCL, Direct3D 3–8, printing and web views.** These are not available in this iOS build. Native experimental iOS cores of MetalVulkan/MetalCL alone do not provide Mast Windows bridges.
+- **OpenGL, OpenCL and Direct3D 3–8.** Full integration/validation remains incomplete; see [graphics bridge status](../ios/GRAPHICS.md). Vulkan has an optional iOS MBI bridge with native simulator rendering validation, not a Windows application acceptance test.
 - **Validated .NET/SDL application execution.** This branch packages the official Windows Mono image and SDL2/SDL3 DLLs, with pinned per-file checksums and notices. Their presence is not proof of successful execution on iOS; the launcher still accepts x64 PE executables only, including for .NET.
-- **Windows' own TLS** (Schannel), **keys that are kept by a name**, the lists of sockets and of the network's settings, and being told of changes in a folder.
+- **Windows' own TLS** (Schannel), **keys that are kept by a name**, the lists of sockets and of the network's settings.
 - **A microphone, MIDI music without an instrument attached, writing films, and videos decoded by the graphics chip.**
 - **More than eight programs at a time**: the first and seven that it starts.
+
+The Apple-SDK build connects file notifications, WebKit, PDF/AirPrint, document selectors and accessibility to native iOS services. Persistent translations are experimental and opt-in; installed component lookup is available, but verified automatic installers are not. See [native service status and validation limits](../ios/NATIVE-SERVICES.md). These integrations are not yet validated through a Windows application.
 
 This local development port also builds Mast's DirectDraw (2D), Direct2D/DirectWrite/WIC, GDI+ and COM services bridges.
 Targeted offscreen pixel, font and WMI tests pass on the physical Duo. This is not API-wide parity with Windows.

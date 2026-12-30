@@ -13,6 +13,9 @@
 #include "jit.h"
 #include "layers.h"
 #include "shared.h"
+#include "changes.h"
+#include "services.h"
+#include "cache-policy.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -39,6 +42,8 @@ static int killed; // the signal that ends it, if it doesn't end itself
 static char **arguments, **surroundings;
 
 static void tidy(void) {
+    mast_ios_native_reset();
+    mast_ios_clear_changes();
     mast_ios_clear_desktop();
     mast_ios_forget_fonts();
     mast_ios_forget_hooks();
@@ -59,6 +64,7 @@ void mast_ios_exit(int status) {
     if (first) { stopping = 1; code = killed ? 128 + killed : status; }
     pthread_mutex_unlock(&lock);
     if (first) {
+        mast_ios_native_cancel();
         int gone = mast_ios_stop_threads();
         // Those that visit may need the runtime for their way out.
         mast_runtime_unlock();
@@ -157,7 +163,16 @@ static int prepare(char *const *given, char *const *environment, const int *desc
     unsigned budget = !translating || value(environment, "MAST_INTERPRET") ? 0 : mast_ios_take_code();
     char size[40];
     snprintf(size, sizeof size, "MAST_CODE_CACHE=%u", budget);
-    char *translated[] = {size, "MAST_TRANSLATIONS=/dev/null", 0}, *interpreted[] = {"MAST_INTERPRET=1", 0}, *none[] = {0};
+    char cache[1100] = "MAST_TRANSLATIONS=/dev/null";
+#ifdef MAST_IOS_LOCALE
+    const char *persistent = value(environment, "MAST_IOS_PERSISTENT_CACHE");
+    extern uint64_t x86_address_bits;
+    if (budget && persistent && !strcmp(persistent, "1")) {
+        char path[1024];
+        if (mast_ios_translation_path(path, sizeof path, (unsigned)x86_address_bits)) snprintf(cache, sizeof cache, "MAST_TRANSLATIONS=%s", path);
+    }
+#endif
+    char *translated[] = {size, cache, 0}, *interpreted[] = {"MAST_INTERPRET=1", 0}, *none[] = {0};
     arguments = copied(given, none);
     surroundings = copied(environment, budget ? translated : interpreted);
     if (!arguments || !surroundings) { tidy(); return ENOMEM; }
@@ -213,7 +228,7 @@ static void end(int id, int signal) {
     pthread_attr_destroy(&a);
 }
 static void hear(uint32_t kind, uint32_t code, uint32_t down, int32_t x, int32_t y) { mast_ios_own_hear(kind, code, down, x, y); }
-const MastCopy mast_ios_own = {begin, end, mast_ios_take_event, mast_ios_own_layers, mast_ios_own_refreshed, hear, mast_ios_own_kept};
+const MastCopy mast_ios_own = {begin, end, mast_ios_take_event, mast_ios_own_layers, mast_ios_own_refreshed, hear, mast_ios_own_kept, mast_ios_take_native_event};
 
 void mast_ios_stop_all(void) {
     for (int copy = MAST_COPIES - 1; copy >= 0; copy--) mast_ios_quiesce_engines(copy);
