@@ -34,6 +34,12 @@ the Mach-O platform and MBI/lifecycle exports.
 
 OpenCL's compiler must come from the matching MetalCL sources and target the
 same SDK. See [MetalCL's iOS compiler build](../src/metalcl/docs/ios.md).
+For the LLVM 23.1.7 toolchain, set `IPHONEOS_DEPLOYMENT_TARGET=17.4` for both
+MetalCL build scripts. `build-toolchain-ios.sh` requires host `llvm-tblgen`
+and `clang-tblgen` from the same LLVM sources in
+`<work>/build/llvm-arm64/bin`. CMake can build just those two targets with
+`LLVM_ENABLE_PROJECTS=clang`; the macOS toolchain release supplies the host
+Clang and LLVM tools for building the kernel library.
 
 ```sh
 python3 ios/tools/external-graphics.py opencl --runtime-only
@@ -42,10 +48,12 @@ python3 ios/tools/external-graphics.py opencl \
   --compiler-framework /path/to/MetalCLCompiler.framework --stage build/ios
 ```
 
-The diagnostic runtime-only build cannot be staged. The app packaging keeps
-framework directories intact, and the outer workspace's signing tool signs
-embedded frameworks as well as flat dylibs. An ABI or compiler-version match
-still needs a real kernel compilation test.
+The diagnostic runtime-only build cannot be staged. The staging tool verifies
+the compiler's arm64 iOS platform and its `mcl_compiler_create` export. App
+packaging keeps the framework directory intact, and the signing tool signs it
+along with the bridge dylib. Run MetalCL's `mast-tests/opencl.exe` on a physical
+device to verify kernel compilation and execution. The simulator can only
+exercise platform enumeration.
 
 The legacy target also needs Meson and a native glslang executable:
 
@@ -61,11 +69,11 @@ in the normal app package.
 
 ## Process ownership and acceptance limits
 
-The staged Vulkan library has one copy. `ios/ends.c` supplies the lifecycle
-hooks, but the engine does not yet prove teardown of its retained resources;
-`mast_engine_end` must return zero. Once that copy is spent, reopening Mast is
-required. Do not clone the dylib to create more copies: its Objective-C classes
-and global state require explicit isolation.
+Each staged Vulkan or OpenCL bridge has one copy. `ios/ends.c` supplies the
+lifecycle hooks. Until its resources can be fully released, the bridge returns
+zero from `mast_engine_end`. Once that copy is spent, reopen Mast before using
+that bridge again. Additional copies require isolation of Objective-C classes
+and global state.
 
 DXVK currently opens its dependency directly. Its iOS loader now finds flat
 Frameworks libraries, but that dependency still needs to participate in Mast's

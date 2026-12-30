@@ -36,6 +36,7 @@ struct TestAudioUnit {
 };
 static AudioUnit speaker, microphone;
 static int captured, played;
+static BOOL failStop;
 
 AudioComponent AudioComponentFindNext(AudioComponent previous, const AudioComponentDescription *description) {
     assert(description->componentSubType == kAudioUnitSubType_RemoteIO);
@@ -89,7 +90,7 @@ OSStatus AudioUnitRender(AudioUnit unit, AudioUnitRenderActionFlags *flags, cons
     return 0;
 }
 OSStatus AudioOutputUnitStart(AudioUnit unit) { unit->started = YES; return 0; }
-OSStatus AudioOutputUnitStop(AudioUnit unit) { unit->started = NO; return 0; }
+OSStatus AudioOutputUnitStop(AudioUnit unit) { if (failStop) return -1; unit->started = NO; return 0; }
 static OSStatus io(AudioObjectID device, const AudioTimeStamp *at, const AudioBufferList *input, const AudioTimeStamp *inTime, AudioBufferList *output, const AudioTimeStamp *outTime, void *client) {
     if (device == 3) {
         const float *samples = input->mBuffers[0].mData;
@@ -125,6 +126,11 @@ int main(int argc, char **argv) {
         AudioBufferList output = {1};
         render(speaker, 2, &output);
         assert(played == 1);
+        failStop = YES;
+        assert(AudioDeviceStop(2, play) == -1 && speaker->started);
+        failStop = NO;
+        assert(!AudioDeviceStop(2, play) && !speaker->started);
+        assert(!AudioDeviceStart(2, play));
         if (!allowed || !permitted) {
             assert(category == AVAudioSessionCategoryPlayback && !devices[1]);
             assert(AudioDeviceCreateIOProcID(3, io, NULL, &record));

@@ -60,7 +60,10 @@ def main():
         p.error("Legacy D3D requires --meson and --glslang, or both in PATH")
     if a.compiler_framework:
         a.compiler_framework = a.compiler_framework.resolve()
-        check_platform(a.compiler_framework / "MetalCLCompiler", a.simulator)
+        compiler = a.compiler_framework / "MetalCLCompiler"
+        check_platform(compiler, a.simulator)
+        if not re.search(r"\b_mcl_compiler_create$", capture("xcrun", "nm", "-gU", compiler), re.M):
+            p.error(f"{compiler} does not export mcl_compiler_create")
     if a.engine == "opencl" and not a.runtime_only and not a.compiler_framework:
         p.error("OpenCL requires a matching iOS MetalCLCompiler.framework; use --runtime-only for diagnostics")
 
@@ -125,7 +128,9 @@ def main():
         binary = out / "libmetalcl.dylib"
         descriptor = source / "src/mast/bridge.conf"
         folder = "MetalCL"
-        licenses = [source / "LICENSE", *(source / "LICENSES").glob("*"), source / "vendor/opencl-headers/LICENSE"]
+        licenses = [source / "LICENSE", *sorted((source / "LICENSES").glob("*")), source / "vendor/opencl-headers/LICENSE",
+                    source / "vendor/spirv-headers/LICENSE", source / "vendor/libclc/LICENSE.TXT",
+                    source / "vendor/libclc/CREDITS.TXT", source / "vendor/llvm-downgrade/LICENSE.TXT"]
     if a.engine != "legacy":
         run(a.cmake, "-S", cmake_source, "-B", out, *options)
         run(a.cmake, "--build", out, "-j", a.jobs)

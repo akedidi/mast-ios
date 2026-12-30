@@ -114,6 +114,17 @@ def main():
                 row["missingCurrentDLLDeclarations"] = sorted(set(map(str.lower, source.get("dll", []))) - set(map(str.lower, native.get(target, {}).get("dll", []))))
                 if row["missingCurrentDLLDeclarations"]:
                     issues.append("Current Mullion DLL declarations missing")
+            if name == "MetalCL" and row["embedded"]:
+                compiler_path = Path("Frameworks/MetalCLCompiler.framework")
+                compiler = IOS / compiler_path / "MetalCLCompiler"
+                row["compilerEmbedded"] = compiler.is_file()
+                if not compiler.is_file():
+                    issues.append("MetalCL is staged without its compiler")
+                else:
+                    bundled = artifacts / "MastRuntimeSupport" / compiler_path
+                    difference = compare(tree(compiler.parent), tree(bundled))
+                    if any(difference[key] for key in ("missing", "extra", "changed")):
+                        issues.append("MetalCL compiler framework differs from framework support")
             external.append(row)
     expected_bridges = {b["name"] for b in bridges + external}
     archived_bridges = {b["macOS"] for b in libraries["bridges"]}
@@ -285,7 +296,7 @@ def main():
     gaps += ["Windows x86 32 bits, ARM64 et ARM64EC non pris en charge par le lanceur iOS",
              "Notifications de fichiers iOS par échantillonnage : changements brefs non garantis, limites de charge, validation complète dans un programme Windows sur appareil non établie",
              "Mono et SDL Windows : présence de l’image distincte d’une validation d’exécution sur iOS ; dispositions clavier Carbon non portées",
-             "Microphone, synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets/absents",
+             "Microphone porté avec accès par programme, validation physique en attente ; synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets/absents",
              "GStreamer/plugins et gestion macOS des composants additionnels remplacés partiellement ou absents",
              "Isolation, sous-processus, UI, notifications d’hôte et durée de vie des ponts adaptés à iOS, sans parité générale établie"]
     full_port = not issues and not gaps

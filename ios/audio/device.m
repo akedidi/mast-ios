@@ -79,10 +79,12 @@ static OSStatus start(struct MastSound *s) {
     if (e) atomic_store(&s->capturing, 0);
     return e;
 }
-static void stop(struct MastSound *s) {
+static OSStatus stop(struct MastSound *s) {
     atomic_store(&s->capturing, 0);
-    if (s->started) AudioOutputUnitStop(s->unit);
-    s->started = 0;
+    if (!s->started) return 0;
+    OSStatus e = AudioOutputUnitStop(s->unit);
+    if (!e) s->started = 0;
+    return e;
 }
 static void resume(int active) {
     pthread_mutex_lock(&lock);
@@ -252,7 +254,7 @@ static OSStatus play(AudioDeviceIOProcID s, int on) {
     pthread_mutex_lock(&lock);
     s->wanted = on && !over;
     OSStatus e = 0;
-    if (!s->wanted) stop(s);
+    if (!s->wanted) e = stop(s);
     else if (!interrupted && (s->device != MICROPHONE || !inactive)) e = start(s);
     pthread_mutex_unlock(&lock);
     return e;
