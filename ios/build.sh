@@ -248,6 +248,15 @@ mullion() {
   cp "$from/external/nvapi/License.txt" "$out/licences/mullion/nvapi.txt"
   cp "$METAL_CPP/LICENSE.txt" "$out/licences/mullion/metal-cpp.txt"
 }
+# External MBI graphics engines. OpenCL staging requires its matching iOS
+# compiler framework. These are opt-in; the default build does not fetch them.
+vulkan() {
+  python3 ios/tools/external-graphics.py vulkan --stage "$out" --jobs "${JOBS:-2}"
+}
+opencl() {
+  python3 ios/tools/external-graphics.py opencl --stage "$out" --jobs "${JOBS:-2}" \
+    --compiler-framework "${METALCL_COMPILER_FRAMEWORK:?path to the matching iOS MetalCLCompiler.framework}"
+}
 # Mast's own bridges with what iOS has otherwise. mullion makes C++'s library for them, so it runs first. A file in ios/NAME goes in
 # place of the one in bridges/NAME that has its name.
 native() { # native NAME TIMES [OPTION OF THE COMPILER]...

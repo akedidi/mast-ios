@@ -1,0 +1,79 @@
+# External graphics bridges on iOS
+
+This work does not complete graphics parity. Building an engine and exposing
+its MBI table are separate from running an unmodified Windows application.
+
+| Bridge | Current implementation and checks |
+| --- | --- |
+| Vulkan | Device and simulator MBI libraries build. A native simulator consumer creates a render pass and reads back 256 green pixels. Optional staging is connected to `ios/build.sh vulkan` and the app packaging path. Win32 surfaces, shader workloads and translated Windows execution still need validation. |
+| OpenCL | Device and simulator runtime/MBI libraries build. The simulator exposes a platform and correctly returns no compatible device. Kernel compilation needs a matching iOS `MetalCLCompiler.framework`; a runtime-only build is rejected by the staging command. |
+| Direct3D 3–8 | The legacy DXVK/D7VK target builds without VKD3D, D3D10/11 or NGX. MBI exposes the older COM interfaces. The simulator GPU lacks the required `imageCubeArray` feature; Direct3DCreate8 now returns null rather than dereferencing a missing D3D9 adapter. No legacy rendering is validated. Staging is disabled until ownership of the shared Vulkan dependency is validated. |
+| OpenGL/GLU | No iOS Windows bridge has been implemented. The macOS WineMetalGL library is not an iOS binary. |
+
+## Builds
+
+Run these from Mast's root. Put CMake, Ninja and Python in PATH, or supply the
+builder's `--cmake` and `--ninja` options. No downloads happen in the builder.
+The pinned MetalVulkan sources must first be prepared using its documented
+`scripts/fetch-sources.sh moltenvk` command, in `src/metalvulkan`.
+
+```sh
+python3 ios/tools/external-graphics.py vulkan
+python3 ios/tools/external-graphics.py vulkan --simulator
+python3 ios/tools/external-graphics.py vulkan --stage build/ios
+```
+
+`ios/build.sh vulkan` runs the last command with the usual build output. Then
+`ios/build.sh app` packages that output. Staging supplies the Windows DLL
+descriptor, native bridge and notices; it does not install or launch anything.
+Only arm64 device binaries are accepted for staging. The builder validates
+the Mach-O platform and MBI/lifecycle exports.
+
+OpenCL's compiler must come from the matching MetalCL sources and target the
+same SDK. See [MetalCL's iOS compiler build](../src/metalcl/docs/ios.md).
+
+```sh
+python3 ios/tools/external-graphics.py opencl --runtime-only
+python3 ios/tools/external-graphics.py opencl --simulator --runtime-only
+python3 ios/tools/external-graphics.py opencl \
+  --compiler-framework /path/to/MetalCLCompiler.framework --stage build/ios
+```
+
+The diagnostic runtime-only build cannot be staged. The app packaging keeps
+framework directories intact, and the outer workspace's signing tool signs
+embedded frameworks as well as flat dylibs. An ABI or compiler-version match
+still needs a real kernel compilation test.
+
+The legacy target also needs Meson and a native glslang executable:
+
+```sh
+python3 ios/tools/external-graphics.py legacy --glslang /path/to/glslang
+python3 ios/tools/external-graphics.py legacy --simulator --glslang /path/to/glslang
+```
+
+It prepares the pinned DXVK dependencies and applies the existing MetalVulkan
+DXBC patch, rather than requiring edits to a vendored submodule. It builds
+Direct3D 9 as the backend of Direct3D 3–8, and does not replace Mullion's APIs
+in the normal app package.
+
+## Process ownership and acceptance limits
+
+The staged Vulkan library has one copy. `ios/ends.c` supplies the lifecycle
+hooks, but the engine does not yet prove teardown of its retained resources;
+`mast_engine_end` must return zero. Once that copy is spent, reopening Mast is
+required. Do not clone the dylib to create more copies: its Objective-C classes
+and global state require explicit isolation.
+
+DXVK currently opens its dependency directly. Its iOS loader now finds flat
+Frameworks libraries, but that dependency still needs to participate in Mast's
+engine ownership mechanism before concurrent or successive guests are safe.
+The legacy builder therefore refuses `--stage`.
+
+The iOS build disables MoltenVK's private Metal API and does not call the
+macOS-only shader-cache relocation function. The simulator uses the same weak
+MetalFX declarations as the engine's existing iOS build script: no MetalFX
+implementation is supplied, and feature checks must report it unavailable.
+
+The native tests are in the outer workspace's `tests/ios_engine_bridge.mm` and
+`tests/ios_legacy_bridge.cpp`. They do not test translated guest pointers,
+Win32 window presentation, controller input, games, or the 32-bit port.
