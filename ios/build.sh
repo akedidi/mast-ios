@@ -214,7 +214,9 @@ bridge() { # bridge NAME TIMES CONF FILE [OPTION OF THE LINKER]...
   shift 3
   local lld=("${dynamic[@]}" -exported_symbol _mbi_bridge_entry -exported_symbol _mast_engine_begin -exported_symbol _mast_engine_leave -exported_symbol _mast_engine_end)
   if [ "$name" = ddraw ]; then lld+=(-exported_symbol '_mast_DirectDraw*'); fi
-  if { [ "$name" = input ] || [ "$name" = mullion ]; } && [ -n "${IOS_SDK:-}" ]; then lld+=(-exported_symbol _mast_engine_quiesce); fi
+  case "$name" in ddraw|input|mullion)
+    if [ -n "${IOS_SDK:-}" ]; then lld+=(-exported_symbol _mast_engine_quiesce); fi ;;
+  esac
   mkdir -p "$log" "$out/Frameworks" "$out/resources/bridges/$name"
   c -fblocks -fvisibility=hidden ${IOS_SDK:+-DMAST_IOS_END_TRACE} -c ios/ends.c -o "$out/ends.o"
   if [ -n "${IOS_SDK:-}" ]; then

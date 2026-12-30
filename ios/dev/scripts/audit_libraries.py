@@ -189,9 +189,9 @@ def main():
                   complete=complete, packagingPassed=not issues, issues=issues, bridges=bridges,
                   binaries=binaries, objectiveCClasses=classes, macOSLibraries=dependencies, missingDLLDeclarations=missing,
                   notCovered=["Windows 32-bit", "Direct3D 3–9 rendering on iPhone", "Schannel on iPhone" if schannel else "Schannel",
-                              "Named persisted keys", "Physical printing", "Extended .NET compatibility on iPhone", "Web views",
+                              "Named persisted keys on iPhone", "Physical printing", "Extended .NET compatibility on iPhone", "Web views",
                               "Physical microphone, MIDI and VideoToolbox validation", "Generic USB/HID"],
-                  lifecycle="New ddraw/drawing/gdiplus/services copies remain spent after exit until cleanup is implemented; four copies each")
+                  lifecycle="Since build 36, DirectDraw returns clean copies for reuse. Drawing, GDI+ and COM services still retire their copies after exit; four copies each.")
     (folder / "audit.json").write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     text = ["# Bibliothèques Mast macOS → iOS", "", "Audit reproductible : `python3 scripts/audit_libraries.py`.", "",
             f"Référence binaire macOS : {versions['macOSFramework']}. App iOS : {versions['iOS']} build {versions['build']}. "

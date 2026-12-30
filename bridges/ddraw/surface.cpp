@@ -25,6 +25,16 @@ struct Region { DWORD size, type, count, bytes; RECT bounds; };
 
 } // namespace
 
+#ifdef MAST_IOS
+bool clear_surface_state() {
+    if (!faces.empty() || !palettes.empty() || !clippers.empty()) return false;
+    decltype(faces){}.swap(faces);
+    // The runtime returns the backing guest memory when the session ends.
+    spare.clear();
+    return true;
+}
+#endif
+
 Pixels::Pixels(size_t n) : size(n) {
     Hold h(big);
     if (n <= SMALL) {

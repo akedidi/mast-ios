@@ -27,6 +27,10 @@
 #include "microsoft-roots.h"
 #include "tls.h"
 
+#ifdef MAST_IOS
+#include "ios/held.h"
+#endif
+
 #define P(x) ((void *)(uintptr_t)(x))
 #define N(x) ((uint64_t)(uintptr_t)(x))
 
@@ -588,7 +592,13 @@ uint64_t mast_secure(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t
     case 53: hash_more(a, b, P(c), P(d), e); return 0;
     case 54: hash_end(a, b, P(c), P(d)); return 0;
     // A file with a secret is for its owner alone: whether it is now.
-    case 60: return fchmod((int)a, 0600) == 0;
+    case 60: {
+        int fd = (int)a;
+#ifdef MAST_IOS
+        fd = mast_ios_real(fd);
+#endif
+        return fd >= 0 && fchmod(fd, 0600) == 0;
+    }
     case 50: return gcm(P(a));
     case 51: {
         const derive_call *k = P(a);

@@ -58,11 +58,15 @@ a count of individual Windows APIs.
 - [ ] Graphics engine coverage: bring over the D3DMetal backend when its iOS
   dependency is available. Validate presentation and workloads on iPhone for
   the ported Windows graphics bridges.
-- [ ] Certificate-store integration and named key persistence remain open.
+- [ ] Certificate-store integration remains open.
   The optional GnuTLS build runs the Windows Schannel TLS 1.2/1.3 client and
   server in the simulator. The Apple SDK build shares the Authenticode signer
   with macOS. The simulator probe recognised a trusted signed PE, distinguished
   an unsigned PE and rejected a corrupt copy of the signed file.
+  The Windows named-key test creates a P-256 signing key, reopens it in a new
+  host, verifies the signature and rejects private export. It also checks
+  container isolation and deletion. The encrypted key and its container key
+  have mode 0600 in the simulator fixture.
 - [ ] Network configuration: the SDK build supplies DNS facts through the iOS resolver.
   Routes, DHCP and full per-interface parity remain open. TCP and UDP owner
   tables use only guest-owned descriptors. IPv4, IPv6, TCP state and UDP were
@@ -84,8 +88,10 @@ a count of individual Windows APIs.
   AUMIDISynth with nonzero stereo samples and completes a timed MIDI stream.
   Windows media tests write and read H.264 and HEVC MP4 using the AVFoundation
   writer.
-- [ ] Bridge reuse and process cleanup: fix retained bridge copies; validate
-  repeated launches and child processes without exhausting copies.
+- [ ] Bridge reuse and process cleanup: DirectDraw returns clean copies for
+  reuse. The simulator exercised repeated offscreen draws and parent/child
+  overlap. A copy with a live guest object is retired. Presentation and the
+  cleanup of Direct2D/DirectWrite/WIC, GDI+ and COM services remain to verify.
 - [ ] Additional-component management and public framework API: implement and
   validate the missing addon/lacks lifecycle rather than export empty symbols.
 - [ ] Mono/.NET and SDL: extend simulator coverage beyond the managed generics

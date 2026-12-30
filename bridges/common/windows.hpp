@@ -112,7 +112,7 @@ public:
 };
 
 // A class object whose instances `make` makes.
-class Factory final : public Object<IClassFactory> {
+class Factory : public Object<IClassFactory> {
     HRESULT (*make)(const GUID &, mbi::any);
 public:
     explicit Factory(HRESULT (*make)(const GUID &, mbi::any)) : make(make) {}

@@ -8,27 +8,53 @@
 // whole screen, and what is drawn in it where the program's window is goes there with GDI, under what GDI draws later.
 #include <ctime>
 #include <thread>
+#ifdef MAST_IOS
+#include <new>
+#include <pthread.h>
+#endif
 #include "objects.hpp"
 
 std::vector<Draw *> draws;
 std::map<uint64_t, bool> layered;
 
+namespace {
+std::mutex module_lock;
+std::map<std::string, mbi_addr> known_exports;
+}
+
 uint64_t call_module(const char *module, const char *name, const char *types, const uint64_t *arguments) {
-    static std::mutex lock;
-    static std::map<std::string, mbi_addr> known;
     mbi_addr f;
     {
-        std::lock_guard hold(lock);
-        auto at = known.find(name);
-        f = at == known.end() ? 0 : at->second;
+        std::lock_guard hold(module_lock);
+        auto at = known_exports.find(name);
+        f = at == known_exports.end() ? 0 : at->second;
     }
     if (!f) {
         f = program_function(module, name);
-        std::lock_guard hold(lock);
-        known[name] = f;
+        std::lock_guard hold(module_lock);
+        known_exports[name] = f;
     }
     return f ? host->call_program(f, types, arguments) : 0;
 }
+
+#ifdef MAST_IOS
+void stop_draw_views() {
+    std::unique_lock hold(big, std::try_to_lock);
+    if (!hold) return;
+    for (auto *draw : draws) {
+        auto &view = *draw->view;
+        { std::lock_guard lock(view.m); view.end = true; }
+        view.cv.notify_all();
+    }
+}
+
+void clear_draw_state() {
+    // The guest and the presentation workers have stopped.
+    decltype(draws){}.swap(draws);
+    layered.clear();
+    known_exports.clear();
+}
+#endif
 
 namespace {
 
@@ -131,6 +157,25 @@ void show_loop(std::shared_ptr<View> v) {
         v->cv.notify_all();
     }
 }
+
+#ifdef MAST_IOS
+bool start_show_loop(const std::shared_ptr<View> &view) {
+    // Use the bridge's pthread wrappers so engine teardown joins this worker.
+    auto *argument = new (std::nothrow) std::shared_ptr<View>(view);
+    if (!argument) return false;
+    pthread_t worker;
+    if (pthread_create(&worker, nullptr, [](void *p) -> void * {
+        std::unique_ptr<std::shared_ptr<View>> owned(static_cast<std::shared_ptr<View> *>(p));
+        show_loop(std::move(*owned));
+        return nullptr;
+    }, argument)) {
+        delete argument;
+        return false;
+    }
+    pthread_detach(worker);
+    return true;
+}
+#endif
 
 } // namespace
 
@@ -370,8 +415,19 @@ void Draw::show(const RECT &box) {
     uint64_t w = shown_in();
     if (!w) return;
     if (exclusive() || layered.count(w)) {
-        if (!view->started) { view->started = true; std::thread(show_loop, view).detach(); }
-        { std::lock_guard l(view->m); view->want++; }
+        {
+            std::lock_guard l(view->m);
+            if (view->end) return;
+            if (!view->started) {
+#ifdef MAST_IOS
+                if (!start_show_loop(view)) return;
+#else
+                std::thread(show_loop, view).detach();
+#endif
+                view->started = true;
+            }
+            view->want++;
+        }
         view->cv.notify_all();
         return;
     }
@@ -424,7 +480,8 @@ void Draw::wait_shown(DWORD refreshes) {
     }
     {
         std::unique_lock l(view->m);
-        view->cv.wait_for(l, std::chrono::milliseconds(200), [&] { return view->done == view->want; });
+        view->cv.wait_for(l, std::chrono::milliseconds(200), [&] { return view->end || view->done == view->want; });
+        if (view->end) return;
     }
     if (now_ns() + close_by < at) sleep_until(at);
 }

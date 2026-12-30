@@ -7,6 +7,19 @@
 #include <mutex>
 #include "show.hpp"
 
+namespace {
+std::mutex lock;
+id<MTLDevice> device;
+id<MTLCommandQueue> queue;
+}
+
+#ifdef MAST_IOS
+void clear_presenter_state() {
+    queue = nil;
+    device = nil;
+}
+#endif
+
 bool layer_fits(void *place, uint32_t width, uint32_t height) {
     CAMetalLayer *layer = (__bridge CAMetalLayer *)place;
     return layer.pixelFormat == MTLPixelFormatBGRA8Unorm && layer.drawableSize.width == width && layer.drawableSize.height == height;
@@ -16,9 +29,6 @@ void layer_release(void *layer) { if (layer) CFRelease(layer); }
 bool show_picture(void *place, uint32_t width, uint32_t height, const std::function<bool(uint8_t *, size_t)> &fill) {
     @autoreleasepool {
         CAMetalLayer *layer = (__bridge CAMetalLayer *)place;
-        static std::mutex lock;
-        static id<MTLDevice> device;
-        static id<MTLCommandQueue> queue;
         id<MTLCommandQueue> q;
         {
             std::lock_guard hold(lock);

@@ -5,7 +5,28 @@
 // it, calls mbi_bridge_entry and process_attach, and then the functions here whose names begin with mast_.
 #include "objects.hpp"
 
+#ifdef MAST_IOS
+void stop_draw_views();
+void clear_draw_state();
+bool clear_surface_state();
+void clear_presenter_state();
+extern "C" __attribute__((visibility("default"))) void mast_engine_quiesce() { stop_draw_views(); }
+#endif
+
 namespace {
+
+#ifdef MAST_IOS
+std::atomic<unsigned> factories;
+class DrawFactory final : public Factory {
+public:
+    explicit DrawFactory(HRESULT (*make)(const GUID &, mbi::any)) : Factory(make) { ++factories; }
+    ~DrawFactory() override { --factories; }
+};
+constexpr auto detach = mast_engine_quiesce;
+#else
+using DrawFactory = Factory;
+constexpr auto detach = nullptr;
+#endif
 
 template <class T> HRESULT make(T **out, bool fresh) { Hold h(big); auto *d = new Draw; d->fresh = fresh; *out = d->face<T>(); (*out)->AddRef(); return DD_OK; }
 
@@ -41,8 +62,8 @@ HRESULT GetClass(const GUID &clsid, const GUID &iid, mbi::any out) {
     *out = nullptr;
     static constexpr GUID DRAW = mbi::guid_of("D7B70EE0-4340-11CF-B063-0020AFC2CD35"), DRAW7 = mbi::guid_of("3C305196-50DB-11D3-9CFE-00C04FD930C5"), CLIPPER = mbi::guid_of("593817A0-7DB3-11CF-A2DE-00AA00B93356");
     if (clsid == DRAW || clsid == DRAW7)
-        return answer(new Factory([](const GUID &i, mbi::any o) { IDirectDraw7 *d; make(&d, true); return answer(d, i, o); }), iid, out);
-    if (clsid == CLIPPER) return answer(new Factory([](const GUID &i, mbi::any o) { return answer(new Clipper, i, o); }), iid, out);
+        return answer(new DrawFactory([](const GUID &i, mbi::any o) { IDirectDraw7 *d; make(&d, true); return answer(d, i, o); }), iid, out);
+    if (clsid == CLIPPER) return answer(new DrawFactory([](const GUID &i, mbi::any o) { return answer(new Clipper, i, o); }), iid, out);
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 HRESULT CanUnload() { return S_FALSE; }
@@ -65,9 +86,18 @@ mbi_status attach(const mbi_host *h) {
     host = h;
     return MBI_OK;
 }
-const mbi_bridge bridge = { MBI_ABI_VERSION, sizeof(mbi_bridge), "ddraw", "1.0", "AGPL-3.0-only", modules, std::size(modules), interfaces, std::size(interfaces), attach, nullptr, structures, std::size(structures) };
+const mbi_bridge bridge = { MBI_ABI_VERSION, sizeof(mbi_bridge), "ddraw", "1.0", "AGPL-3.0-only", modules, std::size(modules), interfaces, std::size(interfaces), attach, detach, structures, std::size(structures) };
 
 } // namespace
+
+#ifdef MAST_IOS
+extern "C" int mast_engine_over() {
+    if (factories || !draws.empty() || !clear_surface_state()) return 0;
+    clear_draw_state();
+    clear_presenter_state();
+    return 1;
+}
+#endif
 
 #define NATIVE extern "C" __attribute__((visibility("default")))
 NATIVE const mbi_bridge *mbi_bridge_entry() { return &bridge; }
