@@ -27,6 +27,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include "ios/services.h"
 
 extern void mast_runtime_lock(void), mast_runtime_unlock(void);
 
@@ -85,9 +86,36 @@ static uint64_t record;
 static int takes[MAST_COPIES], turns[MAST_COPIES];
 static int taking(void) { int n = 0; for (int i = 0; i < MAST_COPIES; i++) n += takes[i]; return n; }
 // A program that takes no events loses them once the pipe is full. One of these goes whole or not at all.
-static void put(const MastEvent *e) { if (record && ends[1] >= 0) while (write(ends[1], e, sizeof *e) < 0 && errno == EINTR) {} }
+static int put(const MastEvent *e) {
+    if (!record || ends[1] < 0) return 0;
+    ssize_t n; do { n = write(ends[1], e, sizeof *e); } while (n < 0 && errno == EINTR);
+    return n == (ssize_t)sizeof *e;
+}
 // The app's desktop has an event for this copy's program.
 void mast_ios_take_event(const MastEvent *event) { put(event); }
+int mast_ios_take_native_event(const MastEvent *event) {
+    if (!event) return 0;
+    if (event->kind != 22 || !event->c) return put(event);
+    // WebKit owns ordinary malloc data; the runtime releases event text with
+    // its per-copy tracked allocator. Transfer through that allocator here,
+    // in the receiving copy, before the event becomes visible to its thread.
+    if (event->d > 16 * 1024 * 1024) return 0;
+    void *text = mast_ios_malloc((size_t)event->d);
+    if (!text) return 0;
+    memcpy(text, (void *)event->c, (size_t)event->d);
+    MastEvent local = *event; local.c = (uint64_t)text;
+    int accepted = put(&local);
+    if (accepted) free((void *)event->c); else mast_ios_free(text);
+    return accepted;
+}
+int mast_ios_native_event(int owner, const MastEvent *event) {
+    if (owner < 0 || owner >= MAST_COPIES || !event) return 0;
+    pthread_mutex_lock(&lock);
+    const MastCopy *copy = takes[owner] ? mast_ios_calls(owner) : NULL;
+    int accepted = copy && copy->native_event ? copy->native_event(event) : 0;
+    pthread_mutex_unlock(&lock);
+    return accepted;
+}
 static void to_owner(int owner, uint64_t kind, uint64_t id, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     MastEvent e = { kind, id, a, b, c, d };
     if (mast_ios_kept(kind == EV_KEY ? 2 : kind == EV_MOUSE || kind == EV_WHEEL ? 1 : 0)) return;
@@ -859,7 +887,9 @@ static uint64_t to_slot(uint64_t what, Slot *s, int i, uint64_t b, uint64_t c, u
 }
 // The desktop, for the program of one copy of Mast. This is the app's: a copy asks for it through ios/shared.h.
 uint64_t mast_ios_ui(int owner, uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    if (what == MAST_UI_NATIVE) return mast_ios_native_dispatch(owner, (const MastNativeCall *)a);
     uint64_t r = 0;
+    MastNativeCall notify = {0};
     if (owner < 0 || owner >= MAST_COPIES) return 0;
     pthread_mutex_lock(&lock);
     switch (what) {
@@ -889,11 +919,15 @@ uint64_t mast_ios_ui(int owner, uint64_t what, uint64_t a, uint64_t b, uint64_t 
         slots[i] = (Slot){ .used = 1, .owner = owner, .id = a, .flags = d, .opacity = 255, .at = { (int32_t)b, (int32_t)(b >> 32), (int32_t)c, (int32_t)(c >> 32) } };
         raise_to(i, 1);
         r = (uint64_t)i + 1;
+        notify = (MastNativeCall){.group = MAST_NATIVE_UI, .what = 2, .a = a};
         break;
     }
     case UI_WINDOW_SHOW: case UI_WINDOW_FRAME: case UI_WINDOW_TITLE: case UI_WINDOW_DESTROY: case UI_PRESENT: case UI_ACTIVATE:
     case UI_WINDOW_ORDER: case UI_WINDOW_STYLE: case UI_FULL: case UI_LIMITS: case UI_LOOK: case UI_ALPHA: case UI_SHAPE:
-        if (a && a <= SLOTS && slots[a - 1].used && slots[a - 1].owner == owner) r = to_slot(what, &slots[a - 1], (int)a - 1, b, c, d);
+        if (a && a <= SLOTS && slots[a - 1].used && slots[a - 1].owner == owner) {
+            if (what == UI_WINDOW_DESTROY) notify = (MastNativeCall){.group = MAST_NATIVE_UI, .what = 6, .a = slots[a - 1].id};
+            r = to_slot(what, &slots[a - 1], (int)a - 1, b, c, d);
+        }
         break;
     // Between programs of the app's only; iOS's own clipboard comes with the keyboard.
     case UI_CLIP_SET: {
@@ -956,12 +990,19 @@ uint64_t mast_ios_ui(int owner, uint64_t what, uint64_t a, uint64_t b, uint64_t 
     case UI_BEEP: case UI_AWAKE: case UI_TICK: r = 1; break;
     }
     pthread_mutex_unlock(&lock);
+    if (notify.group) mast_ios_native_dispatch(owner, &notify);
     return r;
 }
 static uint64_t through(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     return mast_ios_shared->ui(mast_ios_copy, what, a, b, c, d);
 }
 uint64_t mast_ui(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
+    if (what == UI_PANEL || what == 63 || what == 67) {
+        if (what == UI_PANEL) { mast_runtime_unlock(); mast_ios_busy(); }
+        uint64_t result = mast_ios_native_call(MAST_NATIVE_UI, what, a, b, c, d, e, f);
+        if (what == UI_PANEL) { mast_ios_free_to_stop(); mast_runtime_lock(); }
+        return result;
+    }
     if (what == UI_ALERT) return ask((Alert *)a);
     if (what == UI_MODE) return mast_bridge_mode(a, (uint64_t *)b, c);
     if (what >= UI_CLEAR) return 0;

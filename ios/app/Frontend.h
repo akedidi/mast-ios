@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)saveSettings:(NSDictionary *)settings forGame:(NSString *)program;
 + (void)startGame:(NSString *)program;
 + (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments;
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(nullable NSString *)choices;
 + (void)stopGame;
 + (void)releaseControls;
 + (void)key:(int)usage down:(BOOL)down;

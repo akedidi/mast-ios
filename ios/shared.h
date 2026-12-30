@@ -64,6 +64,7 @@ typedef struct {
     void (*refreshed)(uint64_t time, int rate);
     void (*hear)(uint32_t kind, uint32_t code, uint32_t down, int32_t x, int32_t y);
     int (*kept)(uint32_t devices);
+    int (*native_event)(const struct MastEvent *event);
 } MastCopy;
 
 extern const MastShared *mast_ios_shared;

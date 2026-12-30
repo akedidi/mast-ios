@@ -34,6 +34,13 @@ The translated-code cache remains disabled by `MAST_TRANSLATIONS=/dev/null` in
 
 ## Remaining functional acceptance work
 
+The separate graphics branch adds optional Vulkan MBI staging and iOS builds
+of the OpenCL runtime and legacy DXVK/D7VK bridge. Native simulator Vulkan
+readback is verified; the simulator has no compatible OpenCL device and lacks
+a DXVK-required GPU feature. These are not Windows execution results. OpenGL,
+the OpenCL compiler input, legacy dependency ownership and physical validation
+remain incomplete. See [external graphics](GRAPHICS.md).
+
 Every item below needs implementation evidence and a relevant test before it
 can be considered complete. Existing reports from older app builds are useful
 baselines, not proof for this branch. This list groups capabilities; it is not
@@ -42,6 +49,12 @@ a count of individual Windows APIs.
 - [ ] Windows x86-32 execution: guest address-space mapping, translator, narrow
   bridge pointers, thread and child-process lifecycle; actual unmodified x86
   program and installer on iOS, not merely removal of the import check.
+  The separate `codex/ios-windows-x86-32` branch adds an internal, inactive
+  4-GiB-aligned backing reservation and bridge alias page ownership. Native
+  memory tests cover pointer conversion, alias detachment and repeated resets.
+  This is groundwork: no runtime caller enables the reservation, no CPU bias is
+  activated, and the launcher still rejects x86 executables. Runtime spans,
+  interpreter accesses and lifecycle integration remain acceptance blockers.
 - [ ] Windows ARM64 / ARM64EC: native execution, reserved-register handling,
   thunks, exceptions and lifecycle. Current stubs are not implementations.
 - [ ] Graphics engine coverage: integrate Windows bridges for Vulkan, OpenGL,

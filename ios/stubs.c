@@ -16,9 +16,8 @@
 
 #define NO(name) uint64_t name(void) { return 0; }
 #define FAILS(name) uint64_t name(void) { errno = ENOTSUP; return ~0ull; }
-NO(mast_print)
 NO(mast_tls) // GnuTLS isn't there yet: a program with a TLS of Windows' own (Schannel) has none, and those of bridges/net have the system's
-NO(mast_changes) NO(mast_sockets) NO(mast_signer)
+NO(mast_sockets) NO(mast_signer)
 #ifndef MAST_IOS_LOCALE
 NO(mast_keychain_quiet) FAILS(mast_own_key)
 NO(mast_locale)
@@ -46,7 +45,7 @@ int64_t mast_is_loose(const char *program) { return 1; }
 NO(mast_game_folder)
 
 // host/addons.m, for packages that a program lacks, and host/sockets.c's settings of the network.
-NO(mast_dll_at) NO(mast_lacks_say)
+NO(mast_lacks_say)
 uint64_t mast_network(void *to, uint64_t most, char *domain, uint64_t room) {
     if (room) memset(domain, 0, room);
     return 0;
@@ -55,9 +54,6 @@ uint64_t mast_network(void *to, uint64_t most, char *domain, uint64_t room) {
 // host/ui.m has these for MAST_TRACE_LATER.
 volatile int mast_trace_waits;
 int64_t mast_trace_held(int64_t unused) { return 0; }
-// See host/bridge-parts.h: there are no 32-bit programs yet.
-uint64_t mast_ios_low;
-void mast_ios_shown(uint64_t at, uint64_t size) {}
 
 // There is no screen of the Mac's kind, and none of its lists of certificates.
 NO(CGMainDisplayID) NO(CGDisplayPixelsWide) NO(CGDisplayPixelsHigh)

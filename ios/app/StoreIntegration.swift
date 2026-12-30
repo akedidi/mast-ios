@@ -96,6 +96,7 @@ struct IOSDetectedStoreGame: Equatable, Sendable, Identifiable {
     let program: URL?
     let state: Game.State
     let metadata: String
+    var byLauncher = true
 }
 struct IOSStoreSnapshot: Equatable, Sendable {
     var environments: [IOSWindowsEnvironment] = []
@@ -120,7 +121,7 @@ enum IOSStoreDiscovery {
             let id = executable ?? "@store/\(environment)/\(store.rawValue)/\(encoded)"
             guard seen.insert(environment + ":" + game.folder.standardizedFileURL.resolvingSymlinksInPath().path).inserted else { return }
             snapshot.games.append(IOSDetectedStoreGame(id: id, launcher: store, number: number, name: game.name, folder: game.folder,
-                                                       environment: environment, program: program, state: game.state, metadata: metadata))
+                                                       environment: environment, program: program, state: game.state, metadata: metadata, byLauncher: game.byLauncher))
         }
         for env in snapshot.environments {
             let root = env.root(in: documents)
@@ -153,7 +154,8 @@ enum IOSStoreDiscovery {
             let folder = documents.appendingPathComponent("Programs/" + name)
             guard IOSStorePaths.contains(folder, in: documents), let info = Stores.gog(folder) else { continue }
             let game = StoreGame(store: .gog, number: info.number, name: info.name ?? name, folder: folder, program: info.program)
-            append(Game(game), environment: "legacy", metadata: "goggame-*.info")
+            var own = Game(game); own.byLauncher = false
+            append(own, environment: "legacy", metadata: "goggame-*.info")
         }
         snapshot.games.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return snapshot
@@ -169,21 +171,66 @@ struct IOSStoreLaunchPlan: Equatable, Sendable {
 }
 
 enum IOSStoreLaunch {
-    static func plan(profile: String, game: IOSDetectedStoreGame?, environment: String?, userArguments: [String], throughClient: Bool = true,
+    /// Keep arguments for launcher-started children in the core's original
+    /// choices format, never on the launcher's own command line.
+    static func choices(for plan: IOSStoreLaunchPlan, game: IOSDetectedStoreGame?, arguments: String, start: String? = nil, documents: URL) throws -> String? {
+        guard plan.usesClient, let game else { return nil }
+        let line = arguments.trimmingCharacters(in: .whitespaces)
+        guard line.utf8.count <= 2000, LineFile.canHold(line),
+              LineFile.canHold(game.folder.path), game.folder.path.utf8.count <= 1024,
+              IOSStorePaths.contains(game.folder, in: documents), IOSStorePaths.validEnvironment(plan.environment) else {
+            throw LibraryFailure(L10n.text("Les arguments de lancement sont invalides."))
+        }
+        let support = documents.deletingLastPathComponent().appendingPathComponent("Library/Application Support/Mast/LauncherChoices")
+        let folder = support.appendingPathComponent(plan.environment)
+        guard IOSStorePaths.contains(folder, in: support), IOSStorePaths.contains(folder, in: documents.deletingLastPathComponent()) else {
+            throw LibraryFailure(L10n.text("Le dossier sort de Mast."))
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("choices.conf")
+        guard IOSStorePaths.contains(file, in: folder) else { throw LibraryFailure(L10n.text("Le dossier sort de Mast.")) }
+        var lines: [LineFile.Line] = [.init("choices", "1"), .init("apps", "off"), .init("game", game.folder.path), .init("arguments", line)]
+        if let start, !start.isEmpty {
+            let file = game.folder.appendingPathComponent(start)
+            guard GameFiles.canStart(start), IOSStorePaths.contains(file, in: game.folder), Files.isFile(file) else {
+                throw LibraryFailure(L10n.text("Choisissez l’exécutable de ce jeu dans ses réglages."))
+            }
+            lines.append(.init("start", start))
+        }
+        let text = LineFile(lines).text
+        try Data(text.utf8).write(to: file, options: .atomic)
+        return file.path
+    }
+    static func plan(profile: String, game: IOSDetectedStoreGame?, environment: String?, userArguments: [String], throughClient: Bool = true, start: String? = nil,
                      snapshot: IOSStoreSnapshot, documents: URL, resources: URL? = nil) throws -> IOSStoreLaunchPlan {
         let env = game?.environment ?? environment ?? "legacy"
         guard let root = IOSStorePaths.root(env, documents: documents), Files.isFolder(root) else { throw LibraryFailure(L10n.text("L’environnement Windows est introuvable.")) }
         var executable = profile, arguments = userArguments, client = false
         if let game {
-            guard game.state == .installed else { throw LibraryFailure(L10n.text("L’installation de ce jeu est absente ou incomplète. Terminez-la dans son launcher.")) }
-            if throughClient, let own = game.launcher.startArguments(game.number) {
-                guard let launcher = snapshot.clients.first(where: { $0.launcher == game.launcher && $0.environment == env }) else {
+            guard game.state != .missing else { throw LibraryFailure(L10n.text("L’installation de ce jeu est absente ou incomplète. Terminez-la dans son launcher.")) }
+            let installed = snapshot.clients.first { $0.launcher == game.launcher && $0.environment == env }
+            if game.launcher == .steam && throughClient {
+                // Steam has its own path in Mast's Playing.swift, separate from Start.
+                guard let installed, let own = Launcher.steam.startArguments(game.number) else {
                     throw LibraryFailure(L10n.format("Installez {0} dans l’environnement de ce jeu avant de le lancer.", game.launcher.name))
                 }
-                executable = launcher.programID; arguments = own + userArguments; client = true
+                executable = installed.programID; arguments = own; client = true
             } else {
-                guard let program = game.program, let id = IOSStorePaths.programID(program, documents: documents) else { throw LibraryFailure(L10n.text("Choisissez l’exécutable de ce jeu dans ses réglages.")) }
+                let relative = game.program.map { String($0.path.dropFirst(game.folder.path.count + 1)) }
+                let original = Game(app: game.number, name: game.name, folder: game.folder, size: 0, state: game.state,
+                                    store: game.launcher, number: game.number, program: relative, byLauncher: game.byLauncher && throughClient)
+                let launchers = installed.map { [Launcher.Installed(launcher: $0.launcher, program: $0.program, container: env, root: root)] } ?? []
+                guard let selected = Start(original, choice: GameChoice(start: start), launchers: launchers),
+                      (IOSStorePaths.contains(selected.program, in: game.folder) || selected.program == installed?.program),
+                      let id = IOSStorePaths.programID(selected.program, documents: documents) else {
+                    throw LibraryFailure(L10n.text("Choisissez l’exécutable de ce jeu dans ses réglages."))
+                }
                 executable = id
+                client = installed.map { selected.program == $0.program } ?? false
+                arguments = client ? selected.arguments : userArguments
+            }
+            if game.state == .updating && !client {
+                throw LibraryFailure(L10n.text("L’installation de ce jeu est absente ou incomplète. Terminez-la dans son launcher."))
             }
         }
         guard let file = IOSStorePaths.program(executable, documents: documents, resources: resources), Files.isFile(file) else { throw LibraryFailure(L10n.text("Le programme à ouvrir est introuvable.")) }

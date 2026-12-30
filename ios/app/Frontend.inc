@@ -137,6 +137,9 @@ static void frontend_apply(NSString *program) {
         }
     }
     launch_arguments = validated;
+    // The core propagates this path to children and applies per-game arguments
+    // when a launcher starts them. Other sessions use the normal default file.
+    frontend_apply_choices(launch_request[@"choices"]);
     [controller.view setNeedsLayout];
     frontend_routes(active_settings);
     if (!getenv("MAST_IOS_TEST_PROGRAM") || shell_profile_launch || (getenv("MAST_IOS_TEST_TOKEN") && getenv("MAST_IOS_TEST_APPLY_PROFILE"))) {
@@ -268,6 +271,9 @@ static void frontend_watch_controllers(void) {
     shell_profile_launch = NO;
 }
 + (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments {
+    return [self startProgram:executable profile:profile environment:environment arguments:arguments choices:nil];
+}
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(NSString *)choices {
     if (running || ![profile isKindOfClass:NSString.class] || !profile.length || profile.length > 2048 || !frontend_container_root(environment)) return NO;
     NSString *path = frontend_program_path(executable);
     if (!path || !is_program(path.fileSystemRepresentation) || ![arguments isKindOfClass:NSArray.class] || arguments.count > 57) return NO;
@@ -276,7 +282,8 @@ static void frontend_watch_controllers(void) {
         if (![value isKindOfClass:NSString.class] || [value rangeOfString:[NSString stringWithFormat:@"%C",(unichar)0]].location != NSNotFound) return NO;
         bytes += [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; if (bytes > 8192) return NO;
     }
-    launch_request = @{@"profile": profile, @"environment": environment, @"arguments": [arguments copy]};
+    if (choices && !frontend_choices_file(choices)) return NO;
+    launch_request = @{@"profile": profile, @"environment": environment, @"arguments": [arguments copy], @"choices": choices ?: @""};
     [self startGame:executable];
     launch_request = nil;
     if (running) {
