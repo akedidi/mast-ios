@@ -6,7 +6,7 @@
 static NSString *fixtureHome;
 static NSString *StoreFixtureHome(void) { return fixtureHome; }
 #define NSHomeDirectory StoreFixtureHome
-#import "../upstream/mast/ios/app/StorePaths.h"
+#import "../../app/StorePaths.h"
 #undef NSHomeDirectory
 int main(void) { @autoreleasepool {
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -28,6 +28,31 @@ int main(void) { @autoreleasepool {
     NSCAssert(frontend_program_path(@"@container/fixture/Escape/evil.exe") == nil, @"Followed an escaping program link");
     [fm createSymbolicLinkAtPath:[documents stringByAppendingPathComponent:@"Containers/escaped"] withDestinationPath:outside error:nil];
     NSCAssert(frontend_container_root(@"escaped") == nil, @"Followed an escaping environment link");
+    NSString *game = [documents stringByAppendingPathComponent:@"Programs/Game"];
+    NSString *tool = [game stringByAppendingPathComponent:@"Tools/Tool.exe"];
+    [fm createDirectoryAtPath:tool.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"program" writeToFile:tool atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSCAssert([frontend_game_folder(@"Game", tool) isEqual:game.stringByResolvingSymlinksInPath], @"Imported game root rejected");
+    NSCAssert(frontend_game_folder(@"../Windows", tool) == nil && frontend_game_folder(@"Game", [root stringByAppendingPathComponent:@"Games/Game/Game.exe"]) == nil, @"Unrelated roots cannot share a drive");
+    [fm createSymbolicLinkAtPath:[documents stringByAppendingPathComponent:@"Programs/escape"] withDestinationPath:outside error:nil];
+    NSCAssert(frontend_game_folder(@"escape", [outside stringByAppendingPathComponent:@"evil.exe"]) == nil, @"Game folder escaped the Programs root");
+    NSString *choices = [fixtureHome stringByAppendingPathComponent:@"Library/Application Support/Mast/LauncherChoices/fixture/choices.conf"];
+    [fm createDirectoryAtPath:choices.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    [@"choices 1\n" writeToFile:choices atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSString *msi = [root stringByAppendingPathComponent:@"Setup.msi"];
+    const unsigned char compound[] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
+    [[NSData dataWithBytes:compound length:sizeof compound] writeToFile:msi atomically:YES];
+    NSCAssert(frontend_is_msi(msi.fileSystemRepresentation) && !frontend_is_msi(choices.fileSystemRepresentation), @"MSI boundary detection");
+    NSCAssert(frontend_choices_file(choices), @"Valid choices file rejected");
+    NSCAssert(!frontend_choices_file(outside) && !frontend_choices_file(@42), @"Invalid choices file accepted");
+    NSString *link = [choices.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"link.conf"];
+    [fm createSymbolicLinkAtPath:link withDestinationPath:[outside stringByAppendingPathComponent:@"evil.exe"] error:nil];
+    NSCAssert(!frontend_choices_file(link), @"Escaping choices link accepted");
+    setenv("MAST_CHOICES", "caller-original", 1);
+    frontend_apply_choices(choices);
+    NSCAssert(!strcmp(getenv("MAST_CHOICES"), choices.UTF8String), @"Child choices path not applied");
+    frontend_apply_choices(nil);
+    NSCAssert(!strcmp(getenv("MAST_CHOICES"), "caller-original"), @"Caller choices not restored");
     [fm removeItemAtPath:fixtureHome error:nil];
-    puts("PASS: native environment and executable boundary, missing roots, traversal and symlink escape rejection");
+    puts("PASS: native environment and executable boundary, missing roots, traversal and symlink escape rejection; native child choices validation and caller environment restoration");
 } return 0; }
