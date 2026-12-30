@@ -413,6 +413,10 @@ PY
   mkdir -p "$folder/licences"
   cp LICENSE third_party_licensing.md "$folder/licences/"
   cp ios/dev/ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
+  if [ -d "$folder/MastFSR4" ]; then
+    mkdir -p "$folder/licences/winmac"
+    cp ios/dev/ports/winmac/{LICENSE,NOTICE} "$folder/licences/winmac/"
+  fi
   cp -R readers/licences "$folder/licences/readers"
   [ ! -d "$out/licences" ] || cp -R "$out/licences/." "$folder/licences/"
   (cd "$out" && zip -qry Mast.ipa Payload)
