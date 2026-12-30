@@ -73,7 +73,8 @@ a count of individual Windows APIs.
   exercised by the original Windows fixture in the simulator.
 - [ ] File notifications: bounded directory polling is present. A Windows
   program with unmodified imports receives creation and cancellation events on
-  the simulator. Physical-device and transient-event coverage remain open.
+  the simulator. Snapshot comparisons honor separate metadata masks. Physical
+  device validation, transient events and Windows ACL changes remain open.
 - [ ] Persistent translated-code cache: bring over room management, packing,
   authenticated load/save, iOS-specific cache identity and safe JIT loading;
   verify warm/cold launches, corrupt cache rejection and concurrent programs.

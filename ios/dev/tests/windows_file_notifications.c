@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// End-to-end probe for a future translated Windows run. Public API contract:
+// End-to-end probe for the Windows guest. Public API contract:
 // learn.microsoft.com/windows/win32/api/winbase/nf-winbase-readdirectorychangesw
 // learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-findfirstchangenotificationw
 #define WIN32_LEAN_AND_MEAN
@@ -82,6 +82,22 @@ int main(void) {
     notification(directory, FILE_ACTION_RENAMED_NEW_NAME, L"renamed.txt", 3);
     notification(directory, FILE_ACTION_REMOVED, L"renamed.txt", 4);
     CloseHandle(directory);
+    check(put(first, "metadata"), "metadata file");
+    HANDLE attributes = FindFirstChangeNotificationW(root, FALSE, FILE_NOTIFY_CHANGE_ATTRIBUTES);
+    HANDLE size = FindFirstChangeNotificationW(root, FALSE, FILE_NOTIFY_CHANGE_SIZE);
+    if (attributes == INVALID_HANDLE_VALUE || size == INVALID_HANDLE_VALUE) {
+        check(0, "independent notification masks");
+    } else {
+        check(SetFileAttributesW(first, FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM), "change file attributes");
+        check(WaitForSingleObject(attributes, 5000) == WAIT_OBJECT_0, "attribute watch signaled");
+        check(WaitForSingleObject(size, 500) == WAIT_TIMEOUT, "attribute change ignored by size watch");
+        check(SetFileAttributesW(first, FILE_ATTRIBUTE_NORMAL), "restore file attributes");
+        check(put(first, "a larger value"), "change file size");
+        check(WaitForSingleObject(size, 5000) == WAIT_OBJECT_0, "size watch signaled");
+    }
+    if (attributes != INVALID_HANDLE_VALUE) FindCloseChangeNotification(attributes);
+    if (size != INVALID_HANDLE_VALUE) FindCloseChangeNotification(size);
+    DeleteFileW(first);
     HANDLE notice = FindFirstChangeNotificationW(root, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
     if (notice == INVALID_HANDLE_VALUE) check(0, "FindFirstChangeNotificationW");
     else {

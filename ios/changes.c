@@ -11,10 +11,12 @@
 #include <fcntl.h>
 #include <fts.h>
 #include <limits.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -29,10 +31,13 @@
 #define P(x) ((void *)(uintptr_t)(x))
 enum { WATCH = 1, WAIT, WAKE, NEXT, DROP, CLEAR, STOP };
 enum { ADDED = 1, REMOVED, MODIFIED, OLD_NAME, NEW_NAME };
+enum { FILE_NAME = 1, DIR_NAME = 2, ATTRIBUTES = 4, SIZE = 8,
+       LAST_WRITE = 16, LAST_ACCESS = 32, CREATION = 64, SECURITY = 256 };
 
 typedef struct {
     char *name;
     struct stat st;
+    uint32_t attributes;
     int upper, used;
 } Entry;
 typedef struct { Entry *all; size_t count, capacity; } Image;
@@ -64,7 +69,7 @@ static void image_free(Image *image) {
     free(image->all);
     memset(image, 0, sizeof *image);
 }
-static int image_add(Image *image, const char *name, const struct stat *st, int upper) {
+static int image_add(Image *image, const char *name, const struct stat *st, int upper, uint32_t attributes) {
     if (image->count == MAST_IOS_CHANGE_LIMIT) { errno = ENOSPC; return 0; }
     if (image->count == image->capacity) {
         size_t n = image->capacity ? image->capacity * 2 : 32;
@@ -75,7 +80,7 @@ static int image_add(Image *image, const char *name, const struct stat *st, int 
     }
     char *copy = strdup(name);
     if (!copy) return 0;
-    image->all[image->count++] = (Entry){.name = copy, .st = *st, .upper = upper};
+    image->all[image->count++] = (Entry){.name = copy, .st = *st, .upper = upper, .attributes = attributes};
     return 1;
 }
 static int by_name(const void *a, const void *b) { return strcmp(((const Entry *)a)->name, ((const Entry *)b)->name); }
@@ -101,7 +106,18 @@ static int hidden(const Image *upper, const Image *marks, const char *name) {
     }
     return 0;
 }
-static int scan(const char *root, int upper, int subtree, Image *image, Image *marks) {
+// Match the Windows-visible bits in runtime/src/file.rt. Reading Mast's
+// attribute xattr is necessary only when UF_NODUMP marks it as present.
+static uint32_t attributes(const FTSENT *entry, int upper) {
+    const struct stat *st = entry->fts_statp;
+    uint32_t more = 0;
+    bool directory = S_ISDIR(st->st_mode);
+    if (!S_ISLNK(st->st_mode) && (st->st_flags & UF_NODUMP) &&
+        getxattr(entry->fts_accpath, "mast.attributes", &more, sizeof more, 0, XATTR_NOFOLLOW) != sizeof more) more = 0;
+    uint32_t readonly = directory ? more & 1 : upper && !(st->st_mode & S_IWUSR);
+    return (st->st_flags & UF_HIDDEN ? 2 : 0) | (more & 0x2704) | readonly;
+}
+static int scan(const char *root, int upper, const Watch *w, Image *image, Image *marks) {
     char *paths[] = {(char *)root, NULL};
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
     if (!tree) return 0;
@@ -133,30 +149,31 @@ static int scan(const char *root, int upper, int subtree, Image *image, Image *m
             size_t parent = strlen(name) - strlen(x->fts_name);
             memcpy(hidden_name, name, parent);
             strlcpy(hidden_name + parent, x->fts_name + 4, sizeof hidden_name - parent);
-            if (!image_add(marks, hidden_name, x->fts_statp, 1)) { ok = 0; break; }
+            if (!image_add(marks, hidden_name, x->fts_statp, 1, 0)) { ok = 0; break; }
             if (x->fts_info == FTS_D) fts_set(tree, x, FTS_SKIP);
             continue;
         }
-        if (!image_add(image, name, x->fts_statp, upper)) { ok = 0; break; }
-        if (!subtree && x->fts_info == FTS_D) fts_set(tree, x, FTS_SKIP);
+        uint32_t bits = w->filter & ATTRIBUTES ? attributes(x, upper) : 0;
+        if (!image_add(image, name, x->fts_statp, upper, bits)) { ok = 0; break; }
+        if (!w->subtree && x->fts_info == FTS_D) fts_set(tree, x, FTS_SKIP);
     }
     fts_close(tree);
     return ok && found_root;
 }
 static int snapshot(Watch *w, Image *result) {
     Image upper = {0}, lower = {0}, marks = {0};
-    int ok = scan(w->root, 1, w->subtree, &upper, &marks);
-    if (ok && w->lower) ok = scan(w->lower, 0, w->subtree, &lower, &marks);
+    int ok = scan(w->root, 1, w, &upper, &marks);
+    if (ok && w->lower) ok = scan(w->lower, 0, w, &lower, &marks);
     if (ok) {
         if (upper.count > 1) qsort(upper.all, upper.count, sizeof *upper.all, by_name);
         if (marks.count > 1) qsort(marks.all, marks.count, sizeof *marks.all, by_name);
         for (size_t i = 0; ok && i < upper.count; i++) {
             Entry *entry = &upper.all[i];
-            ok = image_add(result, entry->name, &entry->st, 1);
+            ok = image_add(result, entry->name, &entry->st, 1, entry->attributes);
         }
         for (size_t i = 0; ok && i < lower.count; i++) {
             Entry *entry = &lower.all[i];
-            if (!hidden(&upper, &marks, entry->name)) ok = image_add(result, entry->name, &entry->st, 0);
+            if (!hidden(&upper, &marks, entry->name)) ok = image_add(result, entry->name, &entry->st, 0, entry->attributes);
         }
     }
     if (ok) {
@@ -174,8 +191,8 @@ static void lost(Watch *w) {
     clear(w);
     if (!w->lost) { w->lost = 1; w->ticket++; }
 }
-static void tell(Watch *w, uint32_t action, const Entry *entry) {
-    if (w->lost || !(w->filter & (action == MODIFIED ? 0x17C : S_ISDIR(entry->st.st_mode) ? 2 : 1))) return;
+static void tell(Watch *w, uint32_t action, const Entry *entry, uint32_t filter) {
+    if (w->lost || !(w->filter & filter)) return;
     if (w->count == MAST_IOS_CHANGE_LIMIT) { lost(w); return; }
     size_t n = strlen(entry->name) + 1;
     Change *change = malloc(sizeof *change + n);
@@ -185,14 +202,28 @@ static void tell(Watch *w, uint32_t action, const Entry *entry) {
     *w->end = change; w->end = &change->next;
     w->count++; w->ticket++;
 }
+static void tell_name(Watch *w, uint32_t action, const Entry *entry) {
+    tell(w, action, entry, S_ISDIR(entry->st.st_mode) ? DIR_NAME : FILE_NAME);
+}
 static int identity(const Entry *a, const Entry *b) {
     return a->upper == b->upper && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino
         && (a->st.st_mode & S_IFMT) == (b->st.st_mode & S_IFMT);
 }
-static int modified(const Entry *a, const Entry *b) {
-    return a->st.st_size != b->st.st_size || a->st.st_mode != b->st.st_mode || a->st.st_uid != b->st.st_uid || a->st.st_gid != b->st.st_gid
-        || a->st.st_mtimespec.tv_sec != b->st.st_mtimespec.tv_sec || a->st.st_mtimespec.tv_nsec != b->st.st_mtimespec.tv_nsec
-        || a->st.st_ctimespec.tv_sec != b->st.st_ctimespec.tv_sec || a->st.st_ctimespec.tv_nsec != b->st.st_ctimespec.tv_nsec;
+static bool changed_time(struct timespec a, struct timespec b) {
+    return a.tv_sec != b.tv_sec || a.tv_nsec != b.tv_nsec;
+}
+static void tell_modified(Watch *w, const Entry *a, const Entry *b) {
+    uint32_t filter = 0;
+    if (a->attributes != b->attributes) filter |= ATTRIBUTES;
+    if (changed_time(a->st.st_birthtimespec, b->st.st_birthtimespec)) filter |= CREATION;
+    if (a->st.st_uid != b->st.st_uid || a->st.st_gid != b->st.st_gid) filter |= SECURITY;
+    // Directory traversal and changes to children can update directory times.
+    if (!S_ISDIR(b->st.st_mode)) {
+        if (a->st.st_size != b->st.st_size) filter |= SIZE;
+        if (changed_time(a->st.st_mtimespec, b->st.st_mtimespec)) filter |= LAST_WRITE;
+        if (changed_time(a->st.st_atimespec, b->st.st_atimespec)) filter |= LAST_ACCESS;
+    }
+    tell(w, MODIFIED, b, filter);
 }
 static int same_parent(const char *a, const char *b) {
     const char *pa = strrchr(a, '/'), *pb = strrchr(b, '/');
@@ -206,9 +237,9 @@ static void difference(Watch *w, Image *fresh) {
         if (!b) continue;
         a->used = b->used = 1;
         if ((a->st.st_mode & S_IFMT) != (b->st.st_mode & S_IFMT) || (!identity(a, b) && a->upper == b->upper)) {
-            tell(w, REMOVED, a); tell(w, ADDED, b);
+            tell_name(w, REMOVED, a); tell_name(w, ADDED, b);
         }
-        else if (!S_ISDIR(b->st.st_mode) && modified(a, b)) tell(w, MODIFIED, b);
+        else tell_modified(w, a, b);
     }
     // Match unambiguous renames in the same folder. Cross-folder moves are a
     // removal and an addition, as on Mast's macOS backend.
@@ -234,7 +265,8 @@ static void difference(Watch *w, Image *fresh) {
         for (size_t j = 0; j < old->count; j++) if (j != i && !old->all[j].used && identity(a, &old->all[j])) ambiguous = 1;
         if (ambiguous) continue;
         a->used = match->used = 1;
-        tell(w, OLD_NAME, a); tell(w, NEW_NAME, match);
+        tell_name(w, OLD_NAME, a); tell_name(w, NEW_NAME, match);
+        tell_modified(w, a, match);
         if (S_ISDIR(a->st.st_mode)) {
             for (size_t j = 0; j < old->count; j++) {
                 Entry *child = &old->all[j];
@@ -244,13 +276,13 @@ static void difference(Watch *w, Image *fresh) {
                 Entry *next = n >= 0 && n < (int)sizeof new_name ? (Entry *)named(fresh, new_name) : NULL;
                 if (next && !next->used && identity(child, next)) {
                     child->used = next->used = 1;
-                    if (!S_ISDIR(next->st.st_mode) && modified(child, next)) tell(w, MODIFIED, next);
+                    tell_modified(w, child, next);
                 }
             }
-        } else if (modified(a, match)) tell(w, MODIFIED, match);
+        }
     }
-    for (size_t i = 0; i < old->count; i++) if (!old->all[i].used) tell(w, REMOVED, &old->all[i]);
-    for (size_t i = 0; i < fresh->count; i++) if (!fresh->all[i].used) tell(w, ADDED, &fresh->all[i]);
+    for (size_t i = 0; i < old->count; i++) if (!old->all[i].used) tell_name(w, REMOVED, &old->all[i]);
+    for (size_t i = 0; i < fresh->count; i++) if (!fresh->all[i].used) tell_name(w, ADDED, &fresh->all[i]);
 }
 static void sample(Watch *w) {
     uint64_t at = now();

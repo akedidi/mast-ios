@@ -6,7 +6,7 @@ This is a host integration, not Windows API conformance or a release build.
 
 | Service | Implemented | Remaining acceptance work |
 | --- | --- | --- |
-| File changes | Bounded physical directory snapshots on the existing runtime watch thread; recursive/nonrecursive filters, inode renames, lower/upper copy-up and whiteouts; overflow/rescan signal; teardown with the guest. | Coalescing polling (200 ms) cannot provide a complete transient event history. Large directories (8,192-entry limit per layer) request rescan. Native fixture tests are not ReadDirectoryChangesW application tests. |
+| File changes | Bounded physical directory snapshots on the existing runtime watch thread, with recursive watches, separate metadata filters, inode renames, copy-up and whiteouts. Overflow requests a rescan and guest exit removes the watches. | Polling can miss transient changes. Large directories (8,192-entry limit per layer) request a rescan. Physical-device validation remains. |
 | Web views | WKWebView commands and real navigation/title/progress/history events; per-control nonpersistent website stores; offline script denial/content rules; file/HTML loads; close and cancellation. The original Windows WebBrowser fixture passes with unmodified imports on the simulator. | Multi-window occlusion/focus, remote resources, offline isolation and physical devices need validation. |
 | Printing | Existing BGRA page ABI to CoreGraphics PDF; output to file; real AirPrint sheet, success only from its completion result; explicit abort and cleanup. | Printer/device test, spool protocols and complete Windows print setup UI. Raw printing and configuring more than one requested copy return unsupported. |
 | Selectors | Native open/multiple-open/folder pickers; save via folder selection plus filename; bounded UTF-8 path results; security scopes released when the guest resets; guest/background cancellation. | Custom Windows controls are unsupported. Initial-folder/filter selection details, external-provider coordinated writes and actual file selection need validation. |
@@ -86,19 +86,15 @@ and fixed session initialization before the first window, a mismatched WebKit
 text allocator, HTML writes incorrectly generating navigation questions, and
 a one-second modal-presentation watchdog that expired during cold startup.
 
-**This does not establish unmodified executable compatibility.** The original
-compiler-generated import casing fails at GDI32.dll in this simulator runtime.
-The diagnostic run explicitly lowercases DLL module-name strings in our own
-compiled test fixtures; it never changes a third-party application or a system
-DLL. Its report records `lowercaseFixtureImports: true`. The unmodified-import
-run is preserved as a failure. This loader issue remains to be fixed and the
-same probes rerun unchanged before claiming full Windows acceptance.
+The original diagnostic run lowercased the fixture DLL import names to
+isolate a GDI32.dll lookup failure. Build 31 fixed the loading path.
+The service probes pass on the simulator with their original imports.
 
 Physical VoiceOver interaction, AirPrint output and user-driven document
 selection remain unvalidated. The diagnostic's native accessibility action
 and picker delegate cancellation are automated test actions.
 
-## Directory notifications on main
+## Directory notifications
 
 The Apple SDK build uses the bounded snapshot backend from the iOS component
 parity branch. It polls each watch at most once every 200 ms, with up to 64
@@ -106,4 +102,13 @@ watches per runtime copy and 8,192 entries per layer, visible snapshot and
 notification queue. It reports lost events on an overrun. Changes that begin
 and end between polls can be missed. Monotonic handles and cleanup after guest
 threads exit prevent a stale watch from surviving into the next session.
+The iOS backend checks file size, write and access times, birth time,
+ownership, and Windows-visible attributes according to the requested mask.
+Directory size and access/write times are omitted because traversal and child
+changes can update them. Security changes cover ownership. Windows ACL changes
+are outside the snapshot.
 Use `ios/dev/scripts/test_ios_file_changes.py` for the host and simulator probes.
+The Windows guest fixture `ios/dev/tests/windows_file_notifications.c` tests
+creation, content changes, rename, removal and rearming. It also checks that
+an attribute update signals the attribute watch and leaves the size watch
+pending until the file grows.

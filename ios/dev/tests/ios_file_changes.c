@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -123,6 +124,36 @@ static void subtree_and_filters(void) {
     assert(!mkdirat(upper, "another", 0700)); collect(dirs); assert(has(ADDED, "another"));
     write_file(upper, ".mast.private", "ignored"); collect(recursive); assert(!has(ADDED, ".mast.private"));
     puts("PASS recursion, shallow watches, filters, directory rename and private-file suppression");
+}
+static void metadata_filters(void) {
+    reset();
+    write_file(upper, "file", "a");
+    assert(!mkdirat(upper, "folder", 0700));
+    uint64_t attributes = watch(0, 4, 0), size = watch(0, 8, 0);
+    uint64_t writes = watch(0, 16, 0), access = watch(0, 32, 0);
+    assert(!fchmodat(upper, "file", 0400, 0));
+    collect(attributes); assert(count == 1 && has(MODIFIED, "file"));
+    collect(size); assert(!count);
+    collect(writes); assert(!count);
+    int folder = openat(upper, "folder", O_RDONLY | O_DIRECTORY);
+    uint32_t extra = 4;
+    assert(folder >= 0 && !fsetxattr(folder, "mast.attributes", &extra, sizeof extra, 0, 0));
+    assert(!fchflags(folder, UF_NODUMP) && !close(folder));
+    collect(attributes); assert(count == 1 && has(MODIFIED, "folder"));
+    extra = 0x2000;
+    folder = openat(upper, "folder", O_RDONLY | O_DIRECTORY);
+    assert(folder >= 0 && !fsetxattr(folder, "mast.attributes", &extra, sizeof extra, 0, 0) && !close(folder));
+    collect(attributes); assert(count == 1 && has(MODIFIED, "folder"));
+    assert(!fchmodat(upper, "file", 0600, 0));
+    write_file(upper, "file", "larger");
+    collect(size); assert(count == 1 && has(MODIFIED, "file"));
+    collect(writes); assert(count == 1 && has(MODIFIED, "file"));
+    collect(access);
+    assert(!utimensat(upper, "file", (struct timespec[]){{1000000000, 0}, {0, UTIME_OMIT}}, 0));
+    collect(access); assert(count == 1 && has(MODIFIED, "file"));
+    collect(writes); assert(!count);
+    collect(size); assert(!count);
+    puts("PASS independent attribute, size, write and access masks and Mast extended directory attributes");
 }
 static void overlay(void) {
     reset();
@@ -243,7 +274,7 @@ static void limits(void) {
 }
 int main(void) {
     alarm(30);
-    basic(); subtree_and_filters(); overlay(); symlinks(); protocol_and_loss(); waiting_and_cleanup(); limits();
+    basic(); subtree_and_filters(); metadata_filters(); overlay(); symlinks(); protocol_and_loss(); waiting_and_cleanup(); limits();
     reset();
     char last[PATH_MAX]; strcpy(last, base);
     mast_ios_forget_changes(); close(upper); close(lower);
