@@ -113,6 +113,7 @@ pub fn read_file<S: Sys>(s: &S, o: u64, place: u64, room: u64, got: u64, overlap
         // ERROR_SEM_TIMEOUT
         if limit != FOREVER && s.ticks() - start >= 10000 * limit { s.want32(got, 0)?; return fail(s, 121); }
         s.readable(peek(peek(o + P_SERVER) + R_SOCKET), LOOK);
+        if named_pipe::to_end(s, o) { return refuse(s, CANCELLED); }
     }
     let message = peek(m + M_FIRST);
     let size = peek(message + 8);

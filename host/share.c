@@ -12,6 +12,7 @@
 #include <signal.h>
 #include <stdint.h>
 #include <time.h>
+#include "lock.h"
 
 // 1: sleeps until the 32 bits at a aren't b any more, or c milliseconds; 0 for no limit.
 // 2: wakes who sleeps at a.
@@ -71,6 +72,10 @@ uint64_t mast_wake(uint64_t at) {
     if (mast_waking < MOST) woken[mast_waking++] = at; else wake(at);
     return 0;
 }
+// The next of those who wait for the lock itself, see host/lock.c. Its lowest bit tells it from the 32 bits that a thread sleeps on.
+void mast_wake_next(uint64_t place) {
+    if (mast_waking < MOST) woken[mast_waking++] = place | 1; else mast_lock_pass(place);
+}
 // Whom the holder of the lock woke, to `to`, and how many.
 uint32_t mast_woken(uint64_t *to) {
     uint32_t n = mast_waking;
@@ -81,7 +86,7 @@ uint32_t mast_woken(uint64_t *to) {
 // A thread that ended meanwhile has given its memory back, and nobody is woken there.
 void mast_wake_these(const uint64_t *these, uint32_t n) {
     int before = errno;
-    for (uint32_t i = 0; i < n; i++) wake(these[i]);
+    for (uint32_t i = 0; i < n; i++) if (these[i] & 1) mast_lock_pass(these[i] & ~1ull); else wake(these[i]);
     errno = before;
 }
 void mast_unlock_waking(void) {
@@ -109,4 +114,17 @@ uint64_t mast_sleep_on(uint64_t at, uint64_t end) {
         os_sync_wait_on_address_with_timeout((void *)at, 0, 4, OS_SYNC_WAIT_ON_ADDRESS_NONE, OS_CLOCK_MACH_ABSOLUTE_TIME, (left - slack) * 100);
     }
     return 0;
+}
+
+// The count of changes that lets threads read a table without a lock, see `query` in runtime/src/vm.rt: it is odd while somebody changes
+// something. Who reads begins with mast_seen and has read what belongs together if mast_still says so at the end.
+uint64_t mast_count_change(uint64_t *word) {
+    __atomic_store_n(word, *word + 1, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    return 0;
+}
+uint64_t mast_seen(const uint64_t *word) { return __atomic_load_n(word, __ATOMIC_ACQUIRE); }
+uint64_t mast_still(const uint64_t *word, uint64_t before) {
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    return __atomic_load_n(word, __ATOMIC_RELAXED) == before;
 }

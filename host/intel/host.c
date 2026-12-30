@@ -33,7 +33,8 @@ extern uint32_t mast_waking;
 extern void mast_unlock_waking(void);
 
 void mast_runtime_lock(void) {
-    if (*(volatile uint32_t *)&runtime.lock || *(volatile uint64_t *)&runtime.sleepers & 0xFFF || !os_unfair_lock_trylock(&runtime.lock)) mast_lock_wait(&runtime);
+    if (*(volatile uint32_t *)&runtime.lock || *(volatile uint16_t *)&runtime.wanted || *(volatile uint16_t *)&runtime.asked || !os_unfair_lock_trylock(&runtime.lock)) mast_lock_wait(&runtime);
+    else runtime.taken++;
 }
 void mast_plain_unlock(void) { os_unfair_lock_unlock(&runtime.lock); }
 void mast_runtime_unlock(void) { if (mast_waking) mast_unlock_waking(); else mast_plain_unlock(); }

@@ -16,6 +16,17 @@ public enum Files {
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &folder) && !folder.boolValue
     }
 
+    /// The folder of a program if macOS's privacy settings keep it from this app, which EPERM says. EACCES is of the file's own permissions.
+    public static func refused(_ program: URL) -> URL? {
+        let folder = program.deletingLastPathComponent()
+        for one in [folder, program] {
+            let file = open(one.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+            if file < 0, errno == EPERM { return folder }
+            if file >= 0 { close(file) }
+        }
+        return nil
+    }
+
     /// The names in a folder, without hidden ones; none if it can't be read.
     public static func names(in folder: URL) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()

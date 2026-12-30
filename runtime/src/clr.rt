@@ -270,7 +270,7 @@ fn connect<S: Sys>(s: &S, m: u64, assembly: u64) -> Answer {
 pub fn _CorExeMain<S: Sys>(s: &S) -> Answer {
     if !library(s)? { return crate::process::exit(s, NO_RUNTIME); }
     let p = s.p(PARAMETERS);
-    let (list, n) = crate::crt::split(s, Wide { at: peek(p + 0x78), count: peek16(p + 0x70) / 2 });
+    let (list, n) = crate::crt::split(s, Wide { at: peek(p + 0x78), count: peek16(p + 0x70) / 2 }, false);
     let word = if s.narrow() { 4u64 } else { 8 };
     let argv = room(s, word * (n + 3));
     if argv == 0 { return crate::process::exit(s, NO_RUNTIME); }

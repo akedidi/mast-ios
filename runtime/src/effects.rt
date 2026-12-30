@@ -67,6 +67,9 @@ pub trait GuestMem: Place {
     /// The same where a null pointer means that the caller doesn't want it.
     fn want32(&self, at: u64, value: u64) -> Result<(), Fault> { if at != 0 { self.w32(at, value) } else { Ok(()) } }
     fn want64(&self, at: u64, value: u64) -> Result<(), Fault> { if at != 0 { self.w64(at, value) } else { Ok(()) } }
+    /// Whether such a result can be written, before anything is done: a handler of the program's may put the memory there and go on, and then
+    /// the whole call is made again, see `dispatch::finish`.
+    fn will_want(&self, at: u64, size: u64) -> Result<(), Fault> { if at != 0 { self.span(at, size, WRITE)?; } Ok(()) }
 
     fn give(&self, to: u64, from: u64, size: u64) -> Result<(), Fault> {
         if size != 0 { copy(self.span(to, size, WRITE)?, from, size); }
@@ -122,7 +125,7 @@ pub trait Vm: Place {
     /// Takes them back, with what they hold.
     fn decommit(&self, at: u64, size: u64);
     /// Gives back what pages hold that the program may read and write. They are zero, and usable as before, at every moment.
-    fn renew(&self, at: u64, size: u64);
+    fn renew(&self, at: u64, size: u64) -> bool;
     /// A byte at `to` for each of these pages: 0 if nobody used it since the program got it, so that it is still zero.
     fn touched(&self, at: u64, size: u64, to: u64);
     /// Drops what the translator made of code in these pages, which are about to change.
@@ -135,6 +138,17 @@ pub trait Vm: Place {
     /// The program may do with these pages what the table's byte says from now on. In an ARM64 program, whose code nothing
     /// translates, the Mac's protection is what it meets.
     fn guard(&self, at: u64, size: u64, value: u64);
+    /// The table changed for these pages, and the Mac allows what it says already.
+    fn table_changed(&self, at: u64, size: u64);
+    /// The lock of the regions, see `vm::enter`, and a moment for who holds one of them.
+    fn memory_lock(&self, at: u64);
+    fn memory_unlock(&self, at: u64);
+    fn pause(&self);
+    /// The word that counts changes. `count_change` when one begins and when it ends. Who looks without a lock takes `seen` before, and what
+    /// it saw belongs together if the word is `still` the same after.
+    fn count_change(&self, word: u64);
+    fn seen(&self, word: u64) -> u64;
+    fn still(&self, word: u64, before: u64) -> bool;
     /// Makes pages ones that the processor runs as they are, once they were looked through.
     fn make_code(&self, at: u64, size: u64) -> bool;
     /// The maps of pages with ARM64EC code, so many of them, or 0 if this build or this process can't run any.
@@ -143,6 +157,8 @@ pub trait Vm: Place {
     fn ec_helper(&self, which: u64) -> u64;
     /// Writes the thunk for functions without one, and gives where calls return to in it.
     fn ec_thunk(&self, at: u64) -> u64;
+    /// One of Mast's own DLLs is there, some of whose functions such code can call without a crossing, see host/ec-quick.h.
+    fn ec_library(&self, base: u64);
     /// Makes pages ones of such code, and ones that can be written again.
     fn ec_code(&self, at: u64, size: u64) -> bool;
     fn ec_data(&self, at: u64, size: u64) -> bool;
@@ -200,6 +216,8 @@ pub trait Fs: Place {
     /// Opens a folder of the Mac's by its full path, which only a grant of the user's names, see `grants`.
     fn open_granted(&self, path: u64, flags: u64) -> Done;
     fn close(&self, file: u64);
+    /// Closes one of the host's three streams: its number leads nowhere from then on, so that no file gets it.
+    fn close_stream(&self, stream: u64);
     fn read(&self, file: u64, to: u64, size: u64, offset: Option<u64>) -> Done;
     fn write(&self, file: u64, from: u64, size: u64, offset: Option<u64>) -> Done;
     /// `write` at a place and `flush` for what takes long: other threads run meanwhile, so who calls keeps the file open.
@@ -441,6 +459,9 @@ pub trait Children: Place {
     fn readable(&self, file: u64, units: u64) -> bool;
     /// The same without a limit until either of two has.
     fn either_readable(&self, one: u64, other: u64);
+    /// Waits until a local socket takes a write of so many bytes, as the Mac's own waiting write does, or until another stream has something
+    /// to read, or for a second. Only with another stream can news of too little room make it longer.
+    fn room_for(&self, file: u64, size: u64, other: u64);
     /// The folder that the processes of this container share: one of the user's temporary folder, by a hash of
     /// the container's path, short enough for the names of sockets.
     fn session(&self) -> Done;

@@ -1020,6 +1020,152 @@ static int child(char **argv) {
     return 1;
 }
 
+// A thread that waits for a socket ends its call when another one closes the socket, and ends itself when it is told to.
+enum { IN_RECV, IN_ACCEPT, IN_SELECT, IN_POLL, IN_BOTH, IN_WAYS };
+struct stay { SOCKET s, other; int how; volatile LONG begun; int result, error; };
+static DWORD WINAPI stays(void *p) {
+    struct stay *w = p;
+    char b[8];
+    fd_set set;
+    WSAPOLLFD f = { .fd = w->s, .events = POLLRDNORM };
+    FD_ZERO(&set);
+    FD_SET(w->s, &set);
+    // Together with one that stays open.
+    if (w->how == IN_BOTH) FD_SET(w->other, &set);
+    w->begun = 1;
+    w->result = w->how == IN_RECV ? recv(w->s, b, sizeof b, 0) : w->how == IN_ACCEPT ? (int)accept(w->s, NULL, NULL) : w->how == IN_POLL ? WSAPoll(&f, 1, -1) : select(0, &set, NULL, NULL, NULL);
+    w->error = WSAGetLastError();
+    return 3;
+}
+static volatile LONG over;
+// Takes the numbers of descriptors that are free again at once.
+static DWORD WINAPI opens(void *p) {
+    LONG n = 0;
+    (void)p;
+    while (!over) { SOCKET a = socket(AF_INET, SOCK_DGRAM, 0), b = socket(AF_INET, SOCK_STREAM, 0); if (a == INVALID_SOCKET || b == INVALID_SOCKET || closesocket(b) || closesocket(a)) n++; }
+    return n;
+}
+static int sent_on(SOCKET a, SOCKET b) { char c = 0; return send(a, "x", 1, 0) == 1 && recv(b, &c, 1, 0) == 1 && c == 'x'; }
+static void woken(void) {
+    over = 0;
+    HANDLE busy = CreateThread(NULL, 0, opens, NULL, 0, NULL);
+    SOCKET kept, far_kept, a, b;
+    DWORD code, was, slowest = 0;
+    CHECK(pair(AF_INET, &kept, &far_kept));
+    for (int i = 0; i < 40 * IN_WAYS * 2; i++) {
+        struct stay w[3];
+        HANDLE t[3];
+        struct sockaddr_storage where;
+        int size = sizeof where, how = i % IN_WAYS, ends = i / IN_WAYS % 2;
+        if (how == IN_ACCEPT) { a = listener(AF_INET, &where, &size); b = INVALID_SOCKET; CHECK(a != INVALID_SOCKET); } else CHECK(pair(AF_INET, &a, &b));
+        for (int k = 0; k < 3; k++) { w[k] = (struct stay){ .s = a, .other = kept, .how = how }; t[k] = CreateThread(NULL, 0, stays, &w[k], 0, NULL); while (!w[k].begun) SwitchToThread(); }
+        if (i % 3 == 0) Sleep(3);
+        if (ends) for (int k = 0; k < 3; k++) CHECK(TerminateThread(t[k], 9));
+        was = GetTickCount();
+        CHECK(closesocket(a) == 0);
+        was = GetTickCount() - was;
+        if (was > slowest) slowest = was;
+        CHECK(WaitForMultipleObjects(3, t, TRUE, 8000) == WAIT_OBJECT_0);
+        for (int k = 0; k < 3; k++) { CHECK(GetExitCodeThread(t[k], &code) && (ends || (code == 3 && (w[k].result != 0 || w[k].how != IN_RECV)))); CloseHandle(t[k]); }
+        // Its port is free, and the other sockets are what they were.
+        if (how == IN_ACCEPT) {
+            SOCKET again = socket(AF_INET, SOCK_STREAM, 0);
+            int yes = 1;
+            setsockopt(again, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&yes, sizeof yes);
+            CHECK(bind(again, (struct sockaddr *)&where, size) == 0 && listen(again, 1) == 0 && closesocket(again) == 0);
+        } else CHECK(closesocket(b) == 0);
+        CHECK(sent_on(kept, far_kept) && sent_on(far_kept, kept));
+    }
+    // One that is ended while it waits leaves the socket to the others.
+    CHECK(pair(AF_INET, &a, &b));
+    for (int how = 0; how < IN_WAYS; how++) {
+        if (how == IN_ACCEPT) continue;
+        struct stay w = { .s = a, .other = kept, .how = how };
+        HANDLE t = CreateThread(NULL, 0, stays, &w, 0, NULL);
+        Sleep(20);
+        CHECK(TerminateThread(t, 9) && WaitForSingleObject(t, 8000) == WAIT_OBJECT_0 && GetExitCodeThread(t, &code) && code == 9);
+        CloseHandle(t);
+        CHECK(sent_on(b, a));
+    }
+    closesocket(a);
+    closesocket(b);
+    closesocket(kept);
+    closesocket(far_kept);
+    over = 1;
+    CHECK(WaitForSingleObject(busy, 8000) == WAIT_OBJECT_0 && GetExitCodeThread(busy, &code) && code == 0);
+    CloseHandle(busy);
+    CHECK(slowest < 2000);
+}
+
+// A socket that was refused may connect again, blocking or not, with its options and the port that it was bound to.
+static void again(void) {
+    for (int slow = 0; slow < 2; slow++) {
+        struct sockaddr_storage where, mine;
+        int size = sizeof where, n = sizeof mine, yes = 1, value = 0, room = sizeof value;
+        u_long now = 1;
+        SOCKET l = listener(AF_INET, &where, &size), s = socket(AF_INET, SOCK_STREAM, 0), got;
+        closesocket(l);
+        struct sockaddr_in any = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+        CHECK(bind(s, (struct sockaddr *)&any, sizeof any) == 0 && getsockname(s, (struct sockaddr *)&mine, &n) == 0);
+        CHECK(setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char *)&yes, sizeof yes) == 0);
+        if (slow) ioctlsocket(s, FIONBIO, &now);
+        for (int i = 0; i < 3; i++) {
+            int r = connect(s, (struct sockaddr *)&where, size), e = WSAGetLastError();
+            CHECK(r == SOCKET_ERROR && e == (slow ? WSAEWOULDBLOCK : WSAECONNREFUSED));
+            if (slow) {
+                fd_set bad;
+                struct timeval most = { 5, 0 };
+                FD_ZERO(&bad);
+                FD_SET(s, &bad);
+                CHECK(select(0, NULL, NULL, &bad, &most) == 1);
+                CHECK(getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&value, &room) == 0 && value == WSAECONNREFUSED);
+            }
+        }
+        l = socket(AF_INET, SOCK_STREAM, 0);
+        CHECK(bind(l, (struct sockaddr *)&where, size) == 0 && listen(l, 1) == 0);
+        int r = connect(s, (struct sockaddr *)&where, size);
+        CHECK(slow ? r == SOCKET_ERROR && WSAGetLastError() == WSAEWOULDBLOCK : r == 0);
+        struct sockaddr_in from;
+        n = sizeof from;
+        got = accept(l, (struct sockaddr *)&from, &n);
+        CHECK(got != INVALID_SOCKET && from.sin_port == ((struct sockaddr_in *)&mine)->sin_port);
+        value = 0;
+        CHECK(getsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char *)&value, &room) == 0 && value);
+        if (slow) { fd_set good; struct timeval most = { 5, 0 }; FD_ZERO(&good); FD_SET(s, &good); CHECK(select(0, NULL, &good, NULL, &most) == 1); now = 0; ioctlsocket(s, FIONBIO, &now); }
+        CHECK(sent_on(s, got) && sent_on(got, s));
+        closesocket(s);
+        closesocket(got);
+        closesocket(l);
+    }
+}
+
+// More buffers than the Mac takes in one call, and a datagram of nothing.
+static void buffers(void) {
+    enum { MANY = 3000 };
+    static char out[MANY * 3], in[MANY * 3];
+    static WSABUF b[MANY];
+    SOCKET a, c;
+    DWORD n = 0, sum = 0, flags = 0;
+    CHECK(pair(AF_INET, &a, &c));
+    for (int i = 0; i < MANY * 3; i++) out[i] = (char)(i * 5 + i / 256);
+    for (int i = 0; i < MANY; i++) b[i] = (WSABUF){ 3, out + 3 * i };
+    CHECK(WSASend(a, b, MANY, &n, 0, NULL, NULL) == 0 && n == sizeof out);
+    for (int i = 0; i < MANY; i++) b[i].buf = in + 3 * i;
+    CHECK(WSARecv(c, b, MANY, &n, &flags, NULL, NULL) == 0 && n);
+    for (sum = n; sum < sizeof in; sum += n) { n = recv(c, in + sum, sizeof in - sum, 0); CHECK((int)n > 0); }
+    CHECK(!memcmp(in, out, sizeof in));
+    closesocket(a);
+    closesocket(c);
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    int size = sizeof to;
+    a = socket(AF_INET, SOCK_DGRAM, 0);
+    CHECK(bind(a, (struct sockaddr *)&to, size) == 0 && getsockname(a, (struct sockaddr *)&to, &size) == 0);
+    WSABUF none = { 0, NULL };
+    CHECK(WSASendTo(a, &none, 1, &n, 0, (struct sockaddr *)&to, size, NULL, NULL) == 0 && n == 0);
+    CHECK(recv(a, in, sizeof in, 0) == 0);
+    closesocket(a);
+}
+
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     if (argc > 2 && !strcmp(argv[1], "child")) return child(argv);
@@ -1034,7 +1180,7 @@ int main(int argc, char **argv) {
     struct { const char *name; void (*run)(void); } checks[] = {
         {"streams", streams}, {"ipv6", ipv6}, {"nonblocking", nonblocking}, {"datagrams", datagrams}, {"closing", closing},
         {"sharing", sharing}, {"options", options}, {"overlapped", overlapped_port}, {"routines", routines_and_events},
-        {"extensions", extensions}, {"messages", messages}, {"files", files}, {"names", names}, {"lookups", lookups}, {"children", children}, {"news", news}, {"adapters", adapters},
+        {"extensions", extensions}, {"messages", messages}, {"files", files}, {"names", names}, {"lookups", lookups}, {"children", children}, {"woken", woken}, {"again", again}, {"buffers", buffers}, {"news", news}, {"adapters", adapters},
     };
     for (unsigned i = 0; i < sizeof checks / sizeof *checks; i++) {
         if (argc > 1 ? strcmp(argv[1], checks[i].name) : checks[i].run == news || checks[i].run == adapters) continue;

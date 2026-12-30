@@ -1,0 +1,45 @@
+# httpapi.dll: the HTTP Server API. The process itself listens, see runtime/src/httpapi.rt.
+dll httpapi.dll 0x196800000
+
+module httpapi http
+HttpAddFragmentToCache u32(handle,wstr,ptr,ptr,ptr) partial
+HttpAddUrl u32(handle,wstr,ptr) partial
+HttpAddUrlToUrlGroup u32(u64,wstr,u64,u32) partial
+HttpCancelHttpRequest u32(handle,u64,ptr) implemented
+HttpCloseRequestQueue u32(handle) implemented
+HttpCloseServerSession u32(u64) implemented
+HttpCloseUrlGroup u32(u64) implemented
+HttpCreateHttpHandle u32(ptr,u32) implemented
+HttpCreateRequestQueue u32(u32,wstr,ptr,u32,ptr) partial
+HttpCreateServerSession u32(u32,ptr,u32) implemented
+HttpCreateUrlGroup u32(u64,ptr,u32) implemented
+HttpDeclarePush u32(handle,u64,u32,wstr,str,ptr) implemented
+HttpDeleteServiceConfiguration u32(handle,u32,ptr,u32,ptr) partial
+HttpFindUrlGroupId u32(wstr,handle,ptr) implemented
+HttpFlushResponseCache u32(handle,wstr,u32,ptr) implemented
+HttpInitialize u32(u32,u32,ptr) implemented
+HttpIsFeatureSupported bool(u32) implemented
+HttpPrepareUrl u32(ptr,u32,wstr,ptr) partial
+HttpQueryRequestQueueProperty u32(handle,u32,ptr,u32,u32,ptr,ptr) implemented
+HttpQueryServerSessionProperty u32(u64,u32,ptr,u32,ptr) implemented
+HttpQueryServiceConfiguration u32(handle,u32,ptr,u32,ptr,u32,ptr,ptr) partial
+HttpQueryUrlGroupProperty u32(u64,u32,ptr,u32,ptr) implemented
+HttpReadFragmentFromCache u32(handle,wstr,ptr,ptr,u32,ptr,ptr) implemented
+HttpReceiveClientCertificate u32(handle,u64,u32,ptr,u32,ptr,ptr) implemented
+HttpReceiveHttpRequest u32(handle,u64,u32,ptr,u32,ptr,ptr) implemented
+HttpReceiveRequestEntityBody u32(handle,u64,u32,ptr,u32,ptr,ptr) implemented
+HttpRemoveUrl u32(handle,wstr) implemented
+HttpRemoveUrlFromUrlGroup u32(u64,wstr,u32) implemented
+HttpSendHttpResponse u32(handle,u64,u32,ptr,ptr,ptr,ptr,u32,ptr,ptr) partial
+HttpSendResponseEntityBody u32(handle,u64,u32,u16,ptr,ptr,ptr,u32,ptr,ptr) partial
+HttpSetRequestProperty u32(handle,u64,u32,ptr,u32,ptr) implemented
+HttpSetRequestQueueProperty u32(handle,u32,ptr,u32,u32,ptr) implemented
+HttpSetServerSessionProperty u32(u64,u32,ptr,u32) partial
+HttpSetServiceConfiguration u32(handle,u32,ptr,u32,ptr) partial
+HttpSetUrlGroupProperty u32(u64,u32,ptr,u32) partial
+HttpShutdownRequestQueue u32(handle) implemented
+HttpTerminate u32(u32,ptr) implemented
+HttpUpdateServiceConfiguration u32(handle,u32,ptr,u32,ptr) stub 50 0
+HttpWaitForDemandStart u32(handle,ptr) implemented
+HttpWaitForDisconnect u32(handle,u64,ptr) implemented
+HttpWaitForDisconnectEx u32(handle,u64,u32,ptr) implemented

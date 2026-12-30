@@ -193,6 +193,36 @@ fn enumerate<S: Sys>(s: &S, h: u64, name: Wide, charset: u64, proc: u64, lp: u64
     s.set_t(crate::own::SCRATCH, mark);
     Ok(last)
 }
+/// All families, for mlang: a name of 32 units each, and of its first face whether all characters are as wide, whether it is one of
+/// symbols, and its FONTSIGNATURE.
+pub const FAMILY_FIXED: u64 = 64;
+pub const FAMILY_SYMBOL: u64 = 72;
+pub const FAMILY_SIGNATURE: u64 = 80;
+pub const FAMILY_SIZE: u64 = 104;
+pub fn families<S: Sys>(s: &S) -> (u64, u64) {
+    let need = s.gdi(G_FAMILIES, 0, 0, 0, 0, 0, 0) + 256;
+    let list = scratch(s, 2 * need);
+    fill(list, 0, 2 * need);
+    let units = least(s.gdi(G_FAMILIES, list, need, 0, 0, 0, 0), need);
+    let mut count = 0u64;
+    for i in 0..units { if peek16(list + 2 * i) == 0 { count += 1; } }
+    let all = scratch(s, FAMILY_SIZE * (count + 1));
+    fill(all, 0, FAMILY_SIZE * (count + 1));
+    let f = scratch(s, FACE_SIZE);
+    let (mut at, mut n) = (0u64, 0u64);
+    while at < units && n < count {
+        let family = name_at(list + 2 * at, units - at);
+        at += family.count + 1;
+        if family.count == 0 || family.count > 31 || s.gdi(G_FACES, family.at, family.count, f, 1, 0, 0) == 0 { continue; }
+        let to = all + FAMILY_SIZE * n;
+        copy(to, family.at, 2 * family.count);
+        poke(to + FAMILY_FIXED, if peek(f + 64) == 1 { 1 } else { 0 });
+        poke(to + FAMILY_SYMBOL, peek(f + 72));
+        copy(to + FAMILY_SIGNATURE, f + 104, 24);
+        n += 1;
+    }
+    (all, n)
+}
 /// EnumFontFamiliesEx: the LOGFONT's name and character set say which.
 pub fn EnumFontFamiliesExW<S: Sys>(s: &S, h: u64, want: u64, proc: u64, lp: u64, _flags: u64) -> Answer {
     if want == 0 { return fail(s, 87); }

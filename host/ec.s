@@ -31,6 +31,9 @@ _mast_ec_run:
     mov x29, sp
     stp x19, x20, [sp, #16]
     mov x19, x0
+    // What Mast did since the thread stopped may have left marks of its own in FPSR.
+    mov x9, #EC_UNSURE
+    str x9, [x19, #E_HAS]
     ldr x9, [x19, #E_READY]
     cbnz x9, 1f
     bl _mast_ec_ready
@@ -38,7 +41,11 @@ _mast_ec_run:
 Lnext:
     mov x0, x19
     bl _mast_ec_next
-    cbnz x0, Lout
+    cbz x0, Lenter
+    cmp x0, #EC_CROSSED
+    b.ne Lout
+Lenter:
+    mov x20, x0
     // Each time: translated code may have called the API since, and that a function of the program's, whose run set its own.
     mov x9, sp
     str x9, [x19, #E_HOST]
@@ -56,10 +63,26 @@ _mast_ec_enters:
     ldr x9, [x19, #THREAD_ARM_HOW]
     cmp x9, #EC_WHOLE
     b.eq Lwhole
+    // Reading and above all writing these takes the processor longer than all of the rest, and nearly always they have what they should.
+    // The marks may be more than the program's own after a call: Arm's convention says that no call keeps them.
     add x9, x19, #(E_FPCR & ~0xFFF)
     ldp x10, x11, [x9, #(E_FPCR & 0xFFF)]
+    mrs x12, fpcr
+    cmp x12, x10
+    b.eq 1f
     msr fpcr, x10
-    msr fpsr, x11
+1:  ldr x12, [x19, #E_HAS]
+    cmp x12, x11
+    b.eq 2f
+    cmn x12, #1
+    b.ne 1f
+    mrs x12, fpsr
+    mov x13, #EC_MARKS
+    and x12, x12, x13
+    cmp x12, x11
+    b.eq 2f
+1:  msr fpsr, x11
+2:
     ldp q0, q1, [x19, #(XMM0 + 32 * 0)]
     ldp q2, q3, [x19, #(XMM0 + 32 * 1)]
     ldp q4, q5, [x19, #(XMM0 + 32 * 2)]
@@ -86,8 +109,13 @@ _mast_ec_enters:
     ldp x25, x26, [x19, #0x30]
     ldr x16, [x19, #RIP]
     ldp x21, x22, [x19, #0x70]
+    // The processor foretells where a `ret` goes by the calls before it. A thunk's `blr` was one, and all of Mast's own since then came
+    // back: so what goes on behind it goes there by a `ret`, or that of the thunk and each further out are foretold wrongly.
+    mov x17, x20
     ldp x19, x20, [x19, #0x60]
-    br x16
+    cbz x17, 1f
+    ret x16
+1:  br x16
 
     // All registers at once, which only the return from a signal can do: the handler fills them in.
 Lwhole:
@@ -104,7 +132,7 @@ _mast_ec_helpers:
 // __os_arm64x_check_icall and __os_arm64x_check_icall_cfg: x11 is a function's address, and x10 a thunk that calls an x86-64
 // one of its kind. An ARM64EC function stays in x11. Else x9 gets the address, and x11 the thunk. No register that an argument may
 // be in changes. __os_arm64x_check_call has an ARM64EC function in x9 and what stands for it in x86-64 code in x11: as long as
-// nobody has changed the latter, it leads to the former.
+// nobody has changed the latter, it leads to the former. For an export of Mast's with an ARM64 version x11 gets that, see ec-quick.h.
 .globl _mast_ec_check
 _mast_ec_check:
     adrp x16, _mast_ec_map@PAGE
@@ -117,11 +145,33 @@ _mast_ec_check:
     lsr w17, w17, w9
     tbz w17, #0, 1f
     ret
-    // The x86-64 stand-in that a linker makes for an ARM64EC function that others find by its name:
-    // mov rax, rsp; mov [rax+20h], rbx; push rbp; pop rbp; jmp. Nobody may have changed it. A page that isn't there is no such.
+    // Is it such an export? The table has its address, the 8 bytes that it begins with as long as no hook is there, and its ARM64 version. The
+    // place follows from the address, and is the next one for as long as another export has it, see mast_ec_library in ec.c.
+1:  adrp x17, _mast_ec_quick@PAGE
+    ldr x17, [x17, _mast_ec_quick@PAGEOFF]
+    eor x9, x11, x11, lsr #EC_QUICK_BITS
+    and x9, x9, #(((1 << EC_QUICK_BITS) - 1) << 5)
+    add x17, x17, x9
+    // x9 becomes 0 for its place. That goes into the next address, so that the rest is read after it: mast_ec_library writes it last.
+2:  ldr x9, [x17]
+    cmp x9, x11
+    b.ne 3f
+    sub x9, x9, x11
+    add x17, x17, x9
 .globl _mast_ec_looks
 _mast_ec_looks:
-1:  ldr x17, [x11]
+    ldr x9, [x11]
+    ldp x16, x17, [x17, #8]
+    cmp x9, x16
+    b.ne Lplain
+    mov x9, x11
+    mov x11, x17
+    ret
+3:  add x17, x17, #32
+    cbnz x9, 2b
+    // The x86-64 stand-in that a linker makes for an ARM64EC function that others find by its name:
+    // mov rax, rsp; mov [rax+20h], rbx; push rbp; pop rbp; jmp. Nobody may have changed it. A page that isn't there is no such.
+    ldr x17, [x11]
     movz x9, #0x8B48
     movk x9, #0x48C4, lsl #16
     movk x9, #0x5889, lsl #32
@@ -210,6 +260,19 @@ _mast_ec_again:
     mov x0, #STOP_SAFEPOINT
     b _mast_ec_left
 
+// Out of the program's code: the host's stack, its way to round, and x18 as the Mac has it. The thread is in x19.
+.macro out
+    str xzr, [x19, #E_RUNS]
+    ldr x9, [x19, #E_HOST]
+    mov sp, x9
+    mov x29, sp
+    mrs x9, fpcr
+    cbz x9, 9f
+    msr fpcr, xzr
+9:  mov w0, #0
+    bl _os_set_custom_x18_abi_enabled
+.endm
+
 // The registers that both conventions know, to the records in x16. It changes x17.
 .macro spill
     stp x0, x1, [x16, #RCX]
@@ -248,8 +311,14 @@ _mast_ec_call:
     mov x9, #EC_CALLS
     str x9, [x16, #THREAD_ARM_HOW]
     mov x19, x16
-    mov x0, #0
-    b _mast_ec_left
+    out
+    // What Mast can do at once for such a call, it does here: see mast_ec_crosses.
+    mov x0, x19
+    bl _mast_ec_crosses
+    cbz x0, Lnext
+    cmp x0, #EC_CROSSED
+    b.eq Lenter
+    b Lout
 
 // __os_arm64x_dispatch_ret: a thunk is done with a call from x86-64 code, which goes on at x30.
 .globl _mast_ec_return
@@ -264,24 +333,38 @@ _mast_ec_return:
 // Out of the program's code, with the stop in x0, or 0 if it goes on in other code, and the thread in x19.
 .globl _mast_ec_left
 _mast_ec_left:
-    str xzr, [x19, #E_RUNS]
-    ldr x9, [x19, #E_HOST]
-    mov sp, x9
-    mov x29, sp
-    msr fpcr, xzr
     mov x20, x0
-    mov w0, #0
-    bl _os_set_custom_x18_abi_enabled
+    out
     mov x0, x19
     bl _mast_ec_took
     cbz x20, Lnext
     mov x0, x20
 Lout:
+    // No `ret`, as mast_run_guest doesn't come here by a `bl`: the program's own calls are what is next to come back, see above.
     ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #32
-    ret
+    br x30
 .globl _mast_ec_end
 _mast_ec_end:
+
+// uint64_t mast_ec_real(thread, function): a function of the Mac's library that takes real numbers alone, in the program's way to
+// round. It gives the bits of d0.
+.globl _mast_ec_real
+_mast_ec_real:
+    stp x29, x30, [sp, #-48]!
+    mov x29, sp
+    stp x19, x21, [sp, #16]
+    str x24, [sp, #32]
+    mov x19, x0
+    mov x21, x1
+    ldr d0, [x19, #XMM0]
+    ldr d1, [x19, #(XMM0 + 16)]
+    bl _mast_call_host
+    fmov x0, d0
+    ldr x24, [sp, #32]
+    ldp x19, x21, [sp, #16]
+    ldp x29, x30, [sp], #48
+    ret
 
 // Native code called such a function by its own address, so it runs as native code does, without a TEB. What it calls comes here from
 // the handler of the fault that mast_ec_call made, with everything as at that call: the arguments past the fourth are where x86-64

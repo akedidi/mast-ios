@@ -21,6 +21,8 @@ if grep -nE 'impl Fn(Mut|Once)?\(.*&|: Fn(Mut|Once)?\([^)]*&' *.rt; then echo "R
 # Of pairs with such slices it takes those with a value that isn't constant.
 if grep -nE '&\[[A-Z_]+\[|in \[b"[^]]*as &\[u8\]|in \[\(b"[^"]*" as &\[u8\], [0-9]' *.rt; then echo "Rattle doesn't compile these lists"; bad=1; fi
 # Nor a pointer made into a u64 in one step. By way of usize it does.
-if grep -nE 'as_(mut_)?ptr\(\) as u64' *.rt; then echo "Rattle doesn't compile these casts: as usize as u64"; bad=1; fi
+if grep -nE 'as_(mut_)?ptr\(\) as u64|as \*(const|mut) (\[[^]]*\]|[A-Za-z0-9_:]+) as u64' *.rt; then echo "Rattle doesn't compile these casts: as usize as u64"; bad=1; fi
+# Nor a parameter that is a reference to some type of a trait: that gets a name, as in part<S: Sys>(s: &S).
+if grep -nE 'fn [a-z_0-9]+[^{]*: &(mut )?impl ' *.rt; then echo "Rattle doesn't take these parameters: name the type"; bad=1; fi
 [ $bad = 0 ] && echo "runtime: only$allowed name host"
 exit $bad

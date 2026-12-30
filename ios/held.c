@@ -146,6 +146,16 @@ int mast_ios_close(int fd) {
     mast_ios_free_to_stop();
     return r;
 }
+// Another file for one of the program's own numbers. The app's own streams, which are for all programs, stay what they are.
+int mast_ios_dup2(int fd, int to) {
+    if (!is_handed(to)) return to;
+    mast_ios_busy();
+    int r = -1, error = EBADF;
+    if (handed[to] >= 0) { r = dup2(mast_ios_real(fd), handed[to]); error = errno; }
+    mast_ios_free_to_stop();
+    errno = error;
+    return r < 0 ? -1 : to;
+}
 int mast_ios_closedir(DIR *folder) {
     mast_ios_busy();
     int fd = dirfd(folder);

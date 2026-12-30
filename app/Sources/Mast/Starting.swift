@@ -18,7 +18,7 @@ struct Starting: Equatable, Identifiable {
 
 /// The next step when something failed.
 enum Remedy: Equatable {
-    case engine(String), launcher(Launcher), library(URL), framework
+    case engine(String), launcher(Launcher), library(URL), framework, privacy
     /// Steam and what else runs in its container is quit, and then what it was in the way of goes on.
     case quitSteam(Then)
     enum Then: Equatable { case library(URL), takeOver }
@@ -57,6 +57,7 @@ extension Model {
         case .launcher(let launcher): open(.games); settings.shelf = launcher.rawValue
         case .library(let library): addToSteam(library)
         case .framework: open(.settings); unfolded.insert("settings")
+        case .privacy: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")!)
         case .quitSteam: break
         }
     }
@@ -131,6 +132,7 @@ struct Trouble: View {
         case .launcher(let launcher): L("store.absent", launcher.name)
         case .library: L("library.add")
         case .framework: L("framework.choose")
+        case .privacy: L("run.allow")
         case .quitSteam: L("library.quit")
         }
     }

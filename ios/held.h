@@ -55,6 +55,7 @@ int mast_ios_fcntl(int fd, int what, ...);
 int mast_ios_close(int fd);
 int mast_ios_closedir(DIR *folder);
 int mast_ios_dup(int fd);
+int mast_ios_dup2(int fd, int to);
 int mast_ios_pipe(int *fds);
 int mast_ios_socketpair(int family, int kind, int protocol, int *fds);
 int mast_ios_socket(int family, int kind, int protocol);

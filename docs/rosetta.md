@@ -128,6 +128,10 @@ A 64-bit program finds its TEB by gs, and the Mac's functions find their thread 
 - **With `MAST_INTEL_GS=own` gs changes** with each way in and out, by a call of the Mac's kernel. Everything in the TEB is where programs
   expect it. Two changes are nearly all that a call costs: about 380 ns instead of 40.
 
+A program that sets an instrumentation callback (`NtSetInformationProcess`, class 40) gets a gs of its own from then on, each thread as it
+next comes back from a call (`mast_intel_own_gs`, `tests/threads/callback.c`). Such a callback keeps where it came from in the TEB by gs, at
+2D8h and 2E0h, and reads it by the TEB's address. Diablo II: Resurrected does.
+
 The first 64 variables of `TlsAlloc` are read by gs too, by the code that Mono makes, for one. In the TEB they are where the Mac has the
 values of 64 keys of `pthread_key_create`. Mast takes these keys as it starts, so that nobody else writes there, and keeps the variables in
 both places (`take_slots` in `host/intel/signals.c`, `tests/threads/slots.c`). Where it can't have the keys, gs changes.

@@ -587,7 +587,7 @@ fn read_file<S: Sys>(s: &S, path: u64, narrow: bool) -> Result<Option<(u64, u64)
     let size = crate::k_files::GetFileSize(s, h, 0).unwrap_or(0) & 0xFFFFFFFF;
     if size == 0 || size > 64 << 20 { let _ = crate::k_files::CloseHandle(s, h); return Ok(None); }
     // Read into the guest's memory, which ReadFile writes, then kept in the runtime's.
-    let buffer = crate::k_base::VirtualAlloc(s, 0, size + 8, 0x3000, 4).unwrap_or(0);
+    let buffer = match crate::vm::allocate(s, 0, size + 8, 0x3000, 4, 0) { Ok((at, _)) => at, Err(_) => 0 };
     if buffer == 0 { let _ = crate::k_files::CloseHandle(s, h); return Ok(None); }
     let got = crate::window::room(s, 8);
     let _ = crate::k_files::ReadFile(s, h, buffer, size, got, 0);
@@ -595,7 +595,7 @@ fn read_file<S: Sys>(s: &S, path: u64, narrow: bool) -> Result<Option<(u64, u64)
     let n = peek32(got);
     let data = keep(size + 8);
     copy(data, buffer, n);
-    let _ = crate::k_base::VirtualFree(s, buffer, 0, 0x8000);
+    let _ = crate::vm::release(s, buffer, 0, 0x8000);
     Ok(Some((data, n)))
 }
 /// The image of an .ico or .cur file that best fits the size.
@@ -622,12 +622,12 @@ fn from_file<S: Sys>(s: &S, data: u64, size: u64, kind: u64, want: u64, section:
         // The drawing reads a DIB from the guest's memory.
         let offset = peek32(data + 10);
         if offset >= size { return 0; }
-        let at = crate::k_base::VirtualAlloc(s, 0, size + 8, 0x3000, 4).unwrap_or(0);
+        let at = match crate::vm::allocate(s, 0, size + 8, 0x3000, 4, 0) { Ok((at, _)) => at, Err(_) => 0 };
         if at == 0 { return 0; }
         // The headers on a boundary of 4 bytes.
         copy(at + 2, data, size);
         let b = dib_bitmap(s, at + 16, at + 2 + offset, section);
-        let _ = crate::k_base::VirtualFree(s, at, 0, 0x8000);
+        let _ = crate::vm::release(s, at, 0, 0x8000);
         return b;
     }
     let out = scratch(s, 24);

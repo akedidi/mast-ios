@@ -36,6 +36,16 @@ pub fn allowed(pages: u64, address: u64) -> u64 {
     unsafe { load(pointer(part.wrapping_add((address >> 12) & 0xFFFFF)) as *const u8) as u64 }
 }
 
+/// One in each of eight bytes.
+pub const EIGHT: u64 = 0x0101010101010101;
+/// The same of eight pages, the first of which has a number that eight divides.
+pub fn allowed_by_eight(pages: u64, address: u64) -> u64 {
+    if address >> 47 != 0 { return 0; }
+    let part = unsafe { load(pointer(pages.wrapping_add((address >> 32) << 3)) as *const u64) };
+    if part == 0 { return 0; }
+    unsafe { load(pointer(part.wrapping_add((address >> 12) & 0xFFFFF)) as *const u64) }
+}
+
 // Translated code would have to look at two tables for each access. So a third says it at once, for all processors of the
 // process: a byte for each page below 2^47, at its number, with READ if that page and the next may be read, and WRITE if
 // they may be written, and neither is a guard page or the clocks', nor has translated code to drop first. An access that such
@@ -87,6 +97,19 @@ pub fn renew(cpu: Cpu, table: u64, at: u64, size: u64) {
         let mut page = first;
         let mut mine = plain_bits(allowed(pages, page << 12));
         while page <= last {
+            // Eight pages at once where they and the one after them are the same.
+            if page & 7 == 0 && last - page >= 7 && plain_bits(allowed(pages, (page + 8) << 12)) == mine {
+                let eight = allowed_by_eight(pages, page << 12);
+                if eight == (eight & 0xFF).wrapping_mul(EIGHT) && plain_bits(eight & 0xFF) == mine {
+                    let slot = pointer(table.wrapping_add(page)) as *mut u64;
+                    if unsafe { load(slot as *const u64) } != mine.wrapping_mul(EIGHT) {
+                        unsafe { store(slot, mine.wrapping_mul(EIGHT)) }
+                        changed = true;
+                    }
+                    page = page.wrapping_add(8);
+                    continue;
+                }
+            }
             let next = plain_bits(allowed(pages, (page + 1) << 12));
             let slot = pointer(table.wrapping_add(page));
             if unsafe { load(slot as *const u8) } as u64 != mine & next {

@@ -26,34 +26,34 @@ The functions by their first letter. `Other` has the names that begin with a sig
 
 | Functions | All | Conformant | Implemented | Partial | Stub | With conformance tests |
 | --- | --: | --: | --: | --: | --: | --: |
-| [**A**](docs/provenance/a.md) | 271 | 0 | 95 | 48 | 128 | 16 |
+| [**A**](docs/provenance/a.md) | 291 | 0 | 111 | 52 | 128 | 16 |
 | [**B**](docs/provenance/b.md) | 188 | 0 | 116 | 31 | 41 | 3 |
-| [**C**](docs/provenance/c.md) | 972 | 0 | 633 | 208 | 131 | 47 |
-| [**D**](docs/provenance/d.md) | 544 | 0 | 303 | 107 | 134 | 5 |
+| [**C**](docs/provenance/c.md) | 978 | 0 | 633 | 212 | 133 | 47 |
+| [**D**](docs/provenance/d.md) | 559 | 0 | 310 | 108 | 141 | 5 |
 | [**E**](docs/provenance/e.md) | 249 | 0 | 181 | 42 | 26 | 11 |
 | [**F**](docs/provenance/f.md) | 287 | 0 | 160 | 43 | 84 | 48 |
-| [**G**](docs/provenance/g.md) | 1,010 | 0 | 730 | 141 | 139 | 77 |
-| [**H**](docs/provenance/h.md) | 35 | 2 | 12 | 12 | 9 | 7 |
-| [**I**](docs/provenance/i.md) | 597 | 2 | 441 | 57 | 97 | 29 |
+| [**G**](docs/provenance/g.md) | 1,012 | 0 | 730 | 141 | 141 | 77 |
+| [**H**](docs/provenance/h.md) | 78 | 2 | 40 | 24 | 12 | 7 |
+| [**I**](docs/provenance/i.md) | 598 | 2 | 442 | 57 | 97 | 29 |
 | [**J**](docs/provenance/j.md) | 12 | 0 | 3 | 4 | 5 | 0 |
 | [**K**](docs/provenance/k.md) | 41 | 0 | 15 | 11 | 15 | 0 |
-| [**L**](docs/provenance/l.md) | 419 | 0 | 106 | 61 | 252 | 27 |
-| [**M**](docs/provenance/m.md) | 2,085 | 0 | 1,691 | 326 | 68 | 18 |
-| [**N**](docs/provenance/n.md) | 393 | 2 | 151 | 78 | 162 | 16 |
-| [**O**](docs/provenance/o.md) | 244 | 0 | 182 | 37 | 25 | 3 |
+| [**L**](docs/provenance/l.md) | 421 | 0 | 108 | 61 | 252 | 27 |
+| [**M**](docs/provenance/m.md) | 2,170 | 0 | 1,762 | 339 | 69 | 18 |
+| [**N**](docs/provenance/n.md) | 396 | 2 | 152 | 80 | 162 | 16 |
+| [**O**](docs/provenance/o.md) | 246 | 0 | 182 | 37 | 27 | 3 |
 | [**P**](docs/provenance/p.md) | 567 | 0 | 316 | 67 | 184 | 4 |
 | [**Q**](docs/provenance/q.md) | 65 | 0 | 34 | 13 | 18 | 3 |
-| [**R**](docs/provenance/r.md) | 625 | 0 | 450 | 107 | 68 | 54 |
-| [**S**](docs/provenance/s.md) | 1,347 | 0 | 755 | 230 | 362 | 57 |
+| [**R**](docs/provenance/r.md) | 627 | 0 | 452 | 107 | 68 | 54 |
+| [**S**](docs/provenance/s.md) | 1,359 | 0 | 755 | 230 | 374 | 57 |
 | [**T**](docs/provenance/t.md) | 147 | 0 | 94 | 33 | 20 | 15 |
 | [**U**](docs/provenance/u.md) | 130 | 0 | 92 | 19 | 19 | 2 |
 | [**V**](docs/provenance/v.md) | 409 | 0 | 370 | 37 | 2 | 6 |
-| [**W**](docs/provenance/w.md) | 475 | 7 | 207 | 58 | 203 | 29 |
+| [**W**](docs/provenance/w.md) | 488 | 7 | 220 | 58 | 203 | 29 |
 | [**X**](docs/provenance/x.md) | 1 | 0 | 0 | 1 | 0 | 0 |
 | [**Y**](docs/provenance/y.md) | 1 | 0 | 1 | 0 | 0 | 0 |
 | [**Z**](docs/provenance/z.md) | 1 | 0 | 1 | 0 | 0 | 0 |
-| [**Other**](docs/provenance/other.md) | 878 | 1 | 520 | 356 | 1 | 103 |
-| **All** | **11,993** | **14** | **7,659** | **2,127** | **2,193** | **580** |
+| [**Other**](docs/provenance/other.md) | 879 | 1 | 521 | 356 | 1 | 103 |
+| **All** | **12,200** | **14** | **7,801** | **2,163** | **2,222** | **580** |
 
 <!-- rows end -->
 
@@ -93,6 +93,9 @@ What programs rely on and no page tells. All of it is part of the review.
   fact too: 7-Zip imports them by number. Microsoft Learn doesn't give them, so they were written by a language model,
   and are checked by what 7-Zip does with them: its command line in the corpus and its File Manager in the exit
   test. They are part of the review.
+- That 487 of shlwapi.dll is `SHLoadIndirectString` follows from Godot. Its editor 4.9.dev, of commit b729a56c, imports
+  `AssocQueryStringA`, 219 and 487 from there, and its public source at that commit calls three functions of the DLL: `AssocQueryString`,
+  `QISearch`, whose page gives the number 219, and `SHLoadIndirectString`.
 - The numbers of the network address control's messages, NCM_GETADDRESS to NCM_DISPLAYERRORTIP, and the order of NC_ADDRESS are in
   mingw-w64's header; Microsoft's pages name them. The page of NCM_GETADDRESS gives errors as Win32 codes for a result that is an
   HRESULT: Mast answers with the HRESULT of each, so that programs that ask FAILED and those that ask for S_OK both see them.
@@ -123,6 +126,11 @@ What programs rely on and no page tells. All of it is part of the review.
 - `msvcirt.dll`: what the classes do is in Microsoft's reference of Visual C++ 6. The names come from the import libraries of mingw-w64 and the
   export table of Microsoft's DLL. The members' places, the order of the virtual functions, who calls which, and what the reference leaves
   open were measured by running that DLL with `tests/streams/streams.cpp`. It wasn't disassembled, and nothing of it is here.
+- `atl.dll`, `mlang.dll`, `httpapi.dll`, `websocket.dll`, `mferror.dll`, `sfc_os.dll`, `softpub.dll` and `mssip32.dll`: the names come from the import
+  libraries of mingw-w64, what the functions do from Microsoft's pages, and HTTP and WebSocket's frames from RFC 9110, 9112 and 6455. The
+  numbers of `atl.dll`'s exports are in a public list of those of Windows' DLL, and its window class is in Microsoft's article Q192560. ATL's
+  headers and source weren't read, so the functions that only they describe were left out. The texts of `mferror.dll` are Mast's own; the
+  errors' names and numbers are in Microsoft's published metadata.
 - `url.dll`'s handlers have no page. That programs run `rundll32.exe url.dll,FileProtocolHandler ADDRESS` is in the programs, such as
   Unity's, and what a function gets from rundll32 is on that command's page. The number 380 of `comctl32.dll` is `LoadIconMetric`: three
   programs that import it by number give it that function's arguments. Which bytes `ImageGetDigestStream` leaves out as import

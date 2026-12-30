@@ -349,7 +349,7 @@ pub fn def<S: Sys>(s: &S, h: u64, message: u64, wp: u64, lp: u64, narrow: bool) 
             if flags & 0x1 == 0 && flags & 0x1000 == 0 {
                 let style = peek(w + W_STYLE);
                 let kind = if style & window::WS_MINIMIZE != 0 { 1 } else if style & window::WS_MAXIMIZE != 0 { 2 } else { 0 };
-                let _ = window::send(s, w, 0x05, kind, window::client_size_lparam(w))?;
+                let _ = window::send(s, w, 0x05, kind, if kind == 1 { 0 } else { window::client_size_lparam(w) })?;
             }
             Ok(0)
         }

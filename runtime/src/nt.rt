@@ -123,15 +123,19 @@ pub fn NtReadFile<S: Sys>(s: &S, handle: u64, event: u64, routine: u64, context:
     let place = s.span(to, size, WRITE)?;
     let at = offset_of(s, offset)?;
     s.span(io, 2 * s.word(io), WRITE)?;
-    if peek(o + file::DEVICE) == crate::path::PIPE_DEVICE {
-        if let Some(r) = crate::named_pipe::ask_native(s, o, true, place, size, io, event, routine, context)? { return Ok(r); }
-    }
+    object::hold(s, o, io);
+    let r = read_from(s, o, event, routine, context, io, place, size, at);
+    object::unhold(s, o);
+    r
+}
+fn read_from<S: Sys>(s: &S, o: u64, event: u64, routine: u64, context: u64, io: u64, place: u64, size: u64, at: Option<u64>) -> Answer {
     // A message longer than the buffer gives what fits, and says there is more.
-    let r = if peek(o + file::DEVICE) == crate::path::PIPE_DEVICE { crate::named_pipe::receive(s, o, place, size) } else {
+    let r = if peek(o + file::DEVICE) == crate::path::PIPE_DEVICE { crate::named_pipe::read_native(s, o, place, size, io, event, routine, context)? } else {
         match file::read(s, o, place, size, at) { Ok(n) => Ok((n, false)), Err(e) => Err(e) }
     };
     match r {
         Ok((n, more)) => io_done(s, o, event, routine, context, io, if more { BUFFER_OVERFLOW } else { SUCCESS }, n),
+        Err(PENDING) => Ok(PENDING),
         Err(e) => io_done(s, o, event, routine, context, io, e, 0),
     }
 }
@@ -140,8 +144,14 @@ pub fn NtWriteFile<S: Sys>(s: &S, handle: u64, event: u64, routine: u64, context
     let place = s.span(from, size, READ)?;
     let at = offset_of(s, offset)?;
     s.span(io, 2 * s.word(io), WRITE)?;
+    object::hold(s, o, io);
+    let r = write_to(s, o, event, routine, context, io, place, size, at);
+    object::unhold(s, o);
+    r
+}
+fn write_to<S: Sys>(s: &S, o: u64, event: u64, routine: u64, context: u64, io: u64, place: u64, size: u64, at: Option<u64>) -> Answer {
     if peek(o + file::DEVICE) == crate::path::PIPE_DEVICE {
-        if let Some(r) = crate::named_pipe::ask_native(s, o, false, place, size, io, event, routine, context)? {
+        if let Some(r) = crate::named_pipe::write_native(s, o, place, size, io, event, routine, context)? {
             return if r == PENDING { Ok(r) } else { io_done(s, o, event, routine, context, io, r, if r == SUCCESS { size } else { 0 }) };
         }
     }
@@ -155,7 +165,7 @@ pub fn NtWriteFile<S: Sys>(s: &S, handle: u64, event: u64, routine: u64, context
 /// built on, ends the program if the pipe to its parent process says that it is synchronous.
 fn mode(o: u64) -> u64 {
     let device = peek(o + file::DEVICE);
-    if if device == crate::path::PIPE_DEVICE { crate::named_pipe::is_overlapped(o) } else { device == crate::path::SOCKET_DEVICE || peek(o + file::STATE) & file::OVERLAPPED != 0 } { 0 } else { 0x20 }
+    if if device == crate::path::PIPE_DEVICE { crate::named_pipe::is_overlapped(o) } else { device == crate::path::SOCKET_DEVICE || device == crate::path::HTTP_DEVICE || peek(o + file::STATE) & file::OVERLAPPED != 0 } { 0 } else { 0x20 }
 }
 /// The parts of the FILE_INFORMATION_CLASS structures.
 pub fn file_information<S: Sys>(s: &S, o: u64, class: u64) -> Result<(u64, u64, u64), u64> {
@@ -166,7 +176,7 @@ pub fn file_information<S: Sys>(s: &S, o: u64, class: u64) -> Result<(u64, u64, 
     }
     let mut b = Buffer::new(s);
     let device = peek(o + file::DEVICE) != 0;
-    if device && class != 14 && class != 16 && class != 8 && (class != 9 || peek(o + file::FULL) == 0) { return Err(INVALID_PARAMETER); }
+    if device && class != 41 && class != 14 && class != 16 && class != 8 && (class != 9 || peek(o + file::FULL) == 0) { return Err(INVALID_PARAMETER); }
     let stat = if device { empty_stat() } else { file::facts(s, o)? };
     let attributes = file::attributes(s, peek(o + file::ROOT), &stat);
     let folder = stat.kind == FOLDER;
@@ -187,6 +197,7 @@ pub fn file_information<S: Sys>(s: &S, o: u64, class: u64) -> Result<(u64, u64, 
         14 => b.u64(file::position(s, o)),
         16 => b.u32(mode(o)),
         17 => b.u32(0),
+        41 => b.u32(crate::port::modes(o)),
         34 => { b.u64(stat.created); b.u64(stat.accessed); b.u64(stat.written); b.u64(stat.changed); b.u64(allocated); b.u64(size); b.u32(attributes); b.u32(0); }
         35 => { b.u32(attributes); b.u32(file::tag(&stat)); }
         // The one stream that every file has. A folder has none.
@@ -238,9 +249,20 @@ pub fn NtQueryInformationFile<S: Sys>(s: &S, handle: u64, io: u64, to: u64, size
 
 /// Sets what a class of information has. `at` is memory that the runtime can read, of `size` bytes.
 pub fn set_file_information<S: Sys>(s: &S, o: u64, class: u64, at: u64, size: u64) -> Result<(), u64> {
-    let fd = peek(o + file::FD);
     let needs = |n: u64| -> Result<(), u64> { if size < n { Err(INFO_LENGTH_MISMATCH) } else { Ok(()) } };
+    // These are for whatever has requests that end later, sockets and pipes too.
+    match class {
+        30 | 61 => {
+            let word = s.word(at);
+            needs(2 * word)?;
+            let (port, key) = if word == 4 { (crate::narrow::handle_in(s, peek32(at)), peek32(at + 4)) } else { (peek(at), peek(at + 8)) };
+            return crate::port::set_port(s, o, port, key, class == 61);
+        }
+        41 => { needs(4)?; crate::port::set_modes(o, peek32(at)); return Ok(()); }
+        _ => {}
+    }
     if peek(o + file::DEVICE) != 0 { return Err(INVALID_PARAMETER); }
+    let fd = peek(o + file::FD);
     match class {
         4 => {
             needs(40)?;
@@ -251,7 +273,8 @@ pub fn set_file_information<S: Sys>(s: &S, o: u64, class: u64, at: u64, size: u6
             if attributes != 0 { file::set_attributes(s, o, attributes)?; }
             Ok(())
         }
-        10 | 65 => {
+        // The same structure for another name as for a new one. Partial: a link never takes the place of another file.
+        10 | 65 | 11 | 72 => {
             // The folder's handle, the name's length and the name: at 8, 16 and 20, or at 4, 8 and 12 in the 32-bit layout.
             let start = if s.small(at) { 12 } else { 20 };
             needs(start)?;
@@ -259,7 +282,7 @@ pub fn set_file_information<S: Sys>(s: &S, o: u64, class: u64, at: u64, size: u6
             let count = peek32(at + start - 4) / 2;
             if size < start + 2 * count { return Err(INVALID_PARAMETER); }
             let name = Wide { at: at + start, count };
-            let flags = if class == 10 { peek8(at) } else { peek32(at) };
+            let flags = if class < 12 { peek8(at) } else { peek32(at) };
             let whole = name.starts(b"\\\\?\\") || (name.get(1) == 58 && name.get(2) == 92);
             let spot = if name.starts(b"\\??\\") { path::locate(s, name)? } else if whole { path::resolve(s, name)? } else {
                 let mut b = Buffer::new(s);
@@ -269,6 +292,10 @@ pub fn set_file_information<S: Sys>(s: &S, o: u64, class: u64, at: u64, size: u6
                 b.wide(name);
                 path::locate(s, b.done())?
             };
+            if class == 11 || class == 72 {
+                let own = Wide { at: peek(o + file::FULL), count: peek(o + file::FULL + 8) };
+                return file::link(s, path::Spot { drive: peek(o + file::DRIVE), path: peek(o + file::PATH), full: own }, spot);
+            }
             if peek(o + file::ACCESS) & file::DELETE == 0 { return Err(ACCESS_DENIED); }
             file::rename(s, o, spot, flags & 1 != 0)
         }
@@ -428,7 +455,7 @@ pub fn NtAllocateVirtualMemory<S: Sys>(s: &S, handle: u64, base: u64, zero_bits:
     if zero_bits > 21 && zero_bits < 32 { return Ok(INVALID_PARAMETER_3); }
     // Either the number of high bits that have to be zero, or a mask for the address.
     let below = if zero_bits == 0 { 0 } else if zero_bits < 32 { 0x100000000u64 >> (zero_bits as u32) } else { zero_bits + 1 };
-    match if p == 0 { vm::allocate(s, at, length, kind, protect, below) } else { door::allocate(s, p, at, length, kind, protect, below) } {
+    match if p == 0 { crate::k_base::allocate(s, at, length, kind, protect, below) } else { door::allocate(s, p, at, length, kind, protect, below) } {
         Ok((at, length)) => { s.w64(base, at)?; s.w64(size, length)?; Ok(SUCCESS) }
         Err(e) => Ok(e),
     }
@@ -436,7 +463,7 @@ pub fn NtAllocateVirtualMemory<S: Sys>(s: &S, handle: u64, base: u64, zero_bits:
 pub fn NtFreeVirtualMemory<S: Sys>(s: &S, handle: u64, base: u64, size: u64, kind: u64) -> Answer {
     let p = match door::process(s, handle) { Ok(p) => p, Err(e) => return Ok(e) };
     let (at, length) = (s.r64(base)?, s.r64(size)?);
-    match if p == 0 { vm::release(s, at, length, kind) } else { door::release(s, p, at, length, kind) } {
+    match if p == 0 { crate::k_base::release(s, at, length, kind) } else { door::release(s, p, at, length, kind) } {
         Ok((at, length)) => { s.w64(base, at)?; s.w64(size, length)?; Ok(SUCCESS) }
         Err(e) => Ok(e),
     }
@@ -479,7 +506,12 @@ pub fn NtQueryVirtualMemory<S: Sys>(s: &S, handle: u64, at: u64, class: u64, to:
         s.wantp(got, 28)?;
         return Ok(SUCCESS);
     }
-    let p = s.span(to, 48, WRITE)?;
+    put_information(s.span(to, 48, WRITE)?, base, region, first, length, state, protect, kind);
+    s.wantp(got, 48)?;
+    Ok(SUCCESS)
+}
+/// A 64-bit MEMORY_BASIC_INFORMATION.
+pub fn put_information(p: u64, base: u64, region: u64, first: u64, length: u64, state: u64, protect: u64, kind: u64) {
     poke(p, base);
     poke(p + 8, region);
     poke(p + 16, first);
@@ -487,8 +519,6 @@ pub fn NtQueryVirtualMemory<S: Sys>(s: &S, handle: u64, at: u64, class: u64, to:
     poke32(p + 32, state);
     poke32(p + 36, protect);
     poke(p + 40, kind);
-    s.wantp(got, 48)?;
-    Ok(SUCCESS)
 }
 /// WIN32_MEMORY_REGION_INFORMATION: the whole region that an address is in. Its flags are Private 1, MappedDataFile 2, MappedImage 4
 /// and MappedPageFile 8. Partial: a view of a section of memory is told of as one of a file.
@@ -633,6 +663,7 @@ pub fn NtCreateSemaphore<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64,
 pub fn NtReleaseSemaphore<S: Sys>(s: &S, handle: u64, by: u64, old: u64) -> Answer {
     let o = match object::get(s, handle, SEMAPHORE) { Ok(o) => o, Err(e) => return Ok(e) };
     if by == 0 || by > 0x7FFFFFFF { return Ok(INVALID_PARAMETER); }
+    s.will_want(old, 4)?;
     crate::shared_object::begin(s, o, true);
     let count = peek(o + object::SIGNAL);
     if count + by > peek(o + object::LIMIT) { crate::shared_object::end(s, o); return Ok(SEMAPHORE_LIMIT_EXCEEDED); }
@@ -1046,7 +1077,7 @@ pub fn NtQuerySystemInformation<S: Sys>(s: &S, class: u64, to: u64, size: u64, g
 /// Seconds since 1970 of a time in units since 1601.
 pub fn unix(time: u64) -> u64 { (time / 10000000).wrapping_sub(11644473600) }
 
-pub fn NtQuerySystemTime<S: Sys>(s: &S, to: u64) -> Answer { s.w64(to, s.now())?; Ok(SUCCESS) }
+pub fn NtQuerySystemTime<S: Sys>(s: &S, to: u64) -> Answer { s.w64(to, crate::reads::time(s))?; Ok(SUCCESS) }
 pub fn NtQueryPerformanceCounter<S: Sys>(s: &S, to: u64, frequency: u64) -> Answer { s.w64(to, s.ticks())?; s.want64(frequency, 10000000)?; Ok(SUCCESS) }
 /// RtlQueryPerformanceCounter: what kernel32's QueryPerformanceCounter gives.
 pub fn RtlQueryPerformanceCounter<S: Sys>(s: &S, to: u64) -> Answer { s.w64(to, s.ticks())?; Ok(1) }
@@ -1091,6 +1122,7 @@ pub fn NtDuplicateObject<S: Sys>(s: &S, from: u64, handle: u64, to: u64, out: u6
     if options & 1 != 0 && r.is_ok() && to == 0 { return Ok(object::close(s, handle)); }
     if to == 0 { return Ok(INVALID_HANDLE); }
     let o = match r { Ok(o) => o, Err(e) => return Ok(e) };
+    s.will_want(out, 8)?;
     let grant = match crate::k_base::second_grant(s, handle, o, access, options) { Ok(g) => g, Err(e) => { if options & 1 != 0 { object::close(s, handle); } return Ok(e); } };
     match open_handle(s, o) {
         // OBJ_INHERIT.

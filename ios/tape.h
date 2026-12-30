@@ -37,6 +37,7 @@
 #define close mast_ios_close
 #define closedir mast_ios_closedir
 #define dup mast_ios_dup
+#define dup2 mast_ios_dup2
 #define pipe mast_ios_pipe
 #define socketpair mast_ios_socketpair
 #define socket mast_ios_socket

@@ -39,15 +39,21 @@ Mullion: a pause while waiting for the time to begin a frame, on x86-64 Macs as 
  
 --- a/src/d3d9/d3d9_common.hpp
 +++ b/src/d3d9/d3d9_common.hpp
-@@ -182,6 +182,11 @@
+@@ -209,7 +209,7 @@
        data = mast_host->object_from_program(uintptr_t(data), nullptr);
        size = sizeof(IUnknown *);
      }
-+#if defined(__x86_64__)
-+    // and a 64-bit one's has methods that native code can't call before Mast knows of it
-+    else if ((flags & D3DSPD_IUNKNOWN) && data && size == sizeof(IUnknown *))
-+      data = mast_host->object_from_program(uintptr_t(data), nullptr);
-+#endif
+-#ifdef MULLION_IOS
++#if defined(MULLION_IOS) || defined(__x86_64__)
+     // nor can a 64-bit program's object be called there but by Mast's stand-in
+     else if ((flags & D3DSPD_IUNKNOWN) && data && size == sizeof(IUnknown *))
+       data = mast_host->object_from_program(uintptr_t(data), nullptr);
+@@ -271,7 +271,7 @@
+     }
+     if (entry.unknown) {
+       *static_cast<IUnknown **>(data) = entry.unknown;
+-#ifdef MULLION_IOS
++#if defined(MULLION_IOS) || defined(__x86_64__)
+       *static_cast<mbi_addr *>(data) = mast_host->object_for_program(entry.unknown, nullptr);
  #endif
-     std::lock_guard<std::mutex> lock(mutex_);
-     if ((flags & D3DSPD_IUNKNOWN) && (!data || size != sizeof(IUnknown *)))
+       entry.unknown->AddRef();

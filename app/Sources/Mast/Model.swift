@@ -367,12 +367,16 @@ final class Model {
         let run = Run(name: name, launcher: launcher, process: process), began = ContinuousClock.now
         process.terminationHandler = { [weak self] process in
             let code = process.terminationStatus
+            // macOS asked once and never does again, so it is said here what is in the way. The program is the first path after `run`.
+            let refused = code == 0 ? nil : process.arguments?.first { $0.hasPrefix("/") }.flatMap { Files.refused(URL(filePath: $0)) }
             Task { @MainActor in
                 guard let self else { return }
                 // `stopAll` has taken it out already, and an end that the person asked for is no failure.
                 let stopped = !self.runs.contains { $0.id == run.id }
                 self.runs.removeAll { $0.id == run.id }
-                if !stopped, launcher == nil ? code != 0 : code == 126 || code == 127 {
+                if !stopped, let refused {
+                    self.fail(L("run.refused", name, FileManager.default.displayName(atPath: refused.path)), .privacy)
+                } else if !stopped, launcher == nil ? code != 0 : code == 126 || code == 127 {
                     let early = ContinuousClock.now - began < .seconds(30)
                     self.fail(L(early && game != nil ? "run.early" : "run.ended", name, String(code)), game.map { .engine($0.id) })
                 }

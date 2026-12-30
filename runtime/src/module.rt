@@ -123,9 +123,21 @@ fn with_extension<S: Sys>(s: &S, wanted: Wide) -> Wide {
     b.done()
 }
 
+/// The path of a DLL right in the system's folder as `system_folder` writes it, however the program does: with `\\?\` before it, with
+/// more slashes, and a 32-bit program as SysWOW64, which its System32 is. Any other name or path stays as it is.
+fn of_one_name<S: Sys>(s: &S, wanted: Wide) -> Wide {
+    if wanted.find(92) == wanted.count && wanted.find(47) == wanted.count { return wanted; }
+    let mut whole = path::full(s, wanted);
+    if whole.starts(b"\\\\?\\") && whole.count > 6 && whole.get(5) == 58 { whole = whole.from(4); }
+    let last = whole.after_last(92);
+    if last == 0 || last == whole.count { return wanted; }
+    let (folder, system) = (whole.first(last - 1), path::system_folder(s));
+    if text::same(folder, system) || (s.narrow() && text::same(folder, crate::own::ascii(s, b"C:\\Windows\\SysWOW64"))) { join(s, system, whole.from(last)) } else { wanted }
+}
+
 /// The loaded module of this name, which may be a path.
 pub fn loaded<S: Sys>(s: &S, wanted: Wide) -> Option<u64> {
-    let wanted = with_extension(s, api_set(s, wanted));
+    let wanted = of_one_name(s, with_extension(s, api_set(s, wanted)));
     let whole = wanted.find(92) < wanted.count || wanted.find(47) < wanted.count;
     let compared = if whole { path::full(s, wanted) } else { wanted };
     let mut i = 0u64;
@@ -424,6 +436,9 @@ const NONE: Wide = Wide { at: 0, count: 0 };
 fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
     let spot = path::resolve(s, at)?;
     let found = file::find(s, spot.drive, spot.path)?;
+    // What shows in the system's folder as a bridge's DLL is there to be looked at: its functions do nothing, and calling them ends badly.
+    // The DLL itself comes from the bridge, see `from_bridge`, or not at all.
+    if s.p(ROOT_FONTS) != 0 && found.root == s.p(ROOT_FONTS) { return Err(DLL_NOT_FOUND); }
     // Mono is in the system layer too, and is x86 code like any program's.
     let mono = at.count > 16 && text::same(at.first(16), ascii(s, b"C:\\Windows\\Mono\\"));
     // An installer may have put Windows' own file in the place of one of Mast's. Mast's is the one that runs, but for a Visual C++
@@ -467,7 +482,7 @@ fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
     // Its import and its entry point are for loaders that don't know .NET, and in the way of a process of the other kind.
     if il { poke(m + STATE, peek(m + STATE) | ONLY_IL); poke(m + ENTRY, 0); }
     // One of Mast's own, also when it is named by its whole path.
-    if own { poke(m + STATE, peek(m + STATE) | SYSTEM); }
+    if own { poke(m + STATE, peek(m + STATE) | SYSTEM); if s.mixed() { s.ec_library(peek(m + BASE)); } }
     Ok(m)
 }
 
@@ -622,6 +637,7 @@ fn bring<S: Sys>(s: &S, wanted: Wide, from: Wide, look: Look, depth: u64) -> Res
     r
 }
 fn bring_in<S: Sys>(s: &S, wanted: Wide, from: Wide, look: Look, depth: u64) -> Result<u64, u64> {
+    let wanted = of_one_name(s, wanted);
     // The DLL of a person's own engine that asks, if it is one that does.
     let asker = s.t(ASKING);
     s.set_t(ASKING, 0);

@@ -1631,6 +1631,10 @@ pub fn rights(state: u64, address: u64, size: u64, value: u64) -> u64 {
     let mut page = low;
     let mut stale = false;
     while page < high {
+        if page & 0x7FFF == 0 && high - page >= 0x8000 && crate::memory::allowed_by_eight(pages, page) & (translate::CODE * crate::memory::EIGHT) == 0 {
+            page = page.wrapping_add(0x8000);
+            continue;
+        }
         let old = allowed(pages, page);
         let stays = old & value & EXECUTE != 0 && (old | value) & GUARD == 0 && (old & !value) & crate::memory::WRITE == 0;
         if old & translate::CODE != 0 && !stays { stale = true; break; }
@@ -1641,6 +1645,12 @@ pub fn rights(state: u64, address: u64, size: u64, value: u64) -> u64 {
     while page < high {
         let part = get(pages.wrapping_add((page >> 32) << 3));
         let at = part.wrapping_add((page >> 12) & 0xFFFFF) as usize;
+        if part != 0 && page & 0x7FFF == 0 && high - page >= 0x8000 {
+            let old = unsafe { load(at as *const u64) };
+            unsafe { store(at as *mut u64, value.wrapping_mul(crate::memory::EIGHT) | if stale { 0 } else { old & (translate::CODE * crate::memory::EIGHT) }) }
+            page = page.wrapping_add(0x8000);
+            continue;
+        }
         if part != 0 {
             let old = unsafe { load(at as *const u8) } as u64;
             unsafe { store(at as *mut u8, (value | if stale { 0 } else { old & translate::CODE }) as u8) }

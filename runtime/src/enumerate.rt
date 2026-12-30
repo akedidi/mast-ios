@@ -55,7 +55,7 @@ pub fn new_enum<S: Sys>(s: &S, iid: (u64, u64), kind: u64, each: u64, count: u64
     over(s, iid, l, 0)
 }
 fn over<S: Sys>(s: &S, iid: (u64, u64), l: u64, at: u64) -> u64 {
-    let class = if iid == crate::tsf::IENUM_UI || iid == crate::tsf::IENUM_PROFILES { TF_ENUM } else { ENUM };
+    let class = if iid == crate::tsf::IENUM_UI || iid == crate::tsf::IENUM_PROFILES || crate::mlang::enumerates(iid) { TF_ENUM } else { ENUM };
     let e = new(s, class, E_SIZE);
     if e == 0 { return 0; }
     poke(e + E_IID, iid.0);

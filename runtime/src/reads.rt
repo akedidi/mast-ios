@@ -1,0 +1,133 @@
+// Copyright 2026 MetalSharp
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What programs read all the time and that changes rarely: the variables of the environment, fiber-local values, the time of day, `errno`.
+//! The program does it by itself, see `signatures/guest.s`, without the runtime's lock, for which many threads would wait. Here is what the
+//! runtime puts into the program's memory for that: words of Mast's own in the PEB and in the TEB, past what Windows has there. A word that
+//! is 0 sends the call to the runtime, as do a tape and a trace, for which none is set. ARM64 programs have none either.
+
+use crate::effects::*;
+use crate::heap;
+use crate::own::{SCRATCH, give_back, keep};
+use crate::process::OWN_IN_PEB;
+use crate::state::*;
+
+// In the PEB, and at the same places of a 32-bit program's, from OWN_IN_PEB on.
+/// 1 if variables may be read there.
+const READS: u64 = 0x18;
+/// The time of day: a number that is odd while the rest changes, what to add to the counter's time, the least that may come out, and
+/// until which time of the counter that holds.
+const TURN: u64 = 0x20;
+const AHEAD: u64 = 0x28;
+const LEAST: u64 = 0x30;
+const UNTIL: u64 = 0x38;
+/// The cookie of EncodePointer, with bit 32 set, and the bits of IsProcessorFeaturePresent.
+const COOKIE: u64 = 0x40;
+const FEATURES: u64 = 0x48;
+
+// In the TEB, or a 32-bit program's, which is 0x2000 behind it.
+/// The fiber's values, the block of variables that the thread reads at the moment, and the address of `errno`.
+const FLS_AT: u64 = 0x1880;
+const READING: u64 = 0x1888;
+const ERRNO_AT: u64 = 0x1890;
+const NARROW_AT: u64 = 0x2000 + 0x1800;
+
+pub fn on<S: Sys>(s: &S) -> bool { !s.arm() && s.p(TRACE) == 0 && s.p(TAPED) == 0 }
+fn own<S: Place>(s: &S) -> u64 { (if s.narrow() { crate::narrow_process::peb(s) } else { s.p(PEB) }) + OWN_IN_PEB }
+/// Where a word of the TEB of these thread's records is, or 0.
+fn in_teb<S: Sys>(s: &S, t: u64, word: u64) -> u64 { let teb = peek(t + TEB); if teb == 0 { 0 } else if s.narrow() { teb + NARROW_AT + word - FLS_AT } else { teb + word } }
+
+pub fn set_up<S: Sys>(s: &S) { if on(s) { poke(own(s) + READS, 1); } }
+/// `KUSER_SHARED_DATA` at `page` has its cookie and features now.
+pub fn facts<S: Sys>(s: &S, page: u64) {
+    if !on(s) || s.p(PEB) == 0 { return; }
+    let (mut bits, mut i) = (0u64, 0u64);
+    while i < 64 { if peek8(page + 0x274 + i) != 0 { bits |= 1u64 << i; } i += 1; }
+    poke(own(s) + FEATURES, bits);
+    poke(own(s) + COOKIE, peek32(page + 0x330) | 1 << 32);
+}
+
+/// The process's block of variables is this one from now on. Threads read the one before without the lock: each says in its TEB which, looks
+/// again whether that is still the process's, and only then reads. So a block goes once no thread says that it reads it. One that was
+/// stopped there keeps it for as long.
+pub fn new_block<S: Sys>(s: &S, new: u64) {
+    let old = crate::process::environment(s);
+    // Each of these is a full barrier: what is in the block comes before it, and the look at the threads after it.
+    let place = s.p(PARAMETERS) + 0x80;
+    while !s.exchange(place, 8, peek(place), new) {}
+    if s.narrow() {
+        let place = crate::narrow_process::environment_place(s);
+        if place != 0 { while !s.exchange(place, 4, peek32(place), new) {} }
+    }
+    if old != 0 {
+        let k = keep(16);
+        poke(k, s.p(OLD_BLOCKS));
+        poke(k + 8, old);
+        s.set_p(OLD_BLOCKS, k);
+    }
+    let (mut before, mut k) = (0u64, s.p(OLD_BLOCKS));
+    while k != 0 {
+        let (next, block) = (peek(k), peek(k + 8));
+        if is_read(s, block) { before = k; } else {
+            if before == 0 { s.set_p(OLD_BLOCKS, next); } else { poke(before, next); }
+            heap::free(s, s.p(HEAP), block);
+            give_back(k);
+        }
+        k = next;
+    }
+}
+fn is_read<S: Sys>(s: &S, block: u64) -> bool {
+    let mut t = s.p(THREADS);
+    while t != 0 {
+        let at = in_teb(s, t, READING);
+        if at != 0 && peek(at) == block { return true; }
+        t = peek(t + NEXT_THREAD);
+    }
+    false
+}
+
+/// The time of day, as units of 100 ns since 1601. For a millisecond from now on programs have it from the counter by themselves. The Mac
+/// may set its clock a little slower or faster at any moment: nobody gets a time that is before one that was given, unless the clock was
+/// set back by more than a tenth of a second.
+pub fn time<S: Sys>(s: &S) -> u64 {
+    let at = own(s);
+    if !on(s) || peek(at) == 0 { return s.now(); }
+    // Another thread that came for the same did it already.
+    let t = s.ticks();
+    if t < peek(at + UNTIL) { return most(t.wrapping_add(peek(at + AHEAD)), peek(at + LEAST)); }
+    // From here on nobody takes the time by themselves, so that no one gets a later one than what is reckoned with here. Both exchanges are
+    // full barriers. Only who has the lock writes here.
+    let turn = peek(at + TURN);
+    while !s.exchange(at + TURN, 8, turn, turn + 1) {}
+    let (before, now) = (s.ticks(), s.now());
+    let counter = s.ticks();
+    let (ahead, least_now, until) = (peek(at + AHEAD), peek(at + LEAST), peek(at + UNTIL));
+    let given = if until == 0 { 0 } else { most(least(counter + 1, until).wrapping_add(ahead), least_now) };
+    // This one is given now, so it is the least that anyone gets, also who read the counter a while ago: the Mac tells the time in steps,
+    // and what the clock is ahead is a little less at times than it was.
+    let floor = if given > now && given - now < 1000000 { given } else { now };
+    poke(at + LEAST, floor);
+    // Unless someone stopped this thread in between: then the two don't belong together, and the next one asks again.
+    if counter >= before && counter - before <= 20 {
+        poke(at + AHEAD, now.wrapping_sub(counter));
+        poke(at + UNTIL, counter + 10000);
+    }
+    while !s.exchange(at + TURN, 8, turn + 1, turn + 2) {}
+    floor
+}
+
+/// These records' thread has its fiber's values there from now on.
+pub fn values_at<S: Sys>(s: &S, t: u64, at: u64) { if on(s) && in_teb(s, t, FLS_AT) != 0 { poke(in_teb(s, t, FLS_AT), at); } }
+/// And its `errno`.
+pub fn errno_at<S: Sys>(s: &S, at: u64) { if on(s) && in_teb(s, s.thread(), ERRNO_AT) != 0 { poke(in_teb(s, s.thread(), ERRNO_AT), at); } }
+
+/// The number of the processor without the runtime's lock, see `dispatch::quick`, or `heap::NOT_DONE`.
+pub fn processor<S: Sys>(s: &S) -> u64 {
+    // Whose thread may run where is looked up with the lock, if anyone ever said something about that.
+    if s.p(BINDS) != 0 { return heap::NOT_DONE; }
+    let mark = s.t(SCRATCH);
+    let at = s.processor() % most(s.processors(), 1);
+    s.set_t(SCRATCH, mark);
+    // The result is a DWORD. The bit above it makes processor 2 another number than NOT_DONE.
+    1 << 32 | at
+}

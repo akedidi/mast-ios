@@ -7,6 +7,7 @@ ___lc_codepage_func lc-codepage-func
 ___lc_collate_cp_func lc-collate-cp-func
 ___lc_locale_name_func lc-locale-name-func
 ___mb_cur_max_func mb-cur-max-func-mb-cur-max-l-func-p-mb-cur-max-mb-cur-max
+___mb_cur_max_l_func mb-cur-max-func-mb-cur-max-l-func-p-mb-cur-max-mb-cur-max
 __acrt_iob_func stdin-stdout-stderr
 __conio_common_vcprintf reference/cprintf-cprintf-l-cwprintf-cwprintf-l
 __conio_common_vcprintf_p reference/cprintf-p-cprintf-p-l-cwprintf-p-cwprintf-p-l

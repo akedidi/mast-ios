@@ -45,6 +45,17 @@ fn give_up(s: &Mac, before: &[u8], name: u64, after: &[u8], code: u64) -> ! {
     if name != 0 { b.bytes(name, length(name)); }
     b.text(after);
     s.tell(b.at, b.size);
+    // For the app that started it, which shows nobody what is on standard error.
+    let arguments = s.p(HOST_ARGUMENTS);
+    if arguments != 0 {
+        let mut line = Buffer::new(s);
+        line.text(b"nostart ");
+        line.bytes(b.at, b.size);
+        line.byte(9);
+        line.bytes(peek(arguments + 24), length(peek(arguments + 24)));
+        line.byte(10);
+        host::mast_cannot_start(line.at, line.size);
+    }
     s.exit(code)
 }
 

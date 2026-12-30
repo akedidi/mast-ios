@@ -504,10 +504,10 @@ fn resource_key<S: Sys>(s: &S, at: u64) -> Result<u64, Fault> {
     Ok(place)
 }
 
-/// CancelSynchronousIo: a thread's read that waits for a pipe to have something ends with ERROR_OPERATION_ABORTED, see
-/// `named_pipe::await_data`. Partial: a write that waits for room, and a read of the console, go on.
+/// CancelSynchronousIo: a thread's read that waits for a pipe to have something, or its write that waits for room, ends with
+/// ERROR_OPERATION_ABORTED, see `named_pipe`. Partial: a read of the console goes on.
 pub fn CancelSynchronousIo<S: Sys>(s: &S, h: u64) -> Answer {
-    match object::get(s, h, object::THREAD_OBJECT) { Ok(o) => if crate::named_pipe::stop_waiting(s, o) { Ok(1) } else { fail(s, ERROR_NOT_FOUND) }, Err(e) => refuse(s, e) }
+    match object::get(s, h, object::THREAD_OBJECT) { Ok(o) => if crate::named_pipe::stop_waiting(s, o, object::IO_CANCELLED) { Ok(1) } else { fail(s, ERROR_NOT_FOUND) }, Err(e) => refuse(s, e) }
 }
 
 // Volumes: each drive of the container is one.
@@ -1094,5 +1094,6 @@ pub fn SetThreadGroupAffinity<S: Sys>(s: &S, h: u64, from: u64, previous: u64) -
     if group != 0 || mask == 0 || mask & !all_processors(s) != 0 { return fail(s, ERROR_INVALID_PARAMETER); }
     if previous != 0 { s.clear(previous, 16)?; s.w64(previous, crate::k_base::bound(s, o))?; }
     poke(o + object::AFFINITY, mask);
+    s.set_p(BINDS, 1);
     Ok(1)
 }

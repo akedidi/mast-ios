@@ -713,7 +713,14 @@ uint64_t mast_native_narrow(uint64_t t, const Native *n, int locked) {
                     n->name ? n->name : "a function", n->module ? n->module : "a bridge", g[0], g[1] & 0xFFFF, g[1] >> 16, __builtin_bswap32(g[2]), __builtin_bswap32(g[3]));
                 ((uint32_t (*)(void *))(*(void ***)cells[i])[2])((void *)cells[i]);
                 if (types->result == 'i') result = 0x80004002;
-            } else if (cells[i] && !failed) given = narrow_object_out(cells[i], gives[i], scope);
+            } else if (cells[i] && !failed) {
+                given = narrow_object_out(cells[i], gives[i], scope);
+                if (!given && types->result == 'i') {
+                    // The program has no room for it. One that hears of a success looks into the object without another question.
+                    ((uint32_t (*)(void *))(*(void ***)cells[i])[2])((void *)cells[i]);
+                    result = 0x8007000E;
+                }
+            }
             *(uint32_t *)(uint64_t)raw[i] = given;
         }
         if (a->kind != '{' || !cells[i] || a->way == 'i') continue;

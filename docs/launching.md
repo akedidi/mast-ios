@@ -61,6 +61,8 @@ Many games need something of Microsoft's or others that Windows doesn't have by 
 
 In Terminal, `mast run` says the same with the address, asks nothing and downloads nothing.
 
+**If macOS doesn't let Mast use the folder:** macOS asks once for Downloads, the desktop, Documents and other disks. If you said no, Mast tells you which folder it is, and a button opens System Settings at Privacy & Security, Files & Folders. The program starts by itself once you turned the folder on.
+
 ## Games of launchers
 
 Every game that a launcher installs gets an app that starts the game through the launcher, so it is signed in.

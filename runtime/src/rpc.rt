@@ -283,15 +283,19 @@ fn mapped<S: Sys>(s: &S, g: (u64, u64), version: u64) -> Wide {
 }
 fn send<S: Sys>(s: &S, h: u64, at: u64, size: u64) -> bool {
     let Ok(o) = crate::k_files::file_of(s, h) else { return false; };
+    crate::object::hold(s, o, 0);
     let mut done = 0u64;
-    while done < size { match crate::named_pipe::write(s, o, at + done, size - done) { Ok(0) => return false, Ok(n) => done += n, Err(_) => return false } }
-    true
+    while done < size { match crate::named_pipe::write(s, o, at + done, size - done) { Ok(0) | Err(_) => break, Ok(n) => done += n } }
+    crate::object::unhold(s, o);
+    done == size
 }
 fn take<S: Sys>(s: &S, h: u64, at: u64, size: u64) -> bool {
     let Ok(o) = crate::k_files::file_of(s, h) else { return false; };
+    crate::object::hold(s, o, 0);
     let mut done = 0u64;
-    while done < size { match crate::named_pipe::read(s, o, at + done, size - done) { Ok(0) => return false, Ok(n) => done += n, Err(_) => return false } }
-    true
+    while done < size { match crate::named_pipe::read(s, o, at + done, size - done) { Ok(0) | Err(_) => break, Ok(n) => done += n } }
+    crate::object::unhold(s, o);
+    done == size
 }
 pub const REQUEST: u64 = 0;
 pub const RESPONSE: u64 = 2;

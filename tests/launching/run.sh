@@ -51,6 +51,19 @@ opens "$game"
 ! grep -q "signed" "$MAST_APP_LOG" || fail "asked again"
 grep -q "Downloads" "$MAST_AGENTS/framework.mast.apps.plist" || fail "the folder isn't watched"
 
+# A folder that macOS keeps from this app, as Downloads after a no: said, and not only by silence. A sandbox answers as the privacy
+# settings do. One program says who made it, which Mast looks at first, the other doesn't.
+kept=$out/Kept; mkdir -p "$kept"; cp "$out/game.exe" "$out/setup.exe" "$kept/"
+part=$(printf '(version 1)\n(allow default)\n(deny file-read-data (literal "%s"))' "$kept")
+if sandbox-exec -p '(version 1)(allow default)' true 2> /dev/null; then
+  for p in game setup; do
+    rm -f "$MAST_APP_LOG"
+    MAST_APP_OPEN="$kept/$p.exe" MAST_OPEN_ANSWER=open perl -e 'alarm 60; exec @ARGV' sandbox-exec -p "$part" "$app" || fail "Mast.app ended with $? on a folder that it may not use"
+    grep -q "^denied 0 $kept$" "$MAST_APP_LOG" && ! grep -q "^started" "$MAST_APP_LOG" || fail "a folder that macOS keeps from Mast: $(cat "$MAST_APP_LOG")"
+  done
+else echo "launching: no sandbox in a sandbox, so a folder that macOS keeps from Mast isn't tested"; fi
+opens "$kept/setup.exe"; grep -q "^ended 0" "$MAST_APP_LOG" || fail "the same folder once it is allowed: $(cat "$MAST_APP_LOG")"
+
 # As the Finder does it: the file comes as an event, ahead of the app's own start. MAST_TEST_ALONE leaves it out, as the Mac gets to know the
 # app by it.
 if [ -n "${MAST_TEST_ALONE:-}" ]; then echo "launching: not opened as the Finder does it"

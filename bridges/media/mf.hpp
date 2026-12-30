@@ -42,6 +42,7 @@ MBI_FORWARD(IMFClockStateSink) MBI_FORWARD(IMFGetService) MBI_FORWARD(IMFRateCon
 MBI_FORWARD(IMFVideoDisplayControl) MBI_FORWARD(IMFSampleGrabberSinkCallback) MBI_FORWARD(IMFTransform) MBI_FORWARD(IMFSourceReader) MBI_FORWARD(IMFSourceReaderEx)
 MBI_FORWARD(IMFSourceReaderCallback) MBI_FORWARD(IMFReadWriteClassFactory) MBI_FORWARD(IMFDXGIDeviceManager)
 MBI_FORWARD(IMFVideoSampleAllocator) MBI_FORWARD(IMFVideoSampleAllocatorEx) MBI_FORWARD(IMFVideoSampleAllocatorNotify) MBI_FORWARD(IMFVideoSampleAllocatorCallback)
+MBI_FORWARD(IMFTrackedSample) MBI_FORWARD(IMFDesiredSample)
 MBI_FORWARD(IMFShutdown) MBI_FORWARD(ISequentialStream) MBI_FORWARD(IStream) MBI_FORWARD(IMFVideoMediaType) MBI_FORWARD(IMFAudioMediaType)
 
 struct ISequentialStream : IUnknown {
@@ -447,8 +448,17 @@ MBI_INTERFACE(IMFVideoSampleAllocatorNotify, IUnknown, "A792CDBE-C374-4E89-8335-
 MBI_INTERFACE(IMFVideoSampleAllocatorCallback, IUnknown, "992388B4-3372-4F67-8B6F-C84C071F4751", SetCallback, GetFreeSampleCount)
 MBI_INTERFACE(IMFSampleGrabberSinkCallback, IMFClockStateSink, "8C7B80BF-EE42-4B59-B1DF-55668E1BDCA8", OnSetPresentationClock, OnProcessSample, OnShutdown)
 
+struct IMFTrackedSample : IUnknown { virtual HRESULT SetAllocator(IMFAsyncCallback *owner, IUnknown *state) = 0; };
+MBI_INTERFACE(IMFTrackedSample, IUnknown, "245BF8E9-0755-40F7-88A5-AE0F18D55E17", SetAllocator)
+
 // evr.h
 
+struct IMFDesiredSample : IUnknown {
+    virtual HRESULT GetDesiredSampleTimeAndDuration(Out<int64_t> time, Out<int64_t> duration) = 0;
+    virtual void SetDesiredSampleTimeAndDuration(int64_t time, int64_t duration) = 0;
+    virtual void Clear() = 0;
+};
+MBI_INTERFACE(IMFDesiredSample, IUnknown, "56C294D0-753E-4260-8D61-A3D8820B1D54", GetDesiredSampleTimeAndDuration, SetDesiredSampleTimeAndDuration, Clear)
 struct IMFVideoDisplayControl : IUnknown {
     virtual HRESULT GetNativeVideoSize(SIZE *size, SIZE *shape) = 0;
     virtual HRESULT GetIdealVideoSize(SIZE *least, SIZE *most) = 0;

@@ -56,6 +56,8 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `OemToCharBuffW` | user32.dll | implemented | `runtime/src/user_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-oemtocharbuffw) | – | Waits | Waits |
 | `OemToCharW` | user32.dll | implemented | `runtime/src/user_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-oemtocharw) | – | Waits | Waits |
 | `OfferVirtualMemory` | kernelbase.dll, kernel32.dll | partial | `runtime/src/k_memory.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-offervirtualmemory) | – | Waits | Waits |
+| `OfficeCleanupPolicy` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `OfficeInitializePolicy` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
 | `OffsetClipRgn` | gdi32.dll | implemented | `runtime/src/gdi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-offsetcliprgn) | – | Waits | Waits |
 | `OffsetRect` | user32.dll | implemented | `runtime/src/look.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-offsetrect) | – | Waits | Waits |
 | `OffsetRgn` | gdi32.dll | implemented | `runtime/src/gdi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-offsetrgn) | – | Waits | Waits |

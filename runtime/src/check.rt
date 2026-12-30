@@ -435,7 +435,7 @@ fn older_compiler(dll: u64) -> bool {
     let mut wide = [0u16; 18];
     if length(dll) != 18 { return false; }
     for i in 0..18u64 { wide[i as usize] = peek8(dll + i) as u16; }
-    crate::module::older_compiler(&wide as *const [u16; 18] as u64, 18)
+    crate::module::older_compiler(&wide as *const [u16; 18] as usize as u64, 18)
 }
 fn beside_it(s: &Mac, folder: u64, dll: u64) -> bool {
     let mut b = Buffer::new(s);

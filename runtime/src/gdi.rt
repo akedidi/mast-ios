@@ -223,6 +223,7 @@ pub fn of_type<S: Sys>(s: &S, h: u64, kind: u64) -> u64 {
     let t = peek(o + O_TYPE);
     if t == kind || (kind == OBJ_DC && t == OBJ_MEMDC) || (kind == OBJ_PEN && t == OBJ_EXTPEN) { o } else { 0 }
 }
+pub fn is_font<S: Sys>(s: &S, h: u64) -> bool { ready(s); of_type(s, h, OBJ_FONT) != 0 }
 pub fn dc_of<S: Sys>(s: &S, h: u64) -> u64 { ready(s); of_type(s, h, OBJ_DC) }
 pub fn new_object<S: Sys>(s: &S, kind: u64, size: u64) -> (u64, u64) {
     ready(s);

@@ -49,8 +49,8 @@
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright 2026 MetalSharp. AGPL-3.0-only.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Mast looks for Apple’s Game Porting Toolkit in your Downloads folder.</string>
+	<string>Windows programs that you open from there need their files. Mast also finds Apple’s Game Porting Toolkit there.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Mast looks for Steam’s libraries on your drives.</string>
+	<string>Windows programs on your drives need their files. Mast also looks for Steam’s libraries there.</string>
 </dict>
 </plist>

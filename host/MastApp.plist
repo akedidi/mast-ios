@@ -26,6 +26,16 @@
 	<string>public.app-category.utilities</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>The Windows program that you open is in there. It can’t start without its files.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>The Windows program that you open is in there. It can’t start without its files.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>The Windows program that you open is in there. It can’t start without its files.</string>
+	<key>NSRemovableVolumesUsageDescription</key>
+	<string>The Windows program that you open is on there. It can’t start without its files.</string>
+	<key>NSNetworkVolumesUsageDescription</key>
+	<string>The Windows program that you open is on there. It can’t start without its files.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

@@ -5,22 +5,25 @@
 //
 // A thread holds the runtime's lock while it runs the runtime's code and lets it go while it runs the guest's, see
 // `dispatch.s`, or sleeps, see `runtime/src/mac.rt`. It is an os_unfair_lock, which costs no system call while no
-// other thread wants it. Who finds it taken, or others asleep for it, goes to `mast_lock_wait` in host/lock.c.
+// other thread wants it. Who finds it taken, or wanted by one that has waited its time, goes to `mast_lock_wait` in host/lock.c.
 
 #include "host/state.h"
 
 .text
 .p2align 2
 
-// Takes the lock if it is free and nobody sleeps for it, or goes to `tape` or `mast_lock_wait`. Never by os_unfair_lock_lock: a thread
-// that comes too late there by a moment sleeps without being counted, and others go before it without end.
-.set SLEEPERS, 136
+// Takes the lock if it is free, nobody's turn and not asked for, and counts that, or goes to `tape` or `mast_lock_wait`. Never by os_unfair_lock_lock: a
+// thread that comes too late there by a moment sleeps, and others go before it without end.
+.set TAKEN, 4
+.set WANTED, 136 // and `asked`, the upper half
 .macro TAKE tape
     adrp x0, Lruntime@PAGE
     add x0, x0, Lruntime@PAGEOFF
     ldr w1, [x0]
-    ldr w2, [x0, #SLEEPERS]
-    and w2, w2, #0xfff
+    ldr w2, [x0, #WANTED]
+#ifdef MAST_IOS
+    and w2, w2, #0xfff // `sleepers`
+#endif
     orr w1, w1, w2
     cbnz w1, 1f
     stp x29, x30, [sp, #-16]!
@@ -28,19 +31,18 @@
     bl _os_unfair_lock_trylock
     mov w1, w0
     ldp x29, x30, [sp], #16
-    tbz w1, #0, 2f
-    ret
-2:  adrp x0, Lruntime@PAGE
+    adrp x0, Lruntime@PAGE
     add x0, x0, Lruntime@PAGEOFF
-    adrp x1, _mast_tape@PAGE
-    ldr w1, [x1, _mast_tape@PAGEOFF]
-    cbnz w1, 4f
-    b _mast_lock_missed
+    tbz w1, #0, 1f
+    ldr w1, [x0, #TAKEN]
+    add w1, w1, #1
+    str w1, [x0, #TAKEN]
+    ret
     // With a tape the lock is always taken here, and who comes gets the tape's.
 1:  adrp x1, _mast_tape@PAGE
     ldr w1, [x1, _mast_tape@PAGEOFF]
     cbz w1, 3f
-4:  b \tape
+    b \tape
 3:  b _mast_lock_wait
 .endm
 
@@ -229,13 +231,9 @@ Lorder:
 Lorder_end:
 
 .data
-// A `struct mast_lock` of host/lock.h, alone in its line of the cache.
+// A `struct mast_lock` of host/lock.h, whose three parts are alone in their lines of the cache.
 .p2align 7
-Lruntime: .long 0
-.p2align 7
-    .long 0, 0
-    .quad 0
-.p2align 7
+Lruntime: .space 3 * 128
 // Whether a tape records or plays, see host/tape.c: then its lock is the runtime's.
 .globl _mast_tape
 _mast_tape: .long 0

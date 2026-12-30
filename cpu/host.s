@@ -328,7 +328,9 @@ _x86_host_address_bits:
     mrs x9, fpsr
     cbz x9, 1f
     msr fpsr, xzr
-1:
+1:  FILL_REST
+.endm
+.macro FILL_REST
     str xzr, [x28, #0x2D8]
     // NZCV from RFLAGS: N is SF, Z is ZF, C is CF and V is OF.
     ldr x9, [x28, #0x88]
@@ -456,7 +458,18 @@ _x86_host_enter:
     // Translated code has the table of the pages that need no further look here, see `check_bytes` in `src/translate.rt`. It has
     // no frame, and what it calls keeps x29.
     ldr x29, [x28, #0xE8]
-    FILL
+    // Whoever knows that FPSR has no marks but what MXCSR has too says so for this once, with that MXCSR and bit 32: ARM64EC code, which
+    // calls x86-64 code all the time. They can stay then, since they are folded into the same MXCSR again.
+    ldr x9, [x28, #0x1178]
+    cbnz x9, 2f
+1:  FILL
+    br x16
+2:  str xzr, [x28, #0x1178]
+    ldr x10, [x28, #0xA0]
+    orr x10, x10, #(1 << 32)
+    cmp x9, x10
+    b.ne 1b
+    FILL_REST
     br x16
 
 // Where translated code leaves: x9 has the guest's RIP, x12 the kind of exit and x13 the jump it came from.

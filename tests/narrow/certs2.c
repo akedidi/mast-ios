@@ -66,6 +66,15 @@ static void lists(void) {
     CertAddCertificateContextToStore(store, root, CERT_STORE_ADD_ALWAYS, NULL);
     PCCERT_CONTEXT i = CertGetIssuerCertificateFromStore(store, one, NULL, &flags);
     say(", issuer's flags %d %x", i != NULL, flags);
+    // A root is its own issuer, which isn't given, but the checks are made; and without an issuer only the time is known.
+    flags = CERT_STORE_SIGNATURE_FLAG | CERT_STORE_TIME_VALIDITY_FLAG;
+    PCCERT_CONTEXT above = CertGetIssuerCertificateFromStore(store, root, NULL, &flags);
+    say(", root's %d %x %x", above != NULL, flags, GetLastError());
+    HCERTSTORE empty = CertOpenStore(CERT_STORE_PROV_MEMORY, 0, 0, 0, NULL);
+    flags = CERT_STORE_SIGNATURE_FLAG | CERT_STORE_TIME_VALIDITY_FLAG;
+    above = CertGetIssuerCertificateFromStore(empty, one, NULL, &flags);
+    say(", without an issuer %d %x %x", above != NULL, flags, GetLastError());
+    CertCloseStore(empty, 0);
     flags = CERT_STORE_REVOCATION_FLAG | CERT_STORE_SIGNATURE_FLAG;
     BOOL has = CertVerifySubjectCertificateContext(two, i, &flags);
     say(", subject's %d %x", has, flags);

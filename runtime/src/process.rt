@@ -70,6 +70,7 @@ pub fn set_up<S: Sys>(s: &S) -> Result<(), u64> {
     poke(b + OWN_IN_PEB, s.counter_scale());
     if s.narrow() { poke(b + 0x3000 + OWN_IN_PEB, s.counter_scale()); crate::narrow_process::set_up(s); }
     crate::cell::set_up(s);
+    crate::reads::set_up(s);
     s.set_p(PARAMETERS, guest_keep(s, 0x440));
     poke(b + 0x20, s.p(PARAMETERS));
     s.set_p(INPUT_PAGE, text::OEM);
@@ -305,7 +306,11 @@ pub fn set_folder<S: Sys>(s: &S, folder: Wide) {
     }
 }
 
-pub fn environment<S: Place>(s: &S) -> u64 { peek(s.p(PARAMETERS) + 0x80) }
+/// The block of variables. A program may have put one of its own there; a 32-bit one has a place for it that it sees.
+pub fn environment<S: Place>(s: &S) -> u64 {
+    if s.narrow() { let at = crate::narrow_process::environment_place(s); if at != 0 { return peek32(at); } }
+    peek(s.p(PARAMETERS) + 0x80)
+}
 
 fn entry<S: Sys>(s: &S, at: u64) -> Wide { match s.wide(at) { Ok(w) => w, Err(_) => Wide { at: 0, count: 0 } } }
 /// Where a name ends in `NAME=value`. The first unit may be `=` itself, as in `=C:=C:\`.
@@ -316,9 +321,11 @@ pub fn variable<S: Sys>(s: &S, name: Wide) -> Option<Wide> {
     let mut at = environment(s);
     loop {
         let text = entry(s, at);
-        if text.count == 0 { return None; }
-        let n = name_end(text);
-        if text::same(text.first(n), name) { return Some(text.from(n + 1)); }
+        if text.count == 0 || name.count == 0 { return None; }
+        if text::upper(text.get(0)) == text::upper(name.get(0)) {
+            let n = name_end(text);
+            if text::same(text.first(n), name) { return Some(text.from(n + 1)); }
+        }
         at += 2 * text.count + 2;
     }
 }
@@ -330,10 +337,8 @@ pub fn set_variable<S: Sys>(s: &S, name: Wide, value: Option<Wide>) -> bool {
     let new = guest_keep(s, b.size);
     if new == 0 { return false; }
     copy(new, b.at, b.size);
-    let old = peek(p + 0x80);
-    poke(p + 0x80, new);
+    crate::reads::new_block(s, new);
     poke(p + 0x3F0, b.size);
-    heap::free(s, s.p(HEAP), old);
     found || value != None
 }
 /// A block of the environment with that change, and whether the variable was there.
@@ -371,10 +376,8 @@ pub fn replace_environment<S: Sys>(s: &S, block: Wide) {
     let new = guest_keep(s, 2 * block.count);
     if new == 0 { return; }
     copy(new, block.at, 2 * block.count);
-    let old = peek(p + 0x80);
-    poke(p + 0x80, new);
+    crate::reads::new_block(s, new);
     poke(p + 0x3F0, 2 * block.count);
-    heap::free(s, s.p(HEAP), old);
 }
 
 /// Ends the process: the DLLs' code for it, then what the process leaves behind.
@@ -442,6 +445,7 @@ pub fn clocks<S: Sys>(s: &S) {
         poke32(k + 0x2E8, s.memory() / 4096);
         poke(k + 0x300, 10000000);
         s.random(k + 0x330, 4);
+        crate::reads::facts(s, k);
         poke32(k + 0x3C0, s.processors());
         s.tell_processors(s.processors());
         // XState, an XSTATE_CONFIGURATION: the features, those that a call may change, the size of XSAVE's area, and where each is in it.

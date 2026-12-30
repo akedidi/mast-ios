@@ -49,6 +49,9 @@ alias mast=/Applications/Mast.app/Contents/Frameworks/mast.framework/Helpers/mas
 
 ## A game doesn't start
 
+**If Mast shows an alert,** it says what is missing, and has a button for it: [Visual C++ or DirectX](launching.md#a-game-that-brings-none), or a folder that
+macOS keeps from Mast. If not:
+
 1. Start it **through its launcher**, with the launcher open and signed in. Many games end at once without it.
 2. See whether it is on the [list of games](games.md).
 3. Try another graphics engine for one start, here VKD3D / DXVK / D7VK:

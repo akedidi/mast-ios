@@ -19,7 +19,8 @@
 | **Steam** | ● Installs, updates, signs in, shows the library and starts games |
 | **Rockstar Games** | ● Signs in and starts GTA V Enhanced |
 | **Epic Games** | ● Signs in, stays signed in, and starts Hogwarts Legacy, as a person reported |
-| **Ubisoft Connect, Battle.net** | ◐ Install, and show their login. Nobody has signed in yet |
+| **Battle.net** | ● Signs in, stays signed in, installs and starts Diablo II: Resurrected |
+| **Ubisoft Connect** | ◐ Installs, and shows its login. Nobody has signed in yet |
 
 Steam is at its library page in 8 to 10 seconds.
 

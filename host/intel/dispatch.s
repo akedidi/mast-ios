@@ -109,6 +109,10 @@ _mast_intel_enters:
     push qword ptr [rbx + RIP]
     cmp dword ptr [rip + _mast_intel_shares], 0
     jne Lwords_in
+    // What Llocked and its like put back there, if the thread had the Mac's gs before.
+    mov rdx, [rbx + I_IMAGE]
+    mov rax, gs:[0x58]
+    mov [rdx + W_OWN + 0x58], rax
     mov rdi, [rbx + CPU_GS]
     mov eax, SET_GS
     syscall
@@ -253,7 +257,9 @@ _mast_intel_entry:
     cmp qword ptr [rbx + I_STEP], 0
     jne Lstep
 Lstepped:
-    cmp dword ptr [rip + _mast_intel_shares], 0
+    // How this thread came in, whatever the next one does.
+    mov rdx, [rbx + I_IMAGE]
+    cmp qword ptr [rdx + W_STATE], 0
     jne Lwords_back
     mov rdi, [rbx + I_BASE]
     mov eax, SET_GS
@@ -261,7 +267,6 @@ Lstepped:
     mov eax, STOP_SYSCALL
     jmp _mast_intel_left
 Lwords_back:
-    mov rdx, [rbx + I_IMAGE]
     mov rcx, gs:[TEB_SELF]
     words_out rdx
     mov qword ptr [rdx + W_STATE], WORDS_LEAVING
@@ -403,7 +408,7 @@ _mast_intel_end:
     jbe Llocked
 2:  test r13, r13
     jnz 3f
-    cmp dword ptr [rip + _mast_intel_shares], 0
+    cmp dword ptr [rip + _mast_intel_shared], 0
     je 3f
     // Another thread that still saw the program's words here is done with this one, or it isn't and has the lock, see mast_intel_array.
     mfence
@@ -484,7 +489,7 @@ Llocked:
     mov qword ptr [rbx + THREAD_IN_GUEST], 2
     call _mast_runtime_lock
     // Another thread may have written there just before this one left, see mast_intel_array.
-    cmp dword ptr [rip + _mast_intel_shares], 0
+    cmp dword ptr [rip + _mast_intel_shared], 0
     je 1f
     mov rax, [rbx + I_IMAGE]
     mov rax, [rax + W_OWN + 0x58]
@@ -836,7 +841,8 @@ _mast_intel_on_signal:
     jmp _mast_intel_signal
 1:  mov r12, [rbx + TEB_THREAD]
     mov r13d, edi
-    cmp dword ptr [rip + _mast_intel_shares], 0
+    mov rax, [r12 + I_IMAGE]
+    cmp qword ptr [rax + W_STATE], 0
     jne 3f
     push rsi
     push rdx

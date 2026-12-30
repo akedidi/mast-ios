@@ -1,3 +1,3 @@
 /* What macOS says when it asks whether Mast may look into a folder or on a drive. */
-"NSDownloadsFolderUsageDescription" = "Mast cerca il Game Porting Toolkit di Apple nella cartella Download.";
-"NSRemovableVolumesUsageDescription" = "Mast cerca le librerie di Steam sulle tue unità.";
+"NSDownloadsFolderUsageDescription" = "I programmi Windows che apri da lì hanno bisogno dei loro file. Mast vi trova anche il Game Porting Toolkit di Apple.";
+"NSRemovableVolumesUsageDescription" = "I programmi Windows sui tuoi dischi hanno bisogno dei loro file. Mast vi cerca anche le librerie di Steam.";

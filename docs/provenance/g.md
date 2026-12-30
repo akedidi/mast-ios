@@ -18,6 +18,8 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `GdiTransparentBlt` | gdi32.dll | implemented | `runtime/src/gdi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-gditransparentblt) | – | Waits | Waits |
 | `GenerateConsoleCtrlEvent` | kernelbase.dll, kernel32.dll | implemented | `runtime/src/system.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/consoleapi/nf-consoleapi-generateconsolectrlevent) | – | Waits | Waits |
 | `GenerateGPNotification` | userenv.dll | stub | `runtime/src/sys_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-generategpnotification) | – | Waits | Waits |
+| `GenericChainCertificateTrust` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `GenericChainFinalProv` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
 | `GetAcceptExSockaddrs` | ws2_32.dll | implemented | `runtime/src/winsock.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/mswsock/nf-mswsock-getacceptexsockaddrs) | – | Waits | Waits |
 | `GetAcceptLanguagesA` | shlwapi.dll | implemented | `runtime/src/shl_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-getacceptlanguagesa) | – | Waits | Waits |
 | `GetAcceptLanguagesW` | shlwapi.dll | implemented | `runtime/src/shl_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-getacceptlanguagesw) | – | Waits | Waits |

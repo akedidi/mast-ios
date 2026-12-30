@@ -283,8 +283,10 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `NtAlertThreadByThreadId` | ntdll.dll, ntdll.dll | implemented | `runtime/src/thread_api.rt` | no page of its own | – | Waits | Waits |
 | `NtAllocateVirtualMemory` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntallocatevirtualmemory) | 3 fields | Waits | Waits |
 | `NtAllocateVirtualMemoryEx` | ntdll.dll, ntdll.dll | partial | `runtime/src/placeholders.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntallocatevirtualmemoryex) | – | Waits | Waits |
+| `NtAssociateWaitCompletionPacket` | ntdll.dll, ntdll.dll | partial | `runtime/src/port.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/devnotes/ntassociatewaitcompletionpacket) | – | Waits | Waits |
 | `NtCancelIoFileEx` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/devnotes/nt-cancel-io-file-ex) | – | Waits | Waits |
 | `NtCancelTimer` | ntdll.dll, ntdll.dll | implemented | `runtime/src/timer.rt` | no page of its own | – | Waits | Waits |
+| `NtCancelWaitCompletionPacket` | ntdll.dll, ntdll.dll | implemented | `runtime/src/port.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/devnotes/ntcancelwaitcompletionpacket) | – | Waits | Waits |
 | `NtClearEvent` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | no page of its own | – | Waits | Waits |
 | `NtClose` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntclose) | 2 fields | Waits | Waits |
 | `NtCommitTransaction` | ntdll.dll, ntdll.dll | partial | `runtime/src/nt_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntcommittransaction) | – | Waits | Waits |
@@ -304,6 +306,7 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `NtCreateTimer` | ntdll.dll, ntdll.dll | implemented | `runtime/src/timer.rt` | no page of its own | – | Waits | Waits |
 | `NtCreateTransaction` | ntdll.dll, ntdll.dll | partial | `runtime/src/nt_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntcreatetransaction) | – | Waits | Waits |
 | `NtCreateUserProcess` | ntdll.dll, ntdll.dll | partial | `runtime/src/native_start.rt` | no page of its own | – | Waits | Waits |
+| `NtCreateWaitCompletionPacket` | ntdll.dll, ntdll.dll | partial | `runtime/src/port.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/devnotes/ntcreatewaitcompletionpacket) | – | Waits | Waits |
 | `NtDelayExecution` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | no page of its own | – | Waits | Waits |
 | `NtDeleteKey` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntdeletekey) | – | Waits | Waits |
 | `NtDeleteValueKey` | ntdll.dll, ntdll.dll | implemented | `runtime/src/nt.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-ntdeletevaluekey) | – | Waits | Waits |

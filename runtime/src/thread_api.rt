@@ -35,6 +35,7 @@ fn by_number<S: Sys>(s: &S, number: u64) -> u64 {
 /// then. A thread that isn't suspended may run on, as on Windows.
 fn stopped<S: Sys>(s: &S, t: u64) {
     while t != s.thread() && peek(t + SUSPENDED) != 0 && !crate::threads::out_of_guest(s, t) { s.give_way(); }
+    if t != s.thread() && peek(t + SUSPENDED) != 0 { crate::ec::settle(s, t); }
 }
 
 /// The same of a thread of another process, or of one that ended.

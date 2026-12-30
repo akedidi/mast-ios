@@ -1,0 +1,732 @@
+// Copyright 2026 MetalSharp
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! atl.dll: what programs put ActiveX controls in their windows with, and some help with COM. The window class AtlAxWin makes the control
+//! that its window's title names, and any other window becomes a host with AtlAxCreateControl or AtlAxAttachControl.
+//!
+//! From Microsoft's pages of ATL's global functions, of the OLE interfaces that a container has, and of the ambient properties; an article of its
+//! Knowledge Base, Q192560, tells the class's name in this DLL. ATL's own source, its headers too, wasn't read, so what only they tell isn't here:
+//! AtlModuleInit and all that takes an _ATL_MODULE or a map of a class, the functions behind CComPtr, and the DLL's registrar.
+//!
+//! Partial: a control has a window of its own and isn't drawn without one; the host has no IAxWinHostWindow, whose identifier no page tells; messages of
+//! the window aren't reflected to the control, and its keys not offered to it; a page of HTML is one of the web browser control's.
+
+use crate::comobj::*;
+use crate::effects::*;
+use crate::narrow_tables::CALL_STREAM_SEEK;
+use crate::own::{Buffer, Wide, copy, fill};
+use crate::state::*;
+use crate::text;
+use crate::window;
+
+const CLASS_NOT_AVAILABLE: u64 = 0x80040111;
+const NO_WINDOW: u64 = 0x80070578;
+const NO_MEMBER: u64 = 0x80020003;
+const NO_TOOL_SPACE: u64 = 0x800401A1;
+
+const IDISPATCH: (u64, u64) = (0x20400, C0);
+const IOLE_OBJECT: (u64, u64) = (0x112, C0);
+const IPLACE_OBJECT: (u64, u64) = (0x113, C0);
+const IPERSIST: (u64, u64) = (0x10C, C0);
+const IPERSIST_STREAM: (u64, u64) = (0x109, C0);
+const IPERSIST_INIT: (u64, u64) = (0x101B4E077FD52380, 0x13C72E2B00082DAE);
+const ICONTROL_SITE: (u64, u64) = (0x101ABAB4B196B289, 0x071D3400AA009CB6);
+const IPOINTS: (u64, u64) = (0x101ABAB4B196B284, 0x071D3400AA009CB6);
+const IWITH_SITE: (u64, u64) = (0x11CF2BA9FC4801A3, 0x52733D00AA0029A2);
+const ICLASS_INFO2: (u64, u64) = (0x11CEDBAAA6BC3AC0, 0x51B84B00AA00E39D);
+const BROWSER: (u64, u64) = (0x11D0340A8856F961, 0xA205D74FC0006BA9);
+
+// The host of a control: an object with the interfaces of a container, all parts but the first, and then what it keeps.
+const PLACE_PART: u64 = 16;
+const CONTROL_PART: u64 = 24;
+const FRAME_PART: u64 = 32;
+const AMBIENT_PART: u64 = 40;
+const WINDOW: u64 = 48;
+/// The window's own procedure, and whether it takes UTF-16, if the window isn't of the class AtlAxWin.
+const OLD: u64 = 56;
+const OLD_WIDE: u64 = 64;
+/// The control's IUnknown, its IOleObject, its IOleInPlaceObject while it is active, and what it gave the frame as its active object.
+const CONTROL: u64 = 72;
+const OLE: u64 = 80;
+const IN_PLACE: u64 = 88;
+const ACTIVE: u64 = 96;
+const NEXT: u64 = 104;
+/// The program's connection to the control's events.
+const COOKIE: u64 = 112;
+const CONNECTED: u64 = 120;
+const EVENTS: u64 = 128;
+/// While the control is told of its place.
+const PLACING: u64 = 144;
+const SIZE: u64 = 152;
+
+/// Which class an object of one gives for an IID.
+pub fn offers(_class: u64, iid: (u64, u64)) -> u64 {
+    if iid == ICONTROL_SITE { return AX_CONTROL; }
+    if iid.1 != C0 { return NO_CLASS; }
+    match iid.0 { 0x118 => AX_HOST, 0x119 | 0x114 => AX_PLACE, 0x115 | 0x116 => AX_FRAME, 0x20400 => AX_AMBIENT, _ => NO_CLASS }
+}
+pub fn part_place(class: u64) -> u64 { match class { AX_PLACE => PLACE_PART, AX_CONTROL => CONTROL_PART, AX_FRAME => FRAME_PART, AX_AMBIENT => AMBIENT_PART, _ => 0 } }
+pub fn gone<S: Sys>(s: &S, class: u64, o: u64) -> Result<(), Fault> {
+    if class != AX_HOST { return Ok(()); }
+    let_go(s, o)?;
+    unlink(s, o);
+    Ok(())
+}
+fn unlink<S: Sys>(s: &S, o: u64) {
+    let mut link = 0u64;
+    let mut b = s.p(AX_LIST);
+    while b != 0 && b != o { link = b; b = peek(b + NEXT); }
+    if b == o { if link == 0 { s.set_p(AX_LIST, peek(o + NEXT)); } else { poke(link + NEXT, peek(o + NEXT)); } }
+}
+fn of_window<S: Sys>(s: &S, h: u64) -> u64 {
+    let mut b = s.p(AX_LIST);
+    while b != 0 && peek(b + WINDOW) != h { b = peek(b + NEXT); }
+    b
+}
+/// A place for one number or pointer that another function gives.
+fn slot<S: Sys>(s: &S) -> u64 { let r = room(s, 16); if r != 0 { fill(r, 0, 16); } r }
+
+// The class of windows.
+
+pub fn AtlAxWinInit<S: Sys>(s: &S) -> Answer {
+    let name = { let mut b = Buffer::new(s); b.ascii(b"AtlAxWin"); let w = b.done(); task_text(s, w) };
+    let k = room(s, 80);
+    let Some(m) = crate::module::loaded(s, crate::own::ascii(s, b"atl.dll")) else { return Ok(0); };
+    if name == 0 || k == 0 { return Ok(0); }
+    // WNDCLASSEXW: its size, CS_GLOBALCLASS and _DBLCLKS, for the windows of every module, the procedure, the arrow, COLOR_WINDOW, and the name.
+    fill(k, 0, 80);
+    poke32(k, 80);
+    poke32(k + 4, 0x4008);
+    poke(k + 8, crate::module::own(s, m, b"MastAx_Proc"));
+    poke(k + 40, crate::icons::LoadCursorW(s, 0, 32512)?);
+    poke(k + 48, 6);
+    poke(k + 64, name);
+    let before = crate::rtl::last_error(s);
+    let atom = window::RegisterClassExW(s, k)?;
+    let done = atom != 0 || crate::rtl::last_error(s) == 1410;
+    if done { crate::rtl::set_last_error(s, before); }
+    free(s, k);
+    free(s, name);
+    Ok(if done { 1 } else { 0 })
+}
+/// The procedure of every window that is a host.
+pub fn MastAx_Proc<S: Sys>(s: &S, h: u64, message: u64, w: u64, l: u64) -> Answer {
+    let message = message & 0xFFFFFFFF;
+    let o = of_window(s, h);
+    if o == 0 {
+        // WM_CREATE: the title is what the control is made from. With none the host waits for its control.
+        if message == 1 {
+            let title = window::window_text(window::record(s, h));
+            let name = if title.count == 0 { 0 } else { task_text(s, title) };
+            let r = make(s, name, h, 0, 0, 0, 0, 0)?;
+            free(s, name);
+            return Ok(if failed(r) { 0xFFFFFFFFFFFFFFFF } else { 0 });
+        }
+        return crate::defproc::DefWindowProcW(s, h, message, w, l);
+    }
+    MastObject_AddRef(s, o)?;
+    let r = heard(s, o, h, message, w, l);
+    MastObject_Release(s, o)?;
+    r
+}
+fn heard<S: Sys>(s: &S, o: u64, h: u64, message: u64, w: u64, l: u64) -> Answer {
+    match message {
+        // WM_DESTROY, while the control's window is still there.
+        2 => let_go(s, o)?,
+        // WM_SIZE and WM_SETFOCUS.
+        5 => put_there(s, o)?,
+        7 => focus(s, o)?,
+        _ => {}
+    }
+    let r = window::record(s, h);
+    let (old, wide) = (peek(o + OLD), peek(o + OLD_WIDE) != 0);
+    // WM_NCDESTROY, the window's last: it holds its host no longer.
+    if message == 0x82 && peek(o + WINDOW) == h {
+        poke(o + WINDOW, 0);
+        MastObject_Release(s, o)?;
+    }
+    if old == 0 || r == 0 { crate::defproc::DefWindowProcW(s, h, message, w, l) } else { window::call_proc(s, r, old, wide, message, w, l, true) }
+}
+
+// The control in its window.
+
+/// A window's host, made if it has none yet.
+fn host_for<S: Sys>(s: &S, h: u64) -> Answer {
+    let there = of_window(s, h);
+    if there != 0 { return Ok(there); }
+    let o = new(s, AX_HOST, SIZE);
+    if o == 0 { return Ok(0); }
+    for part in AX_PLACE..AX_AMBIENT + 1 { give_part(s, o, part); }
+    let w = window::record(s, h);
+    let Some(m) = crate::module::loaded(s, crate::own::ascii(s, b"atl.dll")) else { return Ok(0); };
+    let own = crate::module::own(s, m, b"MastAx_Proc");
+    if peek(w + window::W_PROC) != own {
+        poke(o + OLD, peek(w + window::W_PROC));
+        poke(o + OLD_WIDE, peek(w + window::W_UNICODE));
+        poke(w + window::W_PROC, own);
+        poke(w + window::W_UNICODE, 1);
+    }
+    // The window has the object's first reference.
+    poke(o + WINDOW, h);
+    poke(o + NEXT, s.p(AX_LIST));
+    s.set_p(AX_LIST, o);
+    Ok(o)
+}
+/// The control goes, the host stays.
+fn let_go<S: Sys>(s: &S, o: u64) -> Result<(), Fault> {
+    let (control, ole) = (peek(o + CONTROL), peek(o + OLE));
+    poke(o + CONTROL, 0);
+    poke(o + OLE, 0);
+    if control == 0 { return Ok(()); }
+    if peek(o + CONNECTED) != 0 { poke(o + CONNECTED, 0); AtlUnadvise(s, control, o + EVENTS, peek(o + COOKIE))?; }
+    let sited = query(s, control, IWITH_SITE)?;
+    if sited != 0 { invoke(s, sited, 3, &[0])?; release(s, sited)?; }
+    // Close with OLECLOSE_NOSAVE, and no client site.
+    if ole != 0 { invoke(s, ole, 6, &[1])?; invoke(s, ole, 3, &[0])?; }
+    for f in [IN_PLACE, ACTIVE].iter() { let p = peek(o + *f); poke(o + *f, 0); release(s, p)?; }
+    release(s, ole)?;
+    release(s, control)?;
+    Ok(())
+}
+/// The window's inside, as a RECT.
+fn inside_of<S: Sys>(s: &S, o: u64, to: u64) -> Result<(), Fault> {
+    let w = window::record(s, peek(o + WINDOW));
+    s.w64(to, 0)?;
+    s.w64(to + 8, 0)?;
+    if w == 0 { return Ok(()); }
+    let r = window::client_rect(w);
+    s.w32(to + 8, r.r as u64)?;
+    s.w32(to + 12, r.b as u64)
+}
+/// Tells the control its size in 1/100 mm, and where it is while it is active: the whole window.
+fn put_there<S: Sys>(s: &S, o: u64) -> Result<(), Fault> {
+    if peek(o + OLE) == 0 || peek(o + PLACING) != 0 { return Ok(()); }
+    let r = room(s, 24);
+    if r == 0 { return Ok(()); }
+    poke(o + PLACING, 1);
+    let done = place(s, o, r);
+    poke(o + PLACING, 0);
+    free(s, r);
+    done
+}
+fn place<S: Sys>(s: &S, o: u64, r: u64) -> Result<(), Fault> {
+    inside_of(s, o, r)?;
+    s.w64(r + 16, s.r64(r + 8)?)?;
+    AtlPixelToHiMetric(s, r + 16, r + 16)?;
+    let (ole, active) = (peek(o + OLE), peek(o + IN_PLACE));
+    // SetExtent for DVASPECT_CONTENT, and SetObjectRects.
+    invoke(s, ole, 17, &[1, r + 16])?;
+    if active != 0 { invoke(s, active, 7, &[r, r])?; }
+    Ok(())
+}
+/// The control's window gets the focus of its host's, once the control knows.
+fn focus<S: Sys>(s: &S, o: u64) -> Result<(), Fault> {
+    if peek(o + IN_PLACE) == 0 { return Ok(()); }
+    verb(s, o, 0xFFFFFFFC)?;
+    let (active, r) = (peek(o + IN_PLACE), slot(s));
+    if active == 0 || r == 0 { free(s, r); return Ok(()); }
+    let done = invoke(s, active, 3, &[r])?;
+    let h = handle_at(s, r)?;
+    free(s, r);
+    if !failed(done) && h != 0 && h != peek(o + WINDOW) { window::SetFocus(s, h)?; }
+    Ok(())
+}
+fn verb<S: Sys>(s: &S, o: u64, which: u64) -> Answer {
+    let r = room(s, 16);
+    if r == 0 { return Ok(E_OUTOFMEMORY); }
+    inside_of(s, o, r)?;
+    let done = invoke(s, peek(o + OLE), 11, &[which, 0, o, 0, as_handle(s, peek(o + WINDOW)), r])?;
+    free(s, r);
+    Ok(done)
+}
+/// A new control's properties: from the program's stream, or those that it begins with.
+fn begin<S: Sys>(s: &S, control: u64, stream: u64) -> Answer {
+    let p = query(s, control, IPERSIST_INIT)?;
+    if p != 0 {
+        // Load or InitNew. A control that has no beginning of its own is as it was made.
+        let r = if stream != 0 { invoke(s, p, 5, &[stream])? } else { invoke(s, p, 8, &[])? };
+        release(s, p)?;
+        return Ok(if r == E_NOTIMPL { S_OK } else { r });
+    }
+    if stream == 0 { return Ok(S_OK); }
+    let p = query(s, control, IPERSIST_STREAM)?;
+    if p == 0 { return Ok(E_NOINTERFACE); }
+    let r = invoke(s, p, 5, &[stream])?;
+    release(s, p)?;
+    Ok(r)
+}
+/// Puts a control in a host. `fresh` is one that has no properties yet.
+fn attach<S: Sys>(s: &S, o: u64, control: u64, fresh: bool, stream: u64) -> Answer {
+    let_go(s, o)?;
+    add_ref(s, control)?;
+    poke(o + CONTROL, control);
+    let ole = query(s, control, IOLE_OBJECT)?;
+    poke(o + OLE, ole);
+    if ole == 0 { return if fresh { begin(s, control, stream) } else { Ok(S_OK) }; }
+    let r = slot(s);
+    if r == 0 { return Ok(E_OUTOFMEMORY); }
+    let told = invoke(s, ole, 22, &[1, r])?;
+    let misc = if failed(told) { 0 } else { s.r32(r)? };
+    free(s, r);
+    // OLEMISC_SETCLIENTSITEFIRST.
+    if misc & 0x20000 != 0 { invoke(s, ole, 3, &[o])?; }
+    if fresh { let r = begin(s, control, stream)?; if failed(r) { return Ok(r); } }
+    if misc & 0x20000 == 0 { invoke(s, ole, 3, &[o])?; }
+    put_there(s, o)?;
+    let sited = query(s, control, IWITH_SITE)?;
+    if sited != 0 { invoke(s, sited, 3, &[o])?; release(s, sited)?; }
+    // OLEMISC_INVISIBLEATRUNTIME: no one sees it. Any other shows itself.
+    if misc & 0x400 != 0 { return Ok(S_OK); }
+    let r = verb(s, o, 0xFFFFFFFB)?;
+    if failed(r) { return Ok(r); }
+    put_there(s, o)?;
+    Ok(S_OK)
+}
+/// What a name says: the class, and a page to go to or to show for the web browser control.
+struct Named { class: (u64, u64), page: Wide, html: bool }
+fn meaning<S: Sys>(s: &S, name: u64) -> Result<Result<Named, u64>, Fault> {
+    let w = s.wide(name)?;
+    let nothing = Wide { at: 0, count: 0 };
+    let mut mark = w.count >= 7;
+    for i in 0..7u64 { if mark && text::lower(w.get(i)) != b"mshtml:"[i as usize] as u64 { mark = false; } }
+    if mark { return Ok(Ok(Named { class: BROWSER, page: w.from(7), html: true })); }
+    let r = room(s, 16);
+    if r == 0 { return Ok(Err(E_OUTOFMEMORY)); }
+    let done = if w.get(0) == 123 { crate::dragdrop::CLSIDFromString(s, name, r)? } else { crate::dragdrop::CLSIDFromProgID(s, name, r)? };
+    let class = guid(s, r)?;
+    free(s, r);
+    if !failed(done) { return Ok(Ok(Named { class, page: nothing, html: false })); }
+    // An address has a scheme, a folder, or a server's usual name; anything else is a control that isn't there.
+    let www = w.count > 4 && text::lower(w.get(0)) == 119 && text::lower(w.get(1)) == 119 && text::lower(w.get(2)) == 119 && w.get(3) == 46;
+    if w.get(0) != 123 && (www || w.find(58) < w.count || w.find(47) < w.count || w.find(92) < w.count) { return Ok(Ok(Named { class: BROWSER, page: w, html: false })); }
+    Ok(Err(done))
+}
+/// A control from its name, in a window: what AtlAxCreateControlEx does. `name` is the program's memory, or 0 for a host without a control.
+fn make<S: Sys>(s: &S, name: u64, h: u64, stream: u64, host_to: u64, control_to: u64, events: u64, sink: u64) -> Answer {
+    if host_to != 0 { s.wp(host_to, 0)?; }
+    if control_to != 0 { s.wp(control_to, 0)?; }
+    if window::record(s, h) == 0 { return Ok(NO_WINDOW); }
+    let mut control = 0u64;
+    let mut named = Named { class: (0, 0), page: Wide { at: 0, count: 0 }, html: false };
+    if name != 0 && s.r16(name)? != 0 {
+        named = match meaning(s, name)? { Ok(n) => n, Err(e) => return Ok(e) };
+        let r = room(s, 40);
+        if r == 0 { return Ok(E_OUTOFMEMORY); }
+        fill(r, 0, 40);
+        put_guid(s, r + 8, named.class)?;
+        put_guid(s, r + 24, (0, C0))?;
+        // CLSCTX_INPROC_SERVER, _INPROC_HANDLER and _LOCAL_SERVER.
+        let done = crate::classes::CoCreateInstance(s, r + 8, 0, 7, r + 24, r)?;
+        control = s.r64(r)?;
+        free(s, r);
+        if failed(done) || control == 0 { return Ok(if failed(done) { done } else { E_FAIL }); }
+    }
+    let o = host_for(s, h)?;
+    if o == 0 { release(s, control)?; return Ok(E_OUTOFMEMORY); }
+    MastObject_AddRef(s, o)?;
+    let mut done = S_OK;
+    if control != 0 {
+        done = attach(s, o, control, true, stream)?;
+        if !failed(done) && events != 0 && sink != 0 && guid(s, events)? != (0, 0) { done = connect(s, o, events, sink)?; }
+        if !failed(done) && named.page.count != 0 { done = crate::webview::shown_by_host(s, control, { let w = s.wide(name)?; if named.html { w.from(7) } else { w } }, named.html)?; }
+        if failed(done) { let_go(s, o)?; }
+    }
+    if !failed(done) {
+        if host_to != 0 { MastObject_AddRef(s, o)?; s.wp(host_to, o)?; }
+        if control_to != 0 && control != 0 { add_ref(s, control)?; s.wp(control_to, control)?; }
+    }
+    release(s, control)?;
+    MastObject_Release(s, o)?;
+    Ok(done)
+}
+fn connect<S: Sys>(s: &S, o: u64, events: u64, sink: u64) -> Answer {
+    let r = slot(s);
+    if r == 0 { return Ok(E_OUTOFMEMORY); }
+    let done = AtlAdvise(s, peek(o + CONTROL), sink, events, r)?;
+    if !failed(done) {
+        poke(o + COOKIE, s.r32(r)?);
+        poke(o + CONNECTED, 1);
+        put_guid(s, o + EVENTS, guid(s, events)?)?;
+    }
+    free(s, r);
+    Ok(done)
+}
+pub fn AtlAxCreateControl<S: Sys>(s: &S, name: u64, h: u64, stream: u64, host: u64) -> Answer { make(s, name, h, stream, host, 0, 0, 0) }
+pub fn AtlAxCreateControlEx<S: Sys>(s: &S, name: u64, h: u64, stream: u64, host: u64, control: u64, events: u64, sink: u64) -> Answer { make(s, name, h, stream, host, control, events, sink) }
+pub fn AtlAxAttachControl<S: Sys>(s: &S, control: u64, h: u64, to: u64) -> Answer {
+    if to != 0 { s.wp(to, 0)?; }
+    if control == 0 { return Ok(E_INVALIDARG); }
+    if window::record(s, h) == 0 { return Ok(NO_WINDOW); }
+    let one = query(s, control, (0, C0))?;
+    if one == 0 { return Ok(E_NOINTERFACE); }
+    let o = host_for(s, h)?;
+    if o == 0 { release(s, one)?; return Ok(E_OUTOFMEMORY); }
+    MastObject_AddRef(s, o)?;
+    let done = attach(s, o, one, false, 0)?;
+    release(s, one)?;
+    if failed(done) { let_go(s, o)?; } else if to != 0 { MastObject_AddRef(s, o)?; s.wp(to, o)?; }
+    MastObject_Release(s, o)?;
+    Ok(done)
+}
+pub fn AtlAxGetHost<S: Sys>(s: &S, h: u64, to: u64) -> Answer {
+    if to == 0 { return Ok(E_POINTER); }
+    s.wp(to, 0)?;
+    let o = if h == 0 { 0 } else { of_window(s, h) };
+    if o == 0 { return Ok(E_FAIL); }
+    MastObject_AddRef(s, o)?;
+    s.wp(to, o)?;
+    Ok(S_OK)
+}
+pub fn AtlAxGetControl<S: Sys>(s: &S, h: u64, to: u64) -> Answer {
+    if to == 0 { return Ok(E_POINTER); }
+    s.wp(to, 0)?;
+    let o = if h == 0 { 0 } else { of_window(s, h) };
+    if o == 0 || peek(o + CONTROL) == 0 { return Ok(E_FAIL); }
+    let control = peek(o + CONTROL);
+    add_ref(s, control)?;
+    s.wp(to, control)?;
+    Ok(S_OK)
+}
+// A dialog's controls of the class AtlAxWin come with it, as each has its name as its text.
+pub fn AtlAxDialogBoxW<S: Sys>(s: &S, instance: u64, name: u64, parent: u64, proc: u64, param: u64) -> Answer { AtlAxWinInit(s)?; crate::dialog::DialogBoxParamW(s, instance, name, parent, proc, param) }
+pub fn AtlAxDialogBoxA<S: Sys>(s: &S, instance: u64, name: u64, parent: u64, proc: u64, param: u64) -> Answer { AtlAxWinInit(s)?; crate::dialog::DialogBoxParamA(s, instance, name, parent, proc, param) }
+pub fn AtlAxCreateDialogW<S: Sys>(s: &S, instance: u64, name: u64, parent: u64, proc: u64, param: u64) -> Answer { AtlAxWinInit(s)?; crate::dialog::CreateDialogParamW(s, instance, name, parent, proc, param) }
+pub fn AtlAxCreateDialogA<S: Sys>(s: &S, instance: u64, name: u64, parent: u64, proc: u64, param: u64) -> Answer { AtlAxWinInit(s)?; crate::dialog::CreateDialogParamA(s, instance, name, parent, proc, param) }
+
+// The host's interfaces: IOleClientSite, IOleInPlaceSite, IOleControlSite, IOleInPlaceFrame, and IDispatch for the ambient properties.
+
+pub const METHODS: [&[u8]; 6] = [b"MastAx_None1", b"MastAx_GetMoniker", b"MastAx_GetContainer", b"MastAx_Fine1", b"MastAx_Fine2", b"MastAx_None1"];
+pub const PLACE_METHODS: [&[u8]; 12] = [b"MastAx_GetWindow", b"MastAx_None2", b"MastAx_Fine1", b"MastAx_Activated", b"MastAx_Fine1", b"MastAx_GetWindowContext", b"MastAx_Scroll",
+    b"MastAx_Fine2", b"MastAx_Deactivated", b"MastAx_None1", b"MastAx_None1", b"MastAx_OnPosRectChange"];
+pub const CONTROL_METHODS: [&[u8]; 7] = [b"MastAx_Fine1", b"MastAx_Fine2", b"MastAx_GetExtendedControl", b"MastAx_TransformCoords", b"MastAx_ControlKey", b"MastAx_Fine2", b"MastAx_None1"];
+pub const FRAME_METHODS: [&[u8]; 12] = [b"MastAx_GetWindow", b"MastAx_None2", b"MastAx_GetBorder", b"MastAx_RequestBorderSpace", b"MastAx_SetBorderSpace", b"MastAx_SetActiveObject",
+    b"MastAx_InsertMenus", b"MastAx_SetMenu", b"MastAx_Fine2", b"MastAx_Fine2", b"MastAx_Fine2", b"MastAx_FrameKey"];
+pub const AMBIENT_METHODS: [&[u8]; 4] = [b"MastAx_GetTypeInfoCount", b"MastAx_GetTypeInfo", b"MastAx_GetIDsOfNames", b"MastAx_Invoke"];
+pub fn MastAx_None1<S: Sys>(_s: &S, _o: u64) -> Answer { Ok(E_NOTIMPL) }
+pub fn MastAx_None2<S: Sys>(_s: &S, _o: u64, _v: u64) -> Answer { Ok(E_NOTIMPL) }
+pub fn MastAx_Fine1<S: Sys>(_s: &S, _o: u64) -> Answer { Ok(S_OK) }
+pub fn MastAx_Fine2<S: Sys>(_s: &S, _o: u64, _v: u64) -> Answer { Ok(S_OK) }
+fn give_none<S: Sys>(s: &S, to: u64, r: u64) -> Answer { if to == 0 { return Ok(E_POINTER); } s.wp(to, 0)?; Ok(r) }
+pub fn MastAx_GetMoniker<S: Sys>(s: &S, _o: u64, _assign: u64, _which: u64, to: u64) -> Answer { give_none(s, to, E_NOTIMPL) }
+pub fn MastAx_GetContainer<S: Sys>(s: &S, _o: u64, to: u64) -> Answer { give_none(s, to, E_NOINTERFACE) }
+pub fn MastAx_GetExtendedControl<S: Sys>(s: &S, _o: u64, to: u64) -> Answer { give_none(s, to, E_NOTIMPL) }
+pub fn MastAx_GetWindow<S: Sys>(s: &S, o: u64, to: u64) -> Answer {
+    if to == 0 { return Ok(E_POINTER); }
+    let h = peek(whole(s, o)? + WINDOW);
+    put_handle(s, to, h)?;
+    Ok(if h == 0 { E_FAIL } else { S_OK })
+}
+pub fn MastAx_Activated<S: Sys>(s: &S, o: u64) -> Answer {
+    let o = whole(s, o)?;
+    if peek(o + IN_PLACE) == 0 { let p = query(s, peek(o + OLE), IPLACE_OBJECT)?; poke(o + IN_PLACE, p); }
+    Ok(S_OK)
+}
+pub fn MastAx_Deactivated<S: Sys>(s: &S, o: u64) -> Answer {
+    let o = whole(s, o)?;
+    let p = peek(o + IN_PLACE);
+    poke(o + IN_PLACE, 0);
+    release(s, p)?;
+    Ok(S_OK)
+}
+pub fn MastAx_GetWindowContext<S: Sys>(s: &S, o: u64, frame: u64, document: u64, place: u64, clip: u64, more: u64) -> Answer {
+    if frame == 0 || document == 0 || place == 0 || clip == 0 || more == 0 { return Ok(E_POINTER); }
+    let o = whole(s, o)?;
+    MastObject_AddRef(s, o)?;
+    s.wp(frame, o + FRAME_PART)?;
+    // The document's window is the frame's.
+    s.wp(document, 0)?;
+    inside_of(s, o, place)?;
+    inside_of(s, o, clip)?;
+    // OLEINPLACEFRAMEINFO, whose size the control gave: fMDIApp, the window, and no accelerators.
+    let step = word_size(s, more);
+    s.w32(more + 4, 0)?;
+    put_handle(s, more + 8, peek(o + WINDOW))?;
+    put_word(s, more + 8 + step, 0)?;
+    s.w32(more + 8 + 2 * step, 0)?;
+    Ok(S_OK)
+}
+/// Its SIZE comes as one value.
+pub fn MastAx_Scroll<S: Sys>(_s: &S, _o: u64, _by: u64) -> Answer { Ok(E_NOTIMPL) }
+/// A control has all of its window, whatever it asks for.
+pub fn MastAx_OnPosRectChange<S: Sys>(s: &S, o: u64, _place: u64) -> Answer { let o = whole(s, o)?; put_there(s, o)?; Ok(S_OK) }
+/// XFORMCOORDS_HIMETRICTOCONTAINER is 4 and _CONTAINERTOHIMETRIC 8; the container's units are pixels.
+pub fn MastAx_TransformCoords<S: Sys>(s: &S, _o: u64, metric: u64, own: u64, flags: u64) -> Answer {
+    if metric == 0 || own == 0 { return Ok(E_POINTER); }
+    let (across, down) = resolution(s)?;
+    for (i, dots) in [across, down].iter().enumerate() {
+        let at = 4 * i as u64;
+        if flags & 4 != 0 {
+            let v = s.r32(metric + at)? as u32 as i32 as f32 * *dots as f32 / 2540.0;
+            s.w32(own + at, v.to_bits() as u64)?;
+        } else if flags & 8 != 0 {
+            let v = f32::from_bits(s.r32(own + at)? as u32) * 2540.0 / *dots as f32;
+            s.w32(metric + at, (if v < 0.0 { v - 0.5 } else { v + 0.5 }) as i32 as u32 as u64)?;
+        } else { return Ok(E_INVALIDARG); }
+    }
+    Ok(S_OK)
+}
+pub fn MastAx_ControlKey<S: Sys>(_s: &S, _o: u64, _message: u64, _with: u64) -> Answer { Ok(S_FALSE) }
+pub fn MastAx_FrameKey<S: Sys>(_s: &S, _o: u64, _message: u64, _command: u64) -> Answer { Ok(S_FALSE) }
+pub fn MastAx_GetBorder<S: Sys>(s: &S, o: u64, to: u64) -> Answer { if to == 0 { return Ok(E_POINTER); } let o = whole(s, o)?; inside_of(s, o, to)?; Ok(S_OK) }
+pub fn MastAx_RequestBorderSpace<S: Sys>(_s: &S, _o: u64, _widths: u64) -> Answer { Ok(NO_TOOL_SPACE) }
+/// NULL is an object that has no tools of its own.
+pub fn MastAx_SetBorderSpace<S: Sys>(_s: &S, _o: u64, widths: u64) -> Answer { Ok(if widths == 0 { S_OK } else { NO_TOOL_SPACE }) }
+pub fn MastAx_SetActiveObject<S: Sys>(s: &S, o: u64, active: u64, _name: u64) -> Answer {
+    let o = whole(s, o)?;
+    add_ref(s, active)?;
+    let old = peek(o + ACTIVE);
+    poke(o + ACTIVE, active);
+    release(s, old)?;
+    Ok(S_OK)
+}
+pub fn MastAx_InsertMenus<S: Sys>(_s: &S, _o: u64, _menu: u64, _widths: u64) -> Answer { Ok(E_NOTIMPL) }
+pub fn MastAx_SetMenu<S: Sys>(_s: &S, _o: u64, _menu: u64, _shared: u64, _active: u64) -> Answer { Ok(S_OK) }
+pub fn MastAx_GetTypeInfoCount<S: Sys>(s: &S, o: u64, to: u64) -> Answer { crate::firewall::MastFw_GetTypeInfoCount(s, o, to) }
+pub fn MastAx_GetTypeInfo<S: Sys>(s: &S, o: u64, i: u64, locale: u64, to: u64) -> Answer { crate::firewall::MastFw_GetTypeInfo(s, o, i, locale, to) }
+pub fn MastAx_GetIDsOfNames<S: Sys>(s: &S, o: u64, iid: u64, names: u64, count: u64, locale: u64, to: u64) -> Answer { crate::firewall::MastFw_GetIDsOfNames(s, o, iid, names, count, locale, to) }
+/// The ambient properties, DISPID_AMBIENT_*.
+pub fn MastAx_Invoke<S: Sys>(s: &S, _o: u64, id: u64, _iid: u64, _locale: u64, flags: u64, _arguments: u64, to: u64, _exception: u64, _argument: u64) -> Answer {
+    // DISPATCH_PROPERTYGET.
+    if flags & 2 == 0 { return Ok(NO_MEMBER); }
+    const LONG: u64 = 3;
+    const BOOL: u64 = 11;
+    let (kind, value) = match id as u32 as i32 {
+        // BACKCOLOR and FORECOLOR: COLOR_WINDOW and _WINDOWTEXT.
+        -701 => (LONG, 0x80000005),
+        -704 => (LONG, 0x80000008),
+        -705 => (LONG, crate::k_text::GetUserDefaultLCID(s)?),
+        // USERMODE: the program runs, no one designs it.
+        -709 => (BOOL, 0xFFFF),
+        // MESSAGEREFLECT, UIDEAD, SHOWGRABHANDLES, SHOWHATCHING, DISPLAYASDEFAULT and SUPPORTSMNEMONICS.
+        -706 | -710 | -711 | -712 | -713 | -714 => (BOOL, 0),
+        _ => return Ok(NO_MEMBER),
+    };
+    if to == 0 { return Ok(E_POINTER); }
+    s.clear(to, if thin(s, to) { 16 } else { 24 })?;
+    s.w16(to, kind)?;
+    if kind == BOOL { s.w16(to + 8, value)?; } else { s.w32(to + 8, value)?; }
+    Ok(S_OK)
+}
+
+// Connection points.
+
+/// What an object's IConnectionPointContainer has for an interface, or an error.
+fn point_of<S: Sys>(s: &S, o: u64, iid: u64) -> Result<Result<u64, u64>, Fault> {
+    if o == 0 { return Ok(Err(E_INVALIDARG)); }
+    let points = query(s, o, IPOINTS)?;
+    if points == 0 { return Ok(Err(E_NOINTERFACE)); }
+    let r = room(s, 32);
+    if r == 0 { release(s, points)?; return Ok(Err(E_OUTOFMEMORY)); }
+    fill(r, 0, 32);
+    put_guid(s, r + 8, guid(s, iid)?)?;
+    let done = invoke(s, points, 4, &[r + 8, r])?;
+    let p = word(s, r)?;
+    free(s, r);
+    release(s, points)?;
+    Ok(if failed(done) { Err(done) } else if p == 0 { Err(E_FAIL) } else { Ok(p) })
+}
+pub fn AtlAdvise<S: Sys>(s: &S, o: u64, sink: u64, iid: u64, to: u64) -> Answer {
+    let p = match point_of(s, o, iid)? { Ok(p) => p, Err(e) => return Ok(e) };
+    let done = invoke(s, p, 5, &[sink, to])?;
+    release(s, p)?;
+    Ok(done)
+}
+pub fn AtlUnadvise<S: Sys>(s: &S, o: u64, iid: u64, cookie: u64) -> Answer {
+    let p = match point_of(s, o, iid)? { Ok(p) => p, Err(e) => return Ok(e) };
+    let done = invoke(s, p, 6, &[cookie & 0xFFFFFFFF])?;
+    release(s, p)?;
+    Ok(done)
+}
+
+// The default interface that an object calls its program with, from its type library.
+
+/// Where TYPEATTR has cImplTypes.
+fn implemented<S: Sys>(s: &S, a: u64) -> Answer { s.r16(member(s, a, 52, 48)) }
+/// The source interface of a class: the implemented type with IMPLTYPEFLAG_FDEFAULT and _FSOURCE.
+fn source_of<S: Sys>(s: &S, class: u64, r: u64) -> Result<Result<(u64, u64), u64>, Fault> {
+    s.w64(r, 0)?;
+    let done = invoke(s, class, 3, &[r])?;
+    if failed(done) { return Ok(Err(done)); }
+    let a = word(s, r)?;
+    let count = implemented(s, a)?;
+    invoke(s, class, 19, &[a])?;
+    for i in 0..count {
+        s.w64(r, 0)?;
+        if failed(invoke(s, class, 9, &[i, r])?) || s.r32(r)? & 3 != 3 { continue; }
+        let done = invoke(s, class, 8, &[i, r])?;
+        if failed(done) { return Ok(Err(done)); }
+        let number = s.r32(r)?;
+        s.w64(r, 0)?;
+        let done = invoke(s, class, 14, &[number, r])?;
+        if failed(done) { return Ok(Err(done)); }
+        let t = word(s, r)?;
+        s.w64(r, 0)?;
+        let done = invoke(s, t, 3, &[r])?;
+        let mut iid = (0, 0);
+        if !failed(done) { let a = word(s, r)?; iid = guid(s, a)?; invoke(s, t, 19, &[a])?; }
+        release(s, t)?;
+        return Ok(if failed(done) { Err(done) } else { Ok(iid) });
+    }
+    Ok(Err(E_FAIL))
+}
+pub fn AtlGetObjectSourceInterface<S: Sys>(s: &S, o: u64, library: u64, iid: u64, major: u64, minor: u64) -> Answer {
+    if library == 0 || iid == 0 || major == 0 || minor == 0 { return Ok(E_POINTER); }
+    put_guid(s, library, (0, 0))?;
+    put_guid(s, iid, (0, 0))?;
+    s.w16(major, 0)?;
+    s.w16(minor, 0)?;
+    if o == 0 { return Ok(E_POINTER); }
+    let dispatch = query(s, o, IDISPATCH)?;
+    if dispatch == 0 { return Ok(E_NOINTERFACE); }
+    let r = room(s, 40);
+    if r == 0 { release(s, dispatch)?; return Ok(E_OUTOFMEMORY); }
+    fill(r, 0, 40);
+    // Its type, and the library that has it.
+    let mut done = invoke(s, dispatch, 4, &[0, 0, r])?;
+    let info = if failed(done) { 0 } else { word(s, r)? };
+    release(s, dispatch)?;
+    let mut found = 0u64;
+    if info != 0 {
+        s.w64(r, 0)?;
+        done = invoke(s, info, 18, &[r, r + 8])?;
+        found = if failed(done) { 0 } else { word(s, r)? };
+        release(s, info)?;
+    } else if !failed(done) { done = E_FAIL; }
+    if found != 0 {
+        done = library_source(s, o, found, r, library, iid, major, minor)?;
+        release(s, found)?;
+    }
+    free(s, r);
+    Ok(done)
+}
+fn library_source<S: Sys>(s: &S, o: u64, found: u64, r: u64, library: u64, iid: u64, major: u64, minor: u64) -> Answer {
+    // TLIBATTR: its identifier, a locale, a system, and the version's two numbers.
+    s.w64(r, 0)?;
+    let done = invoke(s, found, 7, &[r])?;
+    if failed(done) { return Ok(done); }
+    let a = word(s, r)?;
+    put_guid(s, library, guid(s, a)?)?;
+    s.w16(major, s.r16(a + 24)?)?;
+    s.w16(minor, s.r16(a + 26)?)?;
+    invoke(s, found, 12, &[a])?;
+    // IProvideClassInfo2::GetGUID with GUIDKIND_DEFAULT_SOURCE_DISP_IID.
+    let info = query(s, o, ICLASS_INFO2)?;
+    if info != 0 {
+        let done = invoke(s, info, 4, &[1, r + 16])?;
+        release(s, info)?;
+        if !failed(done) { put_guid(s, iid, guid(s, r + 16)?)?; return Ok(S_OK); }
+    }
+    let persist = query(s, o, IPERSIST)?;
+    // One that streams itself may say IPersist only by the longer interface's name.
+    let persist = if persist != 0 { persist } else { query(s, o, IPERSIST_INIT)? };
+    if persist == 0 { return Ok(E_NOINTERFACE); }
+    let done = invoke(s, persist, 3, &[r + 16])?;
+    release(s, persist)?;
+    if failed(done) { return Ok(done); }
+    s.w64(r, 0)?;
+    let done = invoke(s, found, 6, &[r + 16, r])?;
+    if failed(done) { return Ok(done); }
+    let class = word(s, r)?;
+    let source = source_of(s, class, r)?;
+    release(s, class)?;
+    Ok(match source { Ok(g) => { put_guid(s, iid, g)?; S_OK } Err(e) => e })
+}
+
+// An interface for another thread, in a stream.
+
+fn to_start<S: Sys>(s: &S, stream: u64) -> Answer { invoke_as(s, stream, 5, &[0, 0, 0], CALL_STREAM_SEEK) }
+pub fn AtlMarshalPtrInProc<S: Sys>(s: &S, o: u64, iid: u64, to: u64) -> Answer {
+    if to == 0 { return Ok(E_POINTER); }
+    s.wp(to, 0)?;
+    let r = slot(s);
+    if r == 0 { return Ok(E_OUTOFMEMORY); }
+    let done = crate::stream::CreateStreamOnHGlobal(s, 0, 1, r)?;
+    let stream = s.r64(r)?;
+    free(s, r);
+    if failed(done) { return Ok(done); }
+    // MSHCTX_INPROC and MSHLFLAGS_TABLESTRONG.
+    let done = crate::marshal::CoMarshalInterface(s, stream, iid, o, 3, 0, 1)?;
+    if failed(done) { release(s, stream)?; } else { s.wp(to, stream)?; }
+    Ok(done)
+}
+pub fn AtlUnmarshalPtr<S: Sys>(s: &S, stream: u64, iid: u64, to: u64) -> Answer {
+    if to == 0 { return Ok(E_POINTER); }
+    s.wp(to, 0)?;
+    if stream == 0 { return Ok(E_INVALIDARG); }
+    let done = to_start(s, stream)?;
+    if failed(done) { return Ok(done); }
+    let r = slot(s);
+    if r == 0 { return Ok(E_OUTOFMEMORY); }
+    let done = crate::marshal::CoUnmarshalInterface(s, stream, iid, r)?;
+    let o = s.r64(r)?;
+    free(s, r);
+    if !failed(done) { s.wp(to, o)?; }
+    Ok(done)
+}
+pub fn AtlFreeMarshalStream<S: Sys>(s: &S, stream: u64) -> Answer {
+    if stream == 0 { return Ok(S_OK); }
+    to_start(s, stream)?;
+    let done = crate::marshal::CoReleaseMarshalData(s, stream)?;
+    release(s, stream)?;
+    Ok(done)
+}
+
+// The rest.
+
+/// Dots per inch of the screen.
+fn resolution<S: Sys>(s: &S) -> Result<(u64, u64), Fault> {
+    let dc = crate::paint::GetDC(s, 0)?;
+    // LOGPIXELSX and LOGPIXELSY.
+    let found = (crate::gdi::GetDeviceCaps(s, dc, 88)?, crate::gdi::GetDeviceCaps(s, dc, 90)?);
+    crate::paint::ReleaseDC(s, 0, dc)?;
+    Ok(found)
+}
+fn sizes<S: Sys>(s: &S, from: u64, to: u64, metric: bool) -> Answer {
+    if from == 0 || to == 0 { return Ok(0); }
+    let (across, down) = resolution(s)?;
+    for (i, dots) in [across, down].iter().enumerate() {
+        let at = 4 * i as u64;
+        let v = s.r32(from + at)?;
+        let v = if metric { crate::k_base::MulDiv(s, v, 2540, *dots)? } else { crate::k_base::MulDiv(s, v, *dots, 2540)? };
+        s.w32(to + at, v)?;
+    }
+    Ok(0)
+}
+pub fn AtlHiMetricToPixel<S: Sys>(s: &S, from: u64, to: u64) -> Answer { sizes(s, from, to, false) }
+pub fn AtlPixelToHiMetric<S: Sys>(s: &S, from: u64, to: u64) -> Answer { sizes(s, from, to, true) }
+/// DVTARGETDEVICE: its size, and where in it the driver's, the device's and the port's names and the DEVMODE are, 0 for none.
+pub fn AtlCreateTargetDC<S: Sys>(s: &S, dc: u64, target: u64) -> Answer {
+    if target == 0 && dc != 0 { return Ok(dc); }
+    let mut parts = [0u64; 4];
+    if target != 0 { for i in 0..4u64 { let by = s.r16(target + 4 + 2 * i)?; parts[i as usize] = if by == 0 { 0 } else { target + by }; } }
+    if parts[0] == 0 && parts[1] == 0 {
+        let name = { let mut b = Buffer::new(s); b.ascii(b"DISPLAY"); let w = b.done(); task_text(s, w) };
+        let made = crate::gdi::CreateDCW(s, name, 0, 0, 0)?;
+        free(s, name);
+        return Ok(made);
+    }
+    crate::gdi::CreateDCW(s, parts[0], parts[1], parts[2], parts[3])
+}
+/// TRUE once the object is signaled. Partial: FALSE when the thread is told to quit first, and the message stays for the program's own loop.
+pub fn AtlWaitWithMessageLoop<S: Sys>(s: &S, event: u64) -> Answer {
+    let r = room(s, 64);
+    if r == 0 { return Ok(0); }
+    s.w64(r, event)?;
+    loop {
+        // QS_ALLINPUT.
+        let got = crate::user::MsgWaitForMultipleObjects(s, 1, r, 0, 0xFFFFFFFF, 0x4FF)?;
+        if got != 1 { free(s, r); return Ok(if got == 0 { 1 } else { 0 }); }
+        while crate::user::PeekMessageW(s, r + 8, 0, 0, 0, 1)? != 0 {
+            // WM_QUIT.
+            if s.r32(r + 16)? == 0x12 { let code = s.r32(r + 24)?; free(s, r); crate::user::PostQuitMessage(s, code)?; return Ok(0); }
+            crate::user::TranslateMessage(s, r + 8)?;
+            crate::user::DispatchMessageW(s, r + 8)?;
+        }
+    }
+}
+/// The DLL's only class is its registrar, of which no page tells the identifier.
+pub fn DllGetClassObject<S: Sys>(s: &S, _class: u64, _iid: u64, to: u64) -> Answer { if to == 0 { return Ok(E_INVALIDARG); } s.wp(to, 0)?; Ok(CLASS_NOT_AVAILABLE) }
+/// S_FALSE, it stays.
+pub fn DllCanUnloadNow<S: Sys>(_s: &S) -> Answer { Ok(S_FALSE) }
+pub fn DllRegisterServer<S: Sys>(_s: &S) -> Answer { Ok(S_OK) }
+pub fn DllUnregisterServer<S: Sys>(_s: &S) -> Answer { Ok(S_OK) }

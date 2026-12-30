@@ -76,7 +76,9 @@ Lrun:
     bl _mast_arm_run
 #ifndef MAST_IOS
     b 2f
-3:  bl _mast_ec_run
+    // No `bl`, see where that ends.
+3:  adr x30, 2f
+    b _mast_ec_run
 #endif
 2:  mov x20, x0
     // 2: it runs no guest code while it waits for the lock. Whoever drops translated code need not wait until this one gets it,

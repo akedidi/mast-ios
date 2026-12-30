@@ -37,6 +37,8 @@ pub const DEBUG: u64 = 14;
 pub const HELD: u64 = 15;
 /// The object directory of the session, see `BaseGetNamedObjectDirectory`.
 pub const DIRECTORY: u64 = 16;
+/// A wait completion packet, see `port`.
+pub const WAIT_PACKET: u64 = 17;
 pub const HELD_KIND: u64 = 32;
 pub const HELD_NEXT: u64 = 40;
 /// A power request, see `k_power`; a service control manager's handle or a service's, see `services`; an activation
@@ -75,10 +77,18 @@ pub const WAITERS: u64 = 56;
 pub const ORPHANED: u64 = 64;
 /// Of a thread: its records while it runs, its number, and the code it ended with.
 pub const RECORDS: u64 = 72;
-/// While the thread waits for a pipe to have something to read: 1 more than the descriptor that wakes it when it closes, and
-/// IO_CANCELLED once CancelSynchronousIo has closed it. Else 0.
+/// While the thread waits for a pipe to have something to read, or room: 1 more than the descriptor that wakes it when it closes, and
+/// once that was closed to stop the wait IO_CANCELLED, or IO_DISCONNECTED if the pipe isn't there any more. IO_QUEUED while it waits for
+/// its turn at the pipe. Else 0.
 pub const IO_WAIT: u64 = 272;
+/// The pipe that it waits for then, and the OVERLAPPED or IO_STATUS_BLOCK of the call, see `hold`.
+pub const IO_FILE: u64 = 304;
+pub const IO_ASKED: u64 = 312;
+/// The stream that wakes the thread so, from its first wait on: the descriptor of its other end << 32 | of the end that it polls.
+pub const IO_STREAM: u64 = 320;
 pub const IO_CANCELLED: u64 = 0xFFFFFFFFFFFFFFFF;
+pub const IO_DISCONNECTED: u64 = 0xFFFFFFFFFFFFFFFE;
+pub const IO_QUEUED: u64 = 0xFFFFFFFFFFFFFFFD;
 pub const NUMBER: u64 = 80;
 pub const CODE: u64 = 88;
 /// Of a thread that ended: when, and how long it ran the program and the system.
@@ -102,7 +112,7 @@ pub const IDEAL: u64 = 288;
 pub const BACKGROUND: u64 = 0x100000000;
 pub const SETS: u64 = 296;
 
-pub const SIZE: u64 = 304;
+pub const SIZE: u64 = 328;
 pub const THIS_PROCESS: u64 = 0xFFFFFFFFFFFFFFFF;
 pub const THIS_THREAD: u64 = 0xFFFFFFFFFFFFFFFE;
 
@@ -248,8 +258,9 @@ pub fn close<S: Sys>(s: &S, handle: u64) -> u64 {
     let i = (handle >> 2) - 1;
     if i < s.p(HANDLE_FREE) { s.set_p(HANDLE_FREE, i); }
     crate::cell::handle_closed(s, i);
-    let pipe = peek(object + TYPE) == FILE && peek(object + crate::file::DEVICE) == crate::path::PIPE_DEVICE && peek(object + COUNT) > 1;
-    let socket = peek(object + TYPE) == FILE && peek(object + crate::file::DEVICE) == crate::path::SOCKET_DEVICE && peek(object + COUNT) > 1;
+    let shared = peek(object + TYPE) == FILE && peek(object + COUNT) > 1;
+    let socket = shared && peek(object + crate::file::DEVICE) == crate::path::SOCKET_DEVICE;
+    let pipe = shared && crate::named_pipe::can_wait(object) && !handled(s, object);
     // A section may still have the object, but the file isn't open any more.
     if peek(object + TYPE) == FILE && crate::opens::noted(object) && (peek(object + COUNT) == 1 || !handled(s, object)) { crate::opens::left(s, object); }
     if peek(object + TYPE) == PORT { crate::port::handle_closed(s, object); }
@@ -257,6 +268,21 @@ pub fn close<S: Sys>(s: &S, handle: u64) -> u64 {
     if pipe { crate::named_pipe::handle_closed(s, object); }
     if socket { crate::winsock::handle_closed(s, object); }
     SUCCESS
+}
+
+/// Around a call that works with a file: it stays, also if another thread closes its last handle meanwhile, so nothing may end the thread
+/// in between. The program can cancel the call by the OVERLAPPED or IO_STATUS_BLOCK that it `asked` with. A socket counts itself who waits
+/// for it, see `winsock`.
+pub fn hold<S: Sys>(s: &S, o: u64, asked: u64) {
+    if peek(o + crate::file::DEVICE) == crate::path::SOCKET_DEVICE { return; }
+    poke(o + COUNT, peek(o + COUNT) + 1);
+    if s.t(OWN_OBJECT) != 0 { poke(s.t(OWN_OBJECT) + IO_ASKED, asked); }
+}
+pub fn unhold<S: Sys>(s: &S, o: u64) {
+    if peek(o + crate::file::DEVICE) == crate::path::SOCKET_DEVICE { return; }
+    let left = peek(o + crate::file::STATE) & crate::file::LEFT != 0 && peek(o + COUNT) > 1;
+    release(s, o);
+    if left { crate::named_pipe::handle_closed(s, o); }
 }
 
 /// Lets go of a reference to an object, a handle's or another object's, and of the object with its last.
@@ -272,6 +298,7 @@ pub fn release<S: Sys>(s: &S, object: u64) {
         if peek(object + TYPE) == SECTION { crate::k_base::section_closed(s, object); }
         if peek(object + TYPE) == TIMER { crate::timer::closed(s, object); }
         if peek(object + TYPE) == PORT { crate::port::closed(s, object); }
+        if peek(object + TYPE) == WAIT_PACKET { crate::port::packet_closed(s, object); }
         if peek(object + TYPE) == SNAPSHOT { crate::peers::snapshot_closed(s, object); }
         if peek(object + TYPE) == HELD { crate::k_power::held_closed(s, object); }
         if peek(object + TYPE) == crate::job::JOB { crate::job::closed(s, object); }

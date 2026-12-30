@@ -143,6 +143,17 @@ int wmain(void) {
     snap(3);
     f = look(0, HIGH - 60, WIDE - 30, HIGH, RGB(0, 102, 204));
     CHECK(f.count > 20, "the link at the end: %d", f.count);
+
+    // A text that says by its first bytes that it is UTF-8, and one that doesn't.
+    WCHAR text[64];
+    static const char *const texts[] = { "\xEF\xBB\xBFHello \xE2\x80\x9C\xC3\xA4\xE2\x80\x9D", "Hello \x93\xE4\x94" };
+    for (int k = 0; k < 2; k++) {
+        const char *plain = texts[k];
+        EDITSTREAM t = { (DWORD_PTR)&plain, 0, reads };
+        SendMessageW(control, EM_STREAMIN, SF_TEXT, (LPARAM)&t);
+        GetWindowTextW(control, text, 64);
+        CHECK(!wcscmp(text, L"Hello \x201C\xE4\x201D"), "a text %s UTF-8's mark: %ls", k ? "without" : "with", text);
+    }
     DestroyWindow(parent);
     printf("rich: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

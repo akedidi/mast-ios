@@ -16,7 +16,10 @@ enum {
     CALL_SETS = 16,                 // the setters that calls.s has, by the order there
     CALL_DRAWS = 56,                // the draws that it has
 };
+// Whether a function of a bridge calls nothing of the program's: Native.quiet. QUIET_ENDS is one after which none is known to be so.
+enum { QUIET_NOT, QUIET, QUIET_ENDS };
 #ifdef MAST_IOS
+static inline uint8_t calls_quiet(const char *module, const char *name, const Types *types) { (void)module, (void)name, (void)types; return QUIET_NOT; }
 static inline uint8_t calls_kind(const char *module, const char *name) { (void)module, (void)name; return CALL_KEEPS; }
 static inline void calls_ahead(void) {}
 static inline size_t calls_before_stub(uint8_t *to, const Native *n, uint32_t number) { (void)to, (void)n, (void)number; return 0; }
@@ -24,6 +27,7 @@ static inline uint8_t *calls_room(const Native *n) { (void)n; return NULL; }
 static inline uint8_t calls_sight(const char *module, const char *name) { (void)module, (void)name; return 0; }
 static inline void calls_drawn(const Native *n, uint64_t first) { (void)n, (void)first; }
 #else
+uint8_t calls_quiet(const char *module, const char *name, const Types *types);
 #define CALL_MOST 128
 typedef struct Crossing {
     uint32_t what, turn, start, count;

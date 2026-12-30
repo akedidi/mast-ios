@@ -668,6 +668,18 @@ ThreadingModel = sz "Both"
 @ = sz "inseng.dll"
 ThreadingModel = sz "Both"
 
+# mlang.dll's two classes: code pages, languages and fonts, and a conversion.
+[Registry\Machine\Software\Classes\CLSID\{275C23E2-3747-11D0-9FEA-00AA003F8646}]
+@ = sz "Multi Language Support"
+[Registry\Machine\Software\Classes\CLSID\{275C23E2-3747-11D0-9FEA-00AA003F8646}\InprocServer32]
+@ = sz "mlang.dll"
+ThreadingModel = sz "Both"
+[Registry\Machine\Software\Classes\CLSID\{D66D6F99-CDAA-11D0-B822-00C04FC9B31F}]
+@ = sz "Multi Language ConvertCharset"
+[Registry\Machine\Software\Classes\CLSID\{D66D6F99-CDAA-11D0-B822-00C04FC9B31F}\InprocServer32]
+@ = sz "mlang.dll"
+ThreadingModel = sz "Both"
+
 # The web browser control of ieframe.dll.
 [Registry\Machine\Software\Classes\CLSID\{8856F961-340A-11D0-A96B-00C04FD705A2}]
 @ = sz "Microsoft Web Browser"

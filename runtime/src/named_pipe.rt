@@ -14,7 +14,7 @@ use crate::k_base::{fail, refuse};
 use crate::k_files;
 use crate::mac::Mac;
 use crate::object::{self, COUNT, FILE};
-use crate::own::{Wide, give_back, keep, scratch};
+use crate::own::{SCRATCH, Wide, give_back, keep, scratch};
 use crate::path::PIPE_DEVICE;
 use crate::rtl::set_last_error;
 use crate::state::*;
@@ -33,6 +33,12 @@ pub const P_SIZES: u64 = 240;
 const P_PENDING: u64 = 248;
 /// The first of those that weren't cancelled, oldest first.
 const P_REQUESTS: u64 = 256;
+/// Who has the turn to write to a pipe, and to read a message of it or from a pipe of the Mac's own kind: a thread's records, or 0. The
+/// others wait in the order they came, the threads of requests among them, and who ends its turn gives it to the first of them, so
+/// that none who comes meanwhile is before it.
+const WRITER: u64 = 272;
+const READER: u64 = 280;
+const TURN_KEY: u64 = 13 << 56;
 
 // The bits of P_STATE.
 const SERVER: u64 = 1;
@@ -47,10 +53,6 @@ const ENDED: u64 = 128;
 pub const MAILSLOT: u64 = 256;
 /// Among what another process gets to know, not in P_STATE: an instance that still listens, with the pipe's socket.
 const LISTENS: u64 = 512;
-/// A thread reads a message of it, whose size comes first: another one's turn is after that.
-const READING: u64 = 2048;
-/// A thread writes what there was no room for at once: the Mac would let others' bytes in between.
-const WRITING: u64 = 4096;
 /// No pipe, but where they are: what `\\??\\pipe\\` opens. Names start from it.
 const ALL_PIPES: u64 = 1024;
 
@@ -146,39 +148,199 @@ fn pipe_of<S: Sys>(s: &S, h: u64) -> Result<u64, u64> {
 pub fn is_stream<S: Sys>(s: &S, o: u64) -> bool {
     peek(o + DEVICE) == 0 && peek(o + STATE) & crate::file::SEEKS == 0 && match s.stat_open(peek(o + FD)) { Ok(stat) => stat.kind == 1 || stat.kind == 12, Err(_) => false }
 }
-/// Waits until a pipe has something to read or has ended. False if CancelSynchronousIo stopped the wait: a second stream, whose other
-/// end that closes, wakes this thread as well.
-pub fn await_data<S: Sys>(s: &S, fd: u64) -> bool {
-    if s.readable(fd, 0) { return true; }
+/// Whether it is a pipe of `stream_pair`, as CreatePipe's are, and not one of the Mac's own kind, which a shell gives.
+pub fn is_pair<S: Sys>(s: &S, o: u64) -> bool { match s.stat_open(peek(o + FD)) { Ok(stat) => stat.kind == 12, Err(_) => false } }
+
+// Waiting for a pipe. A call that can't go on at once waits from `wait_begins` to `wait_ends`, and looks again after each step of it, with
+// the runtime's lock from the look to the next step. CancelSynchronousIo, CancelIoEx, TerminateThread, DisconnectNamedPipe and the close of
+// the last handle stop it for good: a second stream, whose other end they close, wakes the thread as well. One that was stopped by
+// DisconnectNamedPipe has no pipe any more, and the number of its descriptor may be the next client's. On Windows the thread that closes
+// would wait for the one that reads. Who calls these keeps the file, see `object::hold`.
+
+/// In the place of the stream that wakes a call: it doesn't wait yet.
+const NOT_YET: u64 = 0xFFFFFFFFFFFFFFFE;
+/// From now on the call can be stopped: the stream that wakes it then, or NONE_FD, for which poll waits for ever, if nothing can.
+fn wait_begins<S: Sys>(s: &S, file: u64) -> u64 {
     let o = s.t(OWN_OBJECT);
-    if o == 0 { s.readable(fd, crate::sync::FOREVER); return true; }
-    let Ok((near, far)) = s.stream_pair() else { s.readable(fd, crate::sync::FOREVER); return true; };
-    poke(o + object::IO_WAIT, far + 1);
-    s.either_readable(fd, near);
-    let stopped = peek(o + object::IO_WAIT) == object::IO_CANCELLED;
-    poke(o + object::IO_WAIT, 0);
-    s.close(near);
-    if !stopped { s.close(far); }
-    !stopped
+    if o == 0 { return NONE_FD; }
+    if peek(o + object::IO_STREAM) == 0 {
+        let Ok((near, far)) = s.stream_pair() else { return NONE_FD; };
+        poke(o + object::IO_STREAM, far << 32 | near);
+    }
+    let both = peek(o + object::IO_STREAM);
+    poke(o + object::IO_FILE, file);
+    poke(o + object::IO_WAIT, (both >> 32) + 1);
+    both & 0xFFFFFFFF
 }
-/// Ends the wait of the thread whose object this is, if it has one.
-pub fn stop_waiting<S: Sys>(s: &S, o: u64) -> bool {
+/// The same for what goes on though it was cancelled: DisconnectNamedPipe and the last close still have to wake it, as the Mac's poll
+/// forgets a descriptor that closes.
+fn wait_goes_on<S: Sys>(s: &S, file: u64, near: u64) -> u64 {
+    if near != NOT_YET && !stopped(s, object::IO_CANCELLED) { return near; }
+    wait_ends(s, near);
+    wait_begins(s, file)
+}
+fn wait_ends<S: Sys>(s: &S, near: u64) {
+    if near == NOT_YET || near == NONE_FD { return; }
+    let o = s.t(OWN_OBJECT);
+    let used = peek(o + object::IO_WAIT) >= object::IO_DISCONNECTED;
+    poke(o + object::IO_WAIT, 0);
+    if used { s.close(near); poke(o + object::IO_STREAM, 0); }
+}
+/// Closes the stream that a thread kept for its waits.
+pub fn thread_ended<S: Sys>(s: &S, o: u64) {
+    let both = peek(o + object::IO_STREAM);
+    if both != 0 { s.close(both & 0xFFFFFFFF); s.close(both >> 32); poke(o + object::IO_STREAM, 0); }
+}
+/// Whether nothing is to wait for the file here any more: the thread is to end, or the last handle closed.
+pub fn to_end<S: Sys>(s: &S, file: u64) -> bool { s.t(TERMINATING) != 0 || peek(file + STATE) & crate::file::LEFT != 0 }
+fn stopped<S: Sys>(s: &S, how: u64) -> bool { let o = s.t(OWN_OBJECT); o != 0 && peek(o + object::IO_WAIT) == how }
+fn cancelled<S: Sys>(s: &S, file: u64) -> bool { stopped(s, object::IO_CANCELLED) || to_end(s, file) }
+/// Whether the pipe isn't the call's any more, whose descriptor was `fd`.
+fn disconnected<S: Sys>(s: &S, file: u64, fd: u64) -> bool { peek(file + FD) != fd || stopped(s, object::IO_DISCONNECTED) }
+/// Stops the wait of the thread whose object this is, if it has one: IO_CANCELLED or IO_DISCONNECTED.
+pub fn stop_waiting<S: Sys>(s: &S, o: u64, how: u64) -> bool {
     let far = peek(o + object::IO_WAIT);
-    if far == 0 || far == object::IO_CANCELLED { return false; }
-    poke(o + object::IO_WAIT, object::IO_CANCELLED);
+    if far == 0 { return false; }
+    if far == object::IO_QUEUED { poke(o + object::IO_WAIT, how); crate::sync::unqueue(s, peek(o + object::RECORDS)); return true; }
+    // What was cancelled may be about to write the rest of a message.
+    if far >= object::IO_DISCONNECTED { if how == object::IO_DISCONNECTED { poke(o + object::IO_WAIT, how); } return false; }
+    poke(o + object::IO_WAIT, how);
     s.close(far - 1);
     true
 }
-/// A read of no bytes from a pipe waits until there are some, and fails when none can come any more: programs wait so for a pipe that
-/// they didn't open with FILE_FLAG_OVERLAPPED, as Node.js does with its input.
-pub fn arrives<S: Sys>(s: &S, fd: u64) -> Result<(), u64> {
+/// Whether threads may wait so for this file: a pipe with a name or without, or a stream of the host's.
+pub fn can_wait(file: u64) -> bool { peek(file + STATE) & (crate::file::SEEKS | crate::file::IS_FOLDER) == 0 && peek(file + DEVICE) != crate::path::SOCKET_DEVICE }
+/// Stops the waits of all threads for this file, or of the call with this OVERLAPPED. Whether there were any.
+pub fn stop_all<S: Sys>(s: &S, file: u64, overlapped: u64, how: u64) -> bool {
+    let (mut any, mut t) = (false, s.p(THREADS));
+    while t != 0 {
+        let o = peek(t + OWN_OBJECT);
+        if o != 0 && peek(o + object::IO_FILE) == file && (overlapped == 0 || peek(o + object::IO_ASKED) == overlapped) && stop_waiting(s, o, how) { any = true; }
+        t = peek(t + NEXT_THREAD);
+    }
+    any
+}
+/// Ends the turn that the word at `at` says.
+fn pass_on<S: Sys>(s: &S, at: u64) { poke(at, crate::sync::wake_first(s, TURN_KEY | at)); }
+/// The same for a thread that has the turn or waits for it.
+fn leave<S: Sys>(s: &S, at: u64, thread: u64) { if peek(at) == thread { pass_on(s, at); } else { crate::sync::unqueue(s, thread); } }
+/// Waits for a turn at the file. If the call is stopped meanwhile it doesn't have it, and this gives IO_CANCELLED or IO_DISCONNECTED.
+fn take_turn<S: Sys>(s: &S, file: u64, at: u64) -> Result<(), u64> {
+    let (me, o) = (s.thread(), s.t(OWN_OBJECT));
+    if peek(at) == 0 { poke(at, me); return Ok(()); }
+    if o != 0 { poke(o + object::IO_FILE, file); poke(o + object::IO_WAIT, object::IO_QUEUED); }
+    crate::sync::queue_for(s, me, TURN_KEY | at);
+    crate::sync::wait_queued(s, crate::sync::FOREVER);
+    let mut how = object::IO_QUEUED;
+    if o != 0 { how = peek(o + object::IO_WAIT); poke(o + object::IO_WAIT, 0); }
+    if how == object::IO_QUEUED { if !to_end(s, file) { return Ok(()); } how = object::IO_CANCELLED; }
+    leave(s, at, me);
+    Err(how)
+}
+
+/// What poll says of a stream now, with the lock kept: 0 if a read would wait, and with ENDS a pipe of the Mac's own kind has no writer.
+pub fn state_of<S: Sys>(s: &S, fd: u64) -> u64 {
+    let p = scratch(s, 8);
+    poke32(p, fd);
+    poke32(p + 4, 1); // POLLIN
+    match s.net(crate::winsock::NET_POLL, p, 1, 0, 0, 0, 0) { Ok(_) => peek32(p + 4) >> 16, Err(_) => 1 }
+}
+/// POLLHUP.
+pub const ENDS: u64 = 16;
+/// What a socket has now, without a wait: how much it gave, 0 at its end, or None if nothing came yet. With no room it only looks.
+fn take<S: Sys>(s: &S, fd: u64, to: u64, size: u64) -> Result<Option<u64>, u64> {
+    let look = scratch(s, 8);
+    let m = scratch(s, 64);
+    for i in 0..6u64 { poke(m + 8 * i, 0); }
+    poke(m + 16, m + 48);
+    poke32(m + 24, 1);
+    poke(m + 48, if size == 0 { look } else { to });
+    poke(m + 56, if size == 0 { 1 } else { size });
     loop {
-        if !await_data(s, fd) { return Err(CANCELLED); }
-        if s.waiting(fd).map_err(from_host)? != 0 { return Ok(()); }
-        // Another thread may have read what came. If not, that it doesn't have to wait means the end.
-        if s.readable(fd, 0) && s.waiting(fd).map_err(from_host)? == 0 { return Err(PIPE_BROKEN); }
+        // MSG_DONTWAIT, and MSG_PEEK.
+        match s.net(crate::winsock::NET_RECEIVE_MESSAGE, fd, m, if size == 0 { 0x82 } else { 0x80 }, 0, 0, 0) {
+            Ok(n) => return Ok(Some(n)),
+            Err(4) => {}
+            Err(35) => return Ok(None),
+            Err(e) => return Err(e),
+        }
     }
 }
+/// The same of a pipe of the Mac's own kind, as a shell gives, for the one whose turn it is. If another process reads it too and is
+/// faster, the read waits.
+fn take_shells<S: Sys>(s: &S, fd: u64, to: u64, size: u64) -> Option<Result<(u64, bool), u64>> {
+    // First, as what came before the end is still to be read.
+    let ended = state_of(s, fd) & ENDS != 0;
+    match s.waiting(fd) {
+        Ok(0) => if ended { Some(Err(PIPE_BROKEN)) } else { None },
+        Ok(_) => if size == 0 { Some(Ok((0, false))) } else { match s.read(fd, to, size, None) { Ok(0) => Some(Err(PIPE_BROKEN)), Ok(n) => Some(Ok((n, false))), Err(e) => Some(Err(from_host(e))) } },
+        Err(e) => Some(Err(from_host(e))),
+    }
+}
+/// What a read of a pipe gets now: how much, and whether more of its message is left. None if it has to wait, and then no other thread
+/// ran meanwhile. A message that began is awaited to its end, with the stream `near` of the caller's wait.
+fn read_now<S: Sys>(s: &S, o: u64, fd: u64, to: u64, size: u64, near: &mut u64) -> Option<Result<(u64, bool), u64>> {
+    let messages = peek(o + P_STATE) & MESSAGES != 0;
+    if !messages {
+        match take(s, fd, to, size) {
+            Ok(None) => return None,
+            Ok(Some(0)) => return Some(Err(PIPE_BROKEN)),
+            Ok(Some(n)) => return Some(Ok((if size == 0 { 0 } else { n }, false))),
+            // It is no socket.
+            Err(38) => {}
+            Err(e) => return Some(Err(from_host(e))),
+        }
+    }
+    // One reader at a time: between a message's size and the message another would read a piece of it as a size, and from a pipe of the
+    // Mac's own kind it would wait for what the first one took.
+    let me = s.thread();
+    if peek(o + READER) != 0 && peek(o + READER) != me { return None; }
+    poke(o + READER, me);
+    let r = if !messages { take_shells(s, fd, to, size) } else { message(s, o, fd, to, size, near) };
+    pass_on(s, o + READER);
+    r
+}
+/// Reads from a pipe with a name or without, whose fields of a pipe are 0, and waits until there is something. A read of no bytes waits
+/// too, and programs use it for that, as Node.js does with its input.
+pub fn get<S: Sys>(s: &S, o: u64, to: u64, size: u64) -> Result<(u64, bool), u64> {
+    let (fd, mark, mut near) = (peek(o + FD), s.t(SCRATCH), NOT_YET);
+    let r = loop {
+        s.set_t(SCRATCH, mark);
+        if disconnected(s, o, fd) { break Err(PIPE_BROKEN); }
+        if let Some(r) = read_now(s, o, fd, to, size, &mut near) { break r; }
+        // What came before the stop counts: the program may close its handle as soon as it knows that the other side wrote.
+        if cancelled(s, o) { break Err(CANCELLED); }
+        if peek(o + READER) != 0 && has(s, o, fd) {
+            wait_ends(s, near);
+            near = NOT_YET;
+            match take_turn(s, o, o + READER) { Ok(()) => continue, Err(how) => break Err(if how == object::IO_DISCONNECTED { PIPE_BROKEN } else { CANCELLED }) }
+        }
+        if near == NOT_YET { near = wait_begins(s, o); }
+        s.either_readable(fd, near);
+    };
+    wait_ends(s, near);
+    r
+}
+/// Writes all to a pipe with a name or without, and waits for its turn and for room as long as it takes. What of a `message` went in part
+/// goes on to its end, or the reader would take what follows for the rest of it. With the last handle closed nothing follows.
+pub fn put<S: Sys>(s: &S, o: u64, from: u64, size: u64, message: bool) -> Result<(), u64> {
+    let (fd, m) = (peek(o + FD), scratch(s, 64));
+    if let Err(how) = take_turn(s, o, o + WRITER) { return Err(if how == object::IO_DISCONNECTED { PIPE_CLOSING } else { CANCELLED }); }
+    let (mark, mut near, mut done) = (s.t(SCRATCH), NOT_YET, 0u64);
+    let r = loop {
+        s.set_t(SCRATCH, mark);
+        if disconnected(s, o, fd) { break Err(PIPE_CLOSING); }
+        match push(s, fd, m, from + done, size - done) { Ok(n) => done += n, Err(e) => break Err(e) }
+        if done == size { break Ok(()); }
+        if cancelled(s, o) && (!message || done == 0 || peek(o + STATE) & crate::file::LEFT != 0) { break Err(CANCELLED); }
+        near = wait_goes_on(s, o, near);
+        s.room_for(fd, size - done, near);
+    };
+    pass_on(s, o + WRITER);
+    wait_ends(s, near);
+    r
+}
+fn broken(e: u64) -> u64 { if e == 32 || e == 57 { PIPE_CLOSING } else { from_host(e) } }
 fn reads(o: u64) -> bool { peek(o + ACCESS) & crate::file::READ_DATA != 0 }
 /// Any pipe's object, and whether it is one of the host's.
 fn either<S: Sys>(s: &S, h: u64) -> Result<(u64, bool), u64> {
@@ -384,46 +546,38 @@ pub fn NtCreateNamedPipeFile<S: Sys>(s: &S, out: u64, _access: u64, attributes: 
 
 /// Reads from a pipe: what it read, and whether more of its message is left.
 pub fn receive<S: Sys>(s: &S, o: u64, to: u64, size: u64) -> Result<(u64, bool), u64> {
-    let fd = peek(o + FD);
     let state = peek(o + P_STATE);
-    if state & CONNECTED == 0 { return Err(if fd == NONE_FD && state & SERVER != 0 { PIPE_LISTENING } else { PIPE_BROKEN }); }
-    if state & MESSAGES == 0 {
-        if size == 0 { arrives(s, fd)?; return Ok((0, false)); }
-        let n = s.read(fd, to, size, None).map_err(from_host)?;
-        if n == 0 && size != 0 { return Err(PIPE_BROKEN); }
-        return Ok((n, false));
-    }
-    // One reader at a time: between a message's size and the message another would read a piece of it as a size.
-    loop {
-        if peek(o + P_STATE) & READING != 0 { crate::sync::pause(s, 1000, false).map_err(|_| PIPE_BROKEN)?; continue; }
-        if peek(o + P_LEFT) != 0 { break; }
-        // The look itself lets others run, one of which may have begun to read.
-        let there = s.readable(fd, 0);
-        if peek(o + P_STATE) & READING != 0 { continue; }
-        if there { break; }
-        s.readable(fd, crate::sync::FOREVER);
-    }
-    if peek(o + FD) != fd { return Err(PIPE_BROKEN); }
-    poke(o + P_STATE, peek(o + P_STATE) | READING);
-    let r = message(s, o, fd, to, size);
-    poke(o + P_STATE, peek(o + P_STATE) & !READING);
+    if state & CONNECTED == 0 { return Err(if peek(o + FD) == NONE_FD && state & SERVER != 0 { PIPE_LISTENING } else { PIPE_BROKEN }); }
+    get(s, o, to, size)
+}
+/// The same without a wait: None if there is nothing yet, or if it is another one's turn.
+fn at_once<S: Sys>(s: &S, o: u64, to: u64, size: u64) -> Option<Result<(u64, bool), u64>> {
+    if peek(o + P_STATE) & CONNECTED == 0 { return Some(receive(s, o, to, size)); }
+    if first_read(o) != 0 { return None; }
+    let mut near = NOT_YET;
+    let r = read_now(s, o, peek(o + FD), to, size, &mut near);
+    wait_ends(s, near);
     r
 }
-/// The same of a pipe of messages, for the one reader that it has now.
-fn message<S: Sys>(s: &S, o: u64, fd: u64, to: u64, size: u64) -> Result<(u64, bool), u64> {
+/// Whether a connected pipe has something to read, or its end, for the one whose turn it is. Nothing else runs meanwhile.
+fn has<S: Sys>(s: &S, o: u64, fd: u64) -> bool { (peek(o + P_STATE) & MESSAGES != 0 && peek(o + P_LEFT) != 0) || state_of(s, fd) != 0 }
+/// Reads from a pipe of messages, for the one reader that it has now: None if the next one hasn't begun to come.
+fn message<S: Sys>(s: &S, o: u64, fd: u64, to: u64, size: u64, near: &mut u64) -> Option<Result<(u64, bool), u64>> {
     if peek(o + P_LEFT) == 0 {
         let header = scratch(s, 8);
         poke(header, 0);
-        if !fill(s, fd, header, 4)? { return Err(PIPE_BROKEN); }
+        // The look and the first bytes are one call of the Mac's: the lock is kept, and who wants it meanwhile may have to sleep for it.
+        let n = match take(s, fd, header, 4) { Ok(None) => return None, Ok(Some(0)) => return Some(Err(PIPE_BROKEN)), Ok(Some(n)) => n, Err(e) => return Some(Err(from_host(e))) };
+        if let Err(e) = gather(s, o, fd, header + n, 4 - n, near) { return Some(Err(e)); }
         let length = peek32(header);
-        if length == 0 { return Ok((0, false)); }
+        if length == 0 { return Some(Ok((0, false))); }
         poke(o + P_LEFT, length);
     }
     let left = peek(o + P_LEFT);
     let want = if size < left { size } else { left };
-    if want != 0 && !fill(s, fd, to, want)? { return Err(PIPE_BROKEN); }
+    if let Err(e) = gather(s, o, fd, to, want, near) { return Some(Err(e)); }
     poke(o + P_LEFT, left - want);
-    Ok((want, left > want && peek(o + P_STATE) & READ_MESSAGES != 0))
+    Some(Ok((want, left > want && peek(o + P_STATE) & READ_MESSAGES != 0)))
 }
 /// Reads so many bytes, or tells that the stream ended first.
 pub fn fill<S: Sys>(s: &S, fd: u64, to: u64, size: u64) -> Result<bool, u64> {
@@ -435,25 +589,29 @@ pub fn fill<S: Sys>(s: &S, fd: u64, to: u64, size: u64) -> Result<bool, u64> {
     }
     Ok(true)
 }
+/// Reads so many bytes of a message, also when the call is cancelled, or the next read would take the rest for a size. With the last
+/// handle closed no read follows.
+fn gather<S: Sys>(s: &S, o: u64, fd: u64, to: u64, size: u64, near: &mut u64) -> Result<(), u64> {
+    let (mark, mut got) = (s.t(SCRATCH), 0u64);
+    while got < size {
+        s.set_t(SCRATCH, mark);
+        if disconnected(s, o, fd) { return Err(PIPE_BROKEN); }
+        match take(s, fd, to + got, size - got).map_err(from_host)? { Some(0) => return Err(PIPE_BROKEN), Some(n) => { got += n; continue; } None => {} }
+        if peek(o + STATE) & crate::file::LEFT != 0 { return Err(CANCELLED); }
+        *near = wait_goes_on(s, o, *near);
+        s.either_readable(fd, *near);
+    }
+    Ok(())
+}
 fn send<S: Sys>(s: &S, o: u64, from: u64, size: u64) -> Result<u64, u64> {
     let fd = peek(o + FD);
     let state = peek(o + P_STATE);
+    // One of bytes that doesn't wait takes what it has room for.
+    if state & (CONNECTED | NOWAIT | MESSAGES) == CONNECTED | NOWAIT { return if peek(o + WRITER) != 0 { Ok(0) } else { push(s, fd, scratch(s, 64), from, size) }; }
     if state & CONNECTED == 0 { return Err(if state & SERVER != 0 && fd == NONE_FD { PIPE_LISTENING } else { PIPE_CLOSING }); }
-    let broken = |e: u64| if e == 32 || e == 57 { PIPE_CLOSING } else { from_host(e) };
-    while peek(o + P_STATE) & WRITING != 0 || writes_wait(o, 0) { crate::sync::pause(s, 1000, false).map_err(|_| PIPE_CLOSING)?; }
-    if peek(o + FD) != fd { return Err(PIPE_CLOSING); }
     // The size and the message at once: what another thread or process writes comes before or after both.
     let own = if state & MESSAGES != 0 { with_size(from, size) } else { 0 };
-    let (at, all) = if own != 0 { (own, size + 4) } else { (from, size) };
-    let r = match push(s, fd, scratch(s, 64), at, all) {
-        Ok(n) if n < all => {
-            poke(o + P_STATE, peek(o + P_STATE) | WRITING);
-            let r = s.write(fd, at + n, all - n, None).map_err(broken);
-            poke(o + P_STATE, peek(o + P_STATE) & !WRITING);
-            r
-        }
-        r => r,
-    };
+    let r = if own != 0 { put(s, o, own, size + 4, true) } else { put(s, o, from, size, false) };
     if own != 0 { give_back(own); }
     r.map(|_| size)
 }
@@ -465,27 +623,26 @@ fn with_size(from: u64, size: u64) -> u64 {
 }
 /// Writes as much as fits now, from `at` with a msghdr's room at `m`: how much that was.
 fn push<S: Sys>(s: &S, fd: u64, m: u64, at: u64, size: u64) -> Result<u64, u64> {
-    let mut done = 0u64;
-    while done < size {
-        for i in 0..6u64 { poke(m + 8 * i, 0); }
-        poke(m + 16, m + 48);
-        poke32(m + 24, 1);
-        poke(m + 48, at + done);
-        poke(m + 56, size - done);
+    for i in 0..6u64 { poke(m + 8 * i, 0); }
+    poke(m + 16, m + 48);
+    poke32(m + 24, 1);
+    poke(m + 48, at);
+    poke(m + 56, size);
+    loop {
         // MSG_DONTWAIT, which the Mac doesn't keep to for a local socket that sends, and MSG_NBIO of its kernel, which it does.
         match s.net(crate::winsock::NET_SEND_MESSAGE, fd, m, 0x20080, 0, 0, 0) {
-            Ok(n) => done += n,
+            // Less than all means that there is no more room.
+            Ok(n) => return Ok(n),
             Err(4) => {}
-            Err(35) => break,
-            Err(e) => return Err(if e == 32 || e == 57 { PIPE_CLOSING } else { from_host(e) }),
+            Err(35) => return Ok(0),
+            Err(e) => return Err(broken(e)),
         }
     }
-    Ok(done)
 }
-fn writes_wait(o: u64, before: u64) -> bool {
-    let mut at = peek(o + P_REQUESTS);
-    while at != 0 && at != before { if peek(at + W_DO) == DO_WRITE { return true; } at = peek(at + W_NEXT); }
-    false
+/// What a pipe of CreatePipe's that doesn't wait takes: as much as it has room for, which may be nothing. None for one of the Mac's own kind.
+pub fn write_now<S: Sys>(s: &S, o: u64, from: u64, size: u64) -> Option<Result<u64, u64>> {
+    let fd = peek(o + FD);
+    match s.stat_open(fd) { Ok(stat) => if stat.kind == 12 { Some(if peek(o + WRITER) != 0 { Ok(0) } else { push(s, fd, scratch(s, 64), from, size) }) } else { None }, Err(_) => None }
 }
 /// A write that may end later: SUCCESS if all of it fitted, PENDING if the rest goes on.
 fn write_later<S: Sys>(s: &S, o: u64, from: u64, size: u64, asked: Asked) -> Result<u64, Fault> {
@@ -494,7 +651,7 @@ fn write_later<S: Sys>(s: &S, o: u64, from: u64, size: u64, asked: Asked) -> Res
     if state & CONNECTED == 0 { return Ok(if state & SERVER != 0 && peek(o + FD) == NONE_FD { PIPE_LISTENING } else { PIPE_CLOSING }); }
     let own = if state & MESSAGES != 0 { with_size(from, size) } else { 0 };
     let (at, all) = if own != 0 { (own, size + 4) } else { (from, size) };
-    let sent = if state & WRITING != 0 || writes_wait(o, 0) { Ok(0) } else { push(s, peek(o + FD), scratch(s, 64), at, all) };
+    let sent = if peek(o + WRITER) != 0 { Ok(0) } else { push(s, peek(o + FD), scratch(s, 64), at, all) };
     let status = match sent {
         Ok(n) => if n == all { SUCCESS } else { return begin(s, o, DO_WRITE, at, all, asked, own, n); },
         Err(e) => e,
@@ -515,17 +672,13 @@ pub fn read_file<S: Sys>(s: &S, o: u64, place: u64, size: u64, got: u64, overlap
     if peek(o + P_STATE) & MAILSLOT != 0 { return crate::mailslot::read_file(s, o, place, size, got, overlapped); }
     meet(s, o);
     let state = peek(o + P_STATE);
-    let fd = peek(o + FD);
-    let ready = state & CONNECTED == 0 || peek(o + P_LEFT) != 0 || s.readable(fd, 0);
-    if !ready {
-        if overlapped != 0 && state & OVERLAPPED != 0 { return pending(s, begin(s, o, DO_READ, place, size, by_overlapped(s, overlapped), 0, 0)?); }
-        if state & NOWAIT != 0 { return fail(s, ERROR_NO_DATA); }
-        if !await_data(s, fd) {
-            k_files::finished(s, o, overlapped, CANCELLED, 0)?;
-            return refuse(s, CANCELLED);
+    let later = overlapped != 0 && state & OVERLAPPED != 0;
+    let r = if later || state & NOWAIT != 0 {
+        match at_once(s, o, place, size) {
+            Some(r) => r,
+            None => return if later { pending(s, begin(s, o, DO_READ, place, size, by_overlapped(s, overlapped), 0, 0)?) } else { fail(s, ERROR_NO_DATA) },
         }
-    }
-    let r = receive(s, o, place, size);
+    } else { receive(s, o, place, size) };
     let (status, n) = match r { Ok((n, more)) => (if more { BUFFER_OVERFLOW } else { SUCCESS }, n), Err(e) => (e, 0) };
     k_files::finished(s, o, overlapped, status, n)?;
     s.want32(got, n)?;
@@ -543,18 +696,18 @@ pub fn write_file<S: Sys>(s: &S, o: u64, place: u64, size: u64, got: u64, overla
     if status == SUCCESS { Ok(1) } else { refuse(s, status) }
 }
 
-/// NtReadFile and NtWriteFile on a pipe that was opened for requests that end later: None if this one ends now.
-pub fn ask_native<S: Sys>(s: &S, o: u64, read: bool, place: u64, size: u64, io: u64, event: u64, routine: u64, context: u64) -> Result<Option<u64>, Fault> {
+/// NtReadFile on a pipe: PENDING as the error if it was opened for requests that end later and this is one.
+pub fn read_native<S: Sys>(s: &S, o: u64, place: u64, size: u64, io: u64, event: u64, routine: u64, context: u64) -> Result<Result<(u64, bool), u64>, Fault> {
+    if peek(o + P_STATE) & (OVERLAPPED | MAILSLOT | NOWAIT) != OVERLAPPED { return Ok(receive(s, o, place, size)); }
+    meet(s, o);
+    if let Some(r) = at_once(s, o, place, size) { return Ok(r); }
+    Ok(Err(begin(s, o, DO_READ, place, size, Asked { native: true, io, event, routine, context }, 0, 0)?))
+}
+/// NtWriteFile on a pipe that was opened for requests that end later, or None.
+pub fn write_native<S: Sys>(s: &S, o: u64, place: u64, size: u64, io: u64, event: u64, routine: u64, context: u64) -> Result<Option<u64>, Fault> {
     if peek(o + P_STATE) & (OVERLAPPED | MAILSLOT) != OVERLAPPED { return Ok(None); }
     meet(s, o);
-    let asked = Asked { native: true, io, event, routine, context };
-    if !read {
-        let r = write_later(s, o, place, size, asked)?;
-        return Ok(Some(r));
-    }
-    let state = peek(o + P_STATE);
-    if peek(o + ACCESS) & 1 == 0 || state & (CONNECTED | NOWAIT) != CONNECTED || peek(o + P_LEFT) != 0 || (peek(o + P_REQUESTS) == 0 && s.readable(peek(o + FD), 0)) { return Ok(None); }
-    Ok(Some(begin(s, o, DO_READ, place, size, asked, 0, 0)?))
+    write_later(s, o, place, size, Asked { native: true, io, event, routine, context }).map(|r| Some(r))
 }
 
 // Requests on threads of the host.
@@ -633,12 +786,26 @@ fn begin<S: Sys>(s: &S, o: u64, what: u64, place: u64, size: u64, asked: Asked, 
     let mut at = o + P_REQUESTS;
     while peek(at) != 0 { at = peek(at) + W_NEXT; }
     poke(at, record);
+    if what == DO_WRITE { if peek(o + WRITER) == 0 { poke(o + WRITER, w); } else { crate::sync::queue_for(s, w, TURN_KEY | (o + WRITER)); } }
     Ok(PENDING)
 }
-fn take_out(o: u64, record: u64) {
+/// The request isn't one of the pipe's any more.
+fn take_out<S: Sys>(s: &S, o: u64, record: u64) {
     let mut at = o + P_REQUESTS;
     while peek(at) != 0 && peek(at) != record { at = peek(at) + W_NEXT; }
     if peek(at) == record { poke(at, peek(record + W_NEXT)); }
+    if peek(record + W_DO) != DO_ACCEPT && peek(o + FD) != peek(record + W_FD) { let_go_of(s, o, peek(record + W_FD)); }
+}
+fn first_read(o: u64) -> u64 {
+    let mut at = peek(o + P_REQUESTS);
+    while at != 0 && peek(at + W_DO) != DO_READ { at = peek(at + W_NEXT); }
+    at
+}
+/// Closes the descriptor of a pipe that was disconnected, once no request has it. Until then its number can't be the next client's.
+fn let_go_of<S: Sys>(s: &S, o: u64, fd: u64) {
+    let mut at = peek(o + P_REQUESTS);
+    while at != 0 { if peek(at + W_DO) != DO_ACCEPT && peek(at + W_FD) == fd { return; } at = peek(at + W_NEXT); }
+    s.close(fd);
 }
 /// Cancels requests that still wait: all of a pipe, one OVERLAPPED's, or this thread's. Their OVERLAPPEDs say so when this
 /// returns, and nothing is written to them afterwards. Whether there were any.
@@ -649,7 +816,8 @@ pub fn cancel<S: Sys>(s: &S, o: u64, overlapped: u64, mine: bool) -> bool {
         let next = peek(record + W_NEXT);
         if peek(record + W_STAGE) == 0 && (overlapped == 0 || peek(record + W_OVERLAPPED) == overlapped) && (!mine || peek(record + W_REQUESTER) == s.thread()) {
             poke(record + W_STAGE, GIVEN_UP);
-            take_out(o, record);
+            take_out(s, o, record);
+            leave(s, o + if peek(record + W_DO) == DO_WRITE { WRITER } else { READER }, peek(record + W_THREAD));
             ended(s, o, record, CANCELLED, peek(record + W_DONE));
             any = true;
         }
@@ -668,17 +836,21 @@ fn ended<S: Sys>(s: &S, o: u64, record: u64, status: u64, n: u64) {
         crate::sync::queue_apc(s, peek(record + W_REQUESTER), peek(record + W_ROUTINE), win32(status), n, overlapped);
     }
 }
-/// A handle of a pipe closed. With the last one its requests are cancelled, and the pipe goes at once and not only when
-/// their threads have seen it.
+/// The last handle of a pipe closed, and threads or requests have it still. They are stopped, and the pipe goes as soon as only
+/// requests are left, here or when the last thread's call ends, and not when the requests' threads have seen it.
 pub fn handle_closed<S: Sys>(s: &S, o: u64) {
-    if peek(o + COUNT) > peek(o + P_PENDING) || peek(o + P_PENDING) == 0 { return; }
+    poke(o + STATE, peek(o + STATE) | crate::file::LEFT);
+    stop_all(s, o, 0, object::IO_CANCELLED);
+    if !is_pipe(o) || peek(o + P_PENDING) == 0 { return; }
     // A reference for as long as this works with it.
     poke(o + COUNT, peek(o + COUNT) + 1);
     cancel(s, o, 0, false);
-    let fd = peek(o + FD);
-    // One that reads at this moment closes it.
-    if peek(o + P_REQUESTS) != 0 && fd != NONE_FD { s.shut(fd); poke(o + FD, NONE_FD); }
-    closed(s, o);
+    if peek(o + COUNT) - 1 == peek(o + P_PENDING) {
+        let fd = peek(o + FD);
+        // One that reads at this moment closes it.
+        if peek(o + P_REQUESTS) != 0 && fd != NONE_FD { s.shut(fd); poke(o + FD, NONE_FD); let_go_of(s, o, fd); }
+        closed(s, o);
+    }
     object::release(s, o);
 }
 
@@ -690,42 +862,49 @@ pub fn work(record: u64) -> u64 {
     let (mut status, mut n) = (SUCCESS, 0u64);
     if what == DO_WRITE { status = write_on(&s, o, record, place, size, fd); n = if status == SUCCESS && peek(record + W_OWN) != 0 { size - 4 } else { peek(record + W_DONE) }; }
     // Until there is something, the request can be cancelled.
+    let mark = s.t(SCRATCH);
     while what != DO_WRITE {
+        s.set_t(SCRATCH, mark);
         let there = peek(record + W_STAGE) == GIVEN_UP || s.readable(fd, LOOK);
         s.take_lock();
         if peek(record + W_STAGE) == GIVEN_UP { break; }
         if what == DO_ACCEPT {
             // A thread that uses the pipe meanwhile may have met the client, see `meet`, and another instance's may have taken it.
             let mut met = peek(o + P_STATE) & CONNECTED != 0;
-            if !met && there { match s.take_waiting(fd) { Ok(f) => { connected(o, f); met = true; } Err(35) => {} Err(e) => { status = from_host(e); met = true; } } }
+            if !met && there { match s.take_waiting(fd) { Ok(f) => { met_by(&s, o, f); met = true; } Err(35) => {} Err(e) => { status = from_host(e); met = true; } } }
             if met { poke(record + W_STAGE, AT_WORK); break; }
             s.let_lock_go();
             if there { s.sleep(10000); }
             continue;
         }
         // Reads end in their order.
-        let first = peek(o + P_REQUESTS) == record;
-        if there && first && peek(o + P_STATE) & READING == 0 && s.readable(fd, 0) { poke(record + W_STAGE, AT_WORK); break; }
+        if there && first_read(o) == record {
+            let mut near = NOT_YET;
+            let r = loop {
+                // While it reads it lets go of the lock as other threads do, and can't be cancelled.
+                poke(record + W_STAGE, AT_WORK);
+                poke(s.thread + LOCKS, 1);
+                // A turn that came after DisconnectNamedPipe goes on to the next.
+                let r = if peek(o + FD) != fd { leave(&s, o + READER, s.thread); Some(Err(PIPE_BROKEN)) } else { read_now(&s, o, fd, place, size, &mut near) };
+                poke(s.thread + LOCKS, 0);
+                if r.is_some() { break r; }
+                poke(record + W_STAGE, 0);
+                if peek(o + READER) == 0 || !has(&s, o, fd) { break r; }
+                crate::sync::queue_for(&s, s.thread, TURN_KEY | (o + READER));
+                crate::sync::wait_queued(&s, crate::sync::FOREVER);
+                if peek(record + W_STAGE) == GIVEN_UP { break r; }
+            };
+            match r {
+                Some(Ok((got, more))) => { n = got; if more { status = BUFFER_OVERFLOW; } break; }
+                Some(Err(e)) => { status = e; break; }
+                None => {}
+            }
+        }
         s.let_lock_go();
         if there { s.sleep(10000); }
     }
     if peek(record + W_STAGE) == AT_WORK {
-        if what == DO_WRITE || what == DO_ACCEPT {
-        } else if peek(o + FD) != fd {
-            status = PIPE_BROKEN;
-        } else {
-            // The turn is this thread's.
-            let messages = peek(o + P_STATE) & MESSAGES != 0;
-            if messages { poke(o + P_STATE, peek(o + P_STATE) | READING); }
-            s.let_lock_go();
-            let r = if messages { message(&s, o, fd, place, size) } else { receive(&s, o, place, size) };
-            s.take_lock();
-            if messages { poke(o + P_STATE, peek(o + P_STATE) & !READING); }
-            match r { Ok((got, more)) => { n = got; if more { status = BUFFER_OVERFLOW; } } Err(e) => status = e }
-        }
-        take_out(o, record);
-        // The last that read a pipe which was disconnected meanwhile.
-        if what != DO_ACCEPT && peek(o + FD) != fd && peek(o + P_REQUESTS) == 0 { s.close(fd); }
+        take_out(&s, o, record);
         ended(&s, o, record, status, n);
     }
     poke(o + P_PENDING, peek(o + P_PENDING) - 1);
@@ -739,14 +918,15 @@ pub fn work(record: u64) -> u64 {
 }
 /// Writes the rest of what a request has whenever there is room, with the lock held at the end as at every step: how it ended.
 fn write_on(s: &Mac, o: u64, record: u64, from: u64, size: u64, fd: u64) -> u64 {
-    let (m, p) = (scratch(s, 64), scratch(s, 8));
+    let (m, mark) = (scratch(s, 64), s.t(SCRATCH));
     loop {
+        s.set_t(SCRATCH, mark);
         s.take_lock();
+        // `begin` put it among those that wait for their turn.
+        if peek(record + W_STAGE) != GIVEN_UP && peek(o + WRITER) != s.thread { crate::sync::wait_queued(s, crate::sync::FOREVER); }
         if peek(record + W_STAGE) == GIVEN_UP { return CANCELLED; }
-        // Writes go in their order.
-        let first = peek(o + P_STATE) & WRITING == 0 && !writes_wait(o, record);
         let mut status = PENDING;
-        if peek(o + FD) != fd { status = PIPE_CLOSING; } else if first {
+        if peek(o + FD) != fd { status = PIPE_CLOSING; } else {
             let done = peek(record + W_DONE);
             match push(s, fd, m, from + done, size - done) {
                 Ok(n) => {
@@ -756,20 +936,16 @@ fn write_on(s: &Mac, o: u64, record: u64, from: u64, size: u64, fd: u64) -> u64 
                 Err(e) => status = e,
             }
         }
-        if status != PENDING { poke(record + W_STAGE, AT_WORK); return status; }
+        if status != PENDING { poke(record + W_STAGE, AT_WORK); pass_on(s, o + WRITER); return status; }
         s.let_lock_go();
-        if first {
-            // POLLOUT, for a second.
-            poke32(p, fd);
-            poke32(p + 4, 4);
-            let _ = s.net(crate::winsock::NET_POLL, p, 1, 1000, 0, 0, 0);
-        } else { s.sleep(10000); }
+        // For a second at most, as a cancel doesn't wake it.
+        s.room_for(fd, size - peek(record + W_DONE), NONE_FD);
     }
 }
 /// What another process gets to know of a connected end: how it is, and what is left of a message.
 pub fn given(o: u64) -> (u64, u64) {
     if listening(o) != NONE_FD { return (peek(o + P_STATE) | LISTENS | peek(peek(o + P_SERVER) + R_MOST) << 32, peek(o + P_SIZES)); }
-    (peek(o + P_STATE) & !(SERVER | READING | WRITING), peek(o + P_LEFT))
+    (peek(o + P_STATE) & !SERVER, peek(o + P_LEFT))
 }
 /// The socket of a server's instance that waits for its client, for another process to serve the pipe with, or no descriptor.
 /// Crashpad starts its handler so: it makes the pipe, and the handler that inherits it asks for its name and goes on with it.
@@ -826,7 +1002,12 @@ fn connected(o: u64, fd: u64) {
 fn meet<S: Sys>(s: &S, o: u64) {
     if peek(o + P_STATE) & (SERVER | CONNECTED | ENDED) != SERVER || peek(o + FD) != NONE_FD { return; }
     let socket = peek(peek(o + P_SERVER) + R_SOCKET);
-    if let Ok(fd) = s.take_waiting(socket) { connected(o, fd); }
+    if let Ok(fd) = s.take_waiting(socket) { met_by(s, o, fd); }
+}
+/// The same for who may have a thread in ConnectNamedPipe meanwhile, which doesn't hear of the client itself.
+fn met_by<S: Sys>(s: &S, o: u64, fd: u64) {
+    connected(o, fd);
+    stop_all(s, o, 0, object::IO_CANCELLED);
 }
 
 // The server's side.
@@ -842,7 +1023,7 @@ pub fn ConnectNamedPipe<S: Sys>(s: &S, h: u64, overlapped: u64) -> Answer {
     let socket = peek(peek(o + P_SERVER) + R_SOCKET);
     if let Ok(fd) = s.take_waiting(socket) {
         // A client came before: Windows says so with an error.
-        connected(o, fd);
+        met_by(s, o, fd);
         // No port hears of it, as the call failed.
         if overlapped != 0 {
             crate::layout::set_result(s, overlapped, SUCCESS, 0)?;
@@ -853,24 +1034,36 @@ pub fn ConnectNamedPipe<S: Sys>(s: &S, h: u64, overlapped: u64) -> Answer {
     }
     if overlapped != 0 && state & OVERLAPPED != 0 { return pending(s, begin(s, o, DO_ACCEPT, 0, 0, by_overlapped(s, overlapped), 0, 0)?); }
     if state & NOWAIT != 0 { return fail(s, ERROR_PIPE_LISTENING); }
-    // Another thread that uses the pipe meanwhile may meet the client first, see `meet`, which ends the wait as well.
-    while peek(o + P_STATE) & CONNECTED == 0 {
-        s.readable(socket, LOOK);
-        if peek(o + P_STATE) & CONNECTED != 0 { break; }
-        match s.take_waiting(socket) { Ok(fd) => connected(o, fd), Err(35) => {} Err(e) => return refuse(s, from_host(e)) }
-    }
-    k_files::finished(s, o, overlapped, SUCCESS, 0)?;
-    Ok(1)
+    object::hold(s, o, overlapped);
+    let r = match await_client(s, o, socket) { Ok(()) => k_files::finished(s, o, overlapped, SUCCESS, 0).map(|_| 1), Err(e) => refuse(s, e) };
+    object::unhold(s, o);
+    r
+}
+fn await_client<S: Sys>(s: &S, o: u64, socket: u64) -> Result<(), u64> {
+    let (mark, mut near) = (s.t(SCRATCH), NOT_YET);
+    let r = loop {
+        s.set_t(SCRATCH, mark);
+        // Another thread that uses the pipe meanwhile may meet the client first, see `meet`.
+        if peek(o + P_STATE) & CONNECTED != 0 { break Ok(NONE_FD); }
+        match s.take_waiting(socket) { Ok(fd) => break Ok(fd), Err(35) => {} Err(e) => break Err(from_host(e)) }
+        if cancelled(s, o) { break Err(CANCELLED); }
+        if near == NOT_YET { near = wait_begins(s, o); }
+        s.either_readable(socket, near);
+    };
+    wait_ends(s, near);
+    let fd = r?;
+    if fd != NONE_FD { met_by(s, o, fd); }
+    Ok(())
 }
 pub fn DisconnectNamedPipe<S: Sys>(s: &S, h: u64) -> Answer {
     let o = match pipe_of(s, h) { Ok(o) => o, Err(e) => return refuse(s, e) };
     if peek(o + P_STATE) & SERVER == 0 { return fail(s, 1); }
     let fd = peek(o + FD);
     if fd != NONE_FD {
+        stop_all(s, o, 0, object::IO_DISCONNECTED);
         s.shut(fd);
-        // A thread that reads it closes it when it wakes.
-        if peek(o + P_REQUESTS) == 0 { s.close(fd); }
         poke(o + FD, NONE_FD);
+        let_go_of(s, o, fd);
     }
     poke(o + P_LEFT, 0);
     poke(o + P_STATE, peek(o + P_STATE) & !CONNECTED | ENDED);
@@ -1023,6 +1216,12 @@ pub fn TransactNamedPipe<S: Sys>(s: &S, h: u64, from: u64, size: u64, to: u64, r
     if peek(o + P_STATE) & READ_MESSAGES == 0 { return fail(s, ERROR_BAD_PIPE); }
     let Ok(source) = s.span(from, size, READ) else { return fail(s, 998); };
     let Ok(place) = s.span(to, room, WRITE) else { return fail(s, 998); };
+    object::hold(s, o, overlapped);
+    let r = transact(s, o, source, size, place, room, got, overlapped);
+    object::unhold(s, o);
+    r
+}
+fn transact<S: Sys>(s: &S, o: u64, source: u64, size: u64, place: u64, room: u64, got: u64, overlapped: u64) -> Answer {
     if let Err(e) = send(s, o, source, size) { return refuse(s, e); }
     s.want32(got, 0)?;
     let r = receive(s, o, place, room);

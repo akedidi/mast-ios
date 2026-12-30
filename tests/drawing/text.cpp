@@ -149,6 +149,10 @@ static void faces() {
     UINT32 files = 0;
     OK(a->GetFiles(&files, nullptr));
     CHECK(files == 1);
+    // Without a list what stands in the number has no meaning, and costs no time.
+    ULONGLONG before = GetTickCount64();
+    for (int i = 0; i < 16; i++) { files = 0x10000000; OK(a->GetFiles(&files, nullptr)); CHECK(files == 1); }
+    CHECK(GetTickCount64() - before < 500);
     IDWriteFontFile *file; IDWriteFontFileLoader *loader; IDWriteLocalFontFileLoader *local; IDWriteFontFileStream *stream;
     OK(a->GetFiles(&files, &file));
     const void *key; UINT32 key_size;

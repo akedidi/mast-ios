@@ -26,14 +26,27 @@ pub fn finish(s: &Mac, mark: u64, r: Answer) -> u64 {
         },
         Err(Fault::Access(at, kind)) => {
             // The program sees it as a fault in the stub. If it was the next page of the stack, the stub's
-            // `syscall` runs again: rax gets the number back that it had.
+            // `syscall` runs again: rax gets the number back that it had. So it does if a handler of the program's puts the
+            // memory there and goes on, as those do that watch what is written.
+            let there = before_call(s);
+            if there { once_more(s); s.set_t(RAX, s.t(EXPORT)); }
             exception::access(s, at, kind);
-            once_more(s);
+            if !there { once_more(s); }
             s.t(EXPORT)
         }
     }
 }
 
+/// Whether x86-64 code stands behind the `mov eax, number` and `syscall` of this very call, so that it can be made again. After a callback
+/// the number is another one, and the registers are too. Rosetta's stubs have `lea r11, [the ret]` and `jmp [7FFE1000h]` between the two,
+/// 14 bytes, and get by the `syscall` only when it is to run again, see tools/intel.py.
+fn before_call(s: &Mac) -> bool {
+    if s.arm() || s.narrow() { return false; }
+    let end = s.t(RIP) - 2;
+    if !matches!(s.r16(end), Ok(0x050F)) { return false; }
+    let loads = |at: u64| matches!((s.r8(at - 5), s.r32(at - 4)), (Ok(0xB8), Ok(number)) if number == s.t(EXPORT));
+    loads(end) || matches!(s.r32(end - 14), Ok(v) if v & 0xFFFFFF == 0x1D8D4C) && loads(end - 14)
+}
 /// The stub's call is made again.
 fn once_more(s: &Mac) { if s.arm() { crate::arm::again(s); } else { s.set_t(RIP, s.t(RIP) - 2); } }
 
@@ -279,8 +292,16 @@ pub fn clock_page(t: u64, _page: u64) -> u64 { let s = Mac { thread: t }; crate:
 
 /// What a new thread runs, holding the runtime's lock, see `threads::run`.
 pub fn thread_main(t: u64) -> u64 { crate::threads::run(&Mac { thread: t }) }
-/// One of the calls that go by the heap's own lock, see `heap::quick`. The runtime's isn't held.
-pub fn heap(t: u64, which: u64) -> u64 { crate::heap::quick(&Mac { thread: t }, which) }
+/// One of the calls that go by the heap's own lock, see `heap::quick`, or by the memory's, see `k_base::quick`, or need none. The runtime's isn't held.
+pub fn heap(t: u64, which: u64) -> u64 {
+    let s = Mac { thread: t };
+    if which == SLEEP { return if s.t(R10) & 0xFFFFFFFF != 0 { crate::heap::NOT_DONE } else { host::mast_yield(); 0 }; }
+    if which == PROCESSOR { return crate::reads::processor(&s); }
+    if which < 12 { crate::heap::quick(&s, which) } else { crate::k_base::quick(&s, which) }
+}
+/// Sleep, which with 0 only lets others run, and GetCurrentProcessorNumber: these numbers are in tools/signatures.py too.
+const SLEEP: u64 = 20;
+const PROCESSOR: u64 = 21;
 
 /// Another thread asked this one to stop, see `threads::safepoint`.
 pub fn safepoint(t: u64) -> u64 { let s = Mac { thread: t }; let mark = s.t(SCRATCH); crate::threads::safepoint(&s); s.set_t(SCRATCH, mark); 0 }

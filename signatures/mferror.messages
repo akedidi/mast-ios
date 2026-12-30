@@ -1,0 +1,356 @@
+# The messages of mferror.dll, which FormatMessage gives for the results of Media Foundation: numbers and names are Microsoft's published
+# ones, see docs/provenance.md, and the texts Mast's own: Microsoft has no page with them.
+0xd36d8 MF_S_MULTIPLE_BEGIN Multiple begin.
+0xd36fd MF_S_ACTIVATE_REPLACED Activate replaced.
+0xd4a42 MF_S_SINK_NOT_FINALIZED Sink not finalized.
+0xd61ad MF_S_SEQUENCER_CONTEXT_CANCELED Sequencer context canceled.
+0xd61af MF_S_SEQUENCER_SEGMENT_AT_END_OF_STREAM Sequencer segment at end of stream.
+0xd6d75 MF_S_TRANSFORM_DO_NOT_PROPAGATE_EVENT Transform do not propagate event.
+0xd7150 MF_S_PROTECTION_NOT_REQUIRED Protection not required.
+0xd7168 MF_S_WAIT_FOR_POLICY_SET Wait for policy set.
+0xd7169 MF_S_VIDEO_DISABLED_WITH_UNKNOWN_SOFTWARE_OUTPUT Video disabled with unknown software output.
+0xd7173 MF_S_PE_TRUSTED Protected environment trusted.
+0xd9c44 MF_S_CLOCK_STOPPED Clock stopped.
+0xd9c45 MF_E_CLOCK_AUDIO_DEVICE_POSITION_UNEXPECTED Clock audio device position unexpected.
+0xd9c46 MF_E_CLOCK_AUDIO_RENDER_POSITION_UNEXPECTED Clock audio render position unexpected.
+0xd9c47 MF_E_CLOCK_AUDIO_RENDER_TIME_UNEXPECTED Clock audio render time unexpected.
+0x400d3a98 MF_S_ASF_PARSEINPROGRESS ASF parsing in progress.
+0x400d4272 MF_I_MANUAL_PROXY Manual proxy.
+0x80041000 MF_E_DXGI_DEVICE_NOT_INITIALIZED The device manager has no device yet.
+0x80041001 MF_E_DXGI_NEW_VIDEO_DEVICE The device manager has a new device, and the handle is no longer valid.
+0x80041002 MF_E_DXGI_VIDEO_DEVICE_LOCKED Someone else has locked the device.
+0xc00d36b0 MF_E_PLATFORM_NOT_INITIALIZED Media Foundation has not been started: MFStartup was not called.
+0xc00d36b1 MF_E_BUFFERTOOSMALL The buffer is too small for this.
+0xc00d36b2 MF_E_INVALIDREQUEST The request is not valid in the current state.
+0xc00d36b3 MF_E_INVALIDSTREAMNUMBER There is no stream with this number.
+0xc00d36b4 MF_E_INVALIDMEDIATYPE The media type is not valid, does not fit the others or is not supported here.
+0xc00d36b5 MF_E_NOTACCEPTING No more input can be taken now.
+0xc00d36b6 MF_E_NOT_INITIALIZED The object has not been initialized.
+0xc00d36b7 MF_E_UNSUPPORTED_REPRESENTATION This representation is not supported.
+0xc00d36b9 MF_E_NO_MORE_TYPES There are no more media types.
+0xc00d36ba MF_E_UNSUPPORTED_SERVICE The object does not have this service.
+0xc00d36bb MF_E_UNEXPECTED Something happened that should not.
+0xc00d36bc MF_E_INVALIDNAME The name is not valid.
+0xc00d36bd MF_E_INVALIDTYPE The type is not valid.
+0xc00d36be MF_E_INVALID_FILE_FORMAT The file is not in the format that was expected.
+0xc00d36bf MF_E_INVALIDINDEX The index is out of range.
+0xc00d36c0 MF_E_INVALID_TIMESTAMP The time stamp is not valid.
+0xc00d36c3 MF_E_UNSUPPORTED_SCHEME URLs with this scheme are not supported.
+0xc00d36c4 MF_E_UNSUPPORTED_BYTESTREAM_TYPE Byte streams of this type are not supported.
+0xc00d36c5 MF_E_UNSUPPORTED_TIME_FORMAT This format of time is not supported.
+0xc00d36c8 MF_E_NO_SAMPLE_TIMESTAMP The sample has no time stamp.
+0xc00d36c9 MF_E_NO_SAMPLE_DURATION The sample has no duration.
+0xc00d36cb MF_E_INVALID_STREAM_DATA The data of the stream is damaged.
+0xc00d36cf MF_E_RT_UNAVAILABLE Real-time services are not available.
+0xc00d36d0 MF_E_UNSUPPORTED_RATE This rate of playback is not supported.
+0xc00d36d1 MF_E_THINNING_UNSUPPORTED Playback that leaves samples out is not supported.
+0xc00d36d2 MF_E_REVERSE_UNSUPPORTED Playback backwards is not supported.
+0xc00d36d3 MF_E_UNSUPPORTED_RATE_TRANSITION Unsupported rate transition.
+0xc00d36d4 MF_E_RATE_CHANGE_PREEMPTED Rate change preempted.
+0xc00d36d5 MF_E_NOT_FOUND It was not found.
+0xc00d36d6 MF_E_NOT_AVAILABLE It is not available now.
+0xc00d36d7 MF_E_NO_CLOCK There is no presentation clock.
+0xc00d36d9 MF_E_MULTIPLE_BEGIN Multiple begin.
+0xc00d36da MF_E_MULTIPLE_SUBSCRIBERS Multiple subscribers.
+0xc00d36db MF_E_TIMER_ORPHANED Timer orphaned.
+0xc00d36dc MF_E_STATE_TRANSITION_PENDING State transition pending.
+0xc00d36dd MF_E_UNSUPPORTED_STATE_TRANSITION Unsupported state transition.
+0xc00d36de MF_E_UNRECOVERABLE_ERROR_OCCURRED Unrecoverable error occurred.
+0xc00d36df MF_E_SAMPLE_HAS_TOO_MANY_BUFFERS Sample has too many buffers.
+0xc00d36e0 MF_E_SAMPLE_NOT_WRITABLE Sample not writable.
+0xc00d36e2 MF_E_INVALID_KEY Invalid key.
+0xc00d36e3 MF_E_BAD_STARTUP_VERSION Bad startup version.
+0xc00d36e4 MF_E_UNSUPPORTED_CAPTION Unsupported caption.
+0xc00d36e5 MF_E_INVALID_POSITION Invalid position.
+0xc00d36e6 MF_E_ATTRIBUTENOTFOUND The attribute is not there.
+0xc00d36e7 MF_E_PROPERTY_TYPE_NOT_ALLOWED Property type not allowed.
+0xc00d36e8 MF_E_PROPERTY_TYPE_NOT_SUPPORTED Property type not supported.
+0xc00d36e9 MF_E_PROPERTY_EMPTY Property empty.
+0xc00d36ea MF_E_PROPERTY_NOT_EMPTY Property not empty.
+0xc00d36eb MF_E_PROPERTY_VECTOR_NOT_ALLOWED Property vector not allowed.
+0xc00d36ec MF_E_PROPERTY_VECTOR_REQUIRED Property vector required.
+0xc00d36ed MF_E_OPERATION_CANCELLED The operation was cancelled.
+0xc00d36ee MF_E_BYTESTREAM_NOT_SEEKABLE The byte stream cannot be read from another place.
+0xc00d36ef MF_E_DISABLED_IN_SAFEMODE Disabled in safe mode.
+0xc00d36f0 MF_E_CANNOT_PARSE_BYTESTREAM The byte stream could not be understood.
+0xc00d36f1 MF_E_SOURCERESOLVER_MUTUALLY_EXCLUSIVE_FLAGS Source resolver mutually exclusive flags.
+0xc00d36f2 MF_E_MEDIAPROC_WRONGSTATE Media processor wrong state.
+0xc00d36f3 MF_E_RT_THROUGHPUT_NOT_AVAILABLE Real-time throughput not available.
+0xc00d36f4 MF_E_RT_TOO_MANY_CLASSES Real-time too many classes.
+0xc00d36f5 MF_E_RT_WOULDBLOCK Real-time would block.
+0xc00d36f6 MF_E_NO_BITPUMP No bit pump.
+0xc00d36f7 MF_E_RT_OUTOFMEMORY Real-time out of memory.
+0xc00d36f8 MF_E_RT_WORKQUEUE_CLASS_NOT_SPECIFIED Real-time work queue class not specified.
+0xc00d36fa MF_E_CANNOT_CREATE_SINK The sink could not be made.
+0xc00d36fb MF_E_BYTESTREAM_UNKNOWN_LENGTH Byte stream unknown length.
+0xc00d36fc MF_E_SESSION_PAUSEWHILESTOPPED Session pause while stopped.
+0xc00d36fe MF_E_FORMAT_CHANGE_NOT_SUPPORTED Format change not supported.
+0xc00d36ff MF_E_INVALID_WORKQUEUE Invalid work queue.
+0xc00d3700 MF_E_DRM_UNSUPPORTED Protected content is not supported.
+0xc00d3701 MF_E_UNAUTHORIZED The user has no right to do this.
+0xc00d3702 MF_E_OUT_OF_RANGE Out of range.
+0xc00d3703 MF_E_INVALID_CODEC_MERIT Invalid codec merit.
+0xc00d3704 MF_E_HW_MFT_FAILED_START_STREAMING Hardware transform failed start streaming.
+0xc00d3705 MF_E_OPERATION_IN_PROGRESS Operation in progress.
+0xc00d3706 MF_E_HARDWARE_DRM_UNSUPPORTED Hardware DRM unsupported.
+0xc00d3707 MF_E_DURATION_TOO_LONG Duration too long.
+0xc00d3708 MF_E_OPERATION_UNSUPPORTED_AT_D3D_FEATURE_LEVEL Operation unsupported at Direct3D feature level.
+0xc00d3709 MF_E_UNSUPPORTED_MEDIATYPE_AT_D3D_FEATURE_LEVEL Unsupported media type at Direct3D feature level.
+0xc00d3a98 MF_E_ASF_PARSINGINCOMPLETE ASF parsing incomplete.
+0xc00d3a99 MF_E_ASF_MISSINGDATA ASF missing data.
+0xc00d3a9a MF_E_ASF_INVALIDDATA ASF invalid data.
+0xc00d3a9b MF_E_ASF_OPAQUEPACKET ASF opaque packet.
+0xc00d3a9c MF_E_ASF_NOINDEX ASF no index.
+0xc00d3a9d MF_E_ASF_OUTOFRANGE ASF out of range.
+0xc00d3a9e MF_E_ASF_INDEXNOTLOADED ASF index not loaded.
+0xc00d3a9f MF_E_ASF_TOO_MANY_PAYLOADS ASF too many payloads.
+0xc00d3aa0 MF_E_ASF_UNSUPPORTED_STREAM_TYPE ASF unsupported stream type.
+0xc00d3aa1 MF_E_ASF_DROPPED_PACKET ASF dropped packet.
+0xc00d3e80 MF_E_NO_EVENTS_AVAILABLE There is no event.
+0xc00d3e82 MF_E_INVALID_STATE_TRANSITION It cannot go from its state to that one.
+0xc00d3e84 MF_E_END_OF_STREAM The end of the stream was reached.
+0xc00d3e85 MF_E_SHUTDOWN The object has been shut down.
+0xc00d3e86 MF_E_MP3_NOTFOUND MP3 not found.
+0xc00d3e87 MF_E_MP3_OUTOFDATA MP3 out of data.
+0xc00d3e88 MF_E_MP3_NOTMP3 MP3 not MP3.
+0xc00d3e89 MF_E_MP3_NOTSUPPORTED MP3 not supported.
+0xc00d3e8a MF_E_NO_DURATION The duration is not known.
+0xc00d3e8c MF_E_INVALID_FORMAT The format is not valid.
+0xc00d3e8d MF_E_PROPERTY_NOT_FOUND The property is not there.
+0xc00d3e8e MF_E_PROPERTY_READ_ONLY Property read only.
+0xc00d3e8f MF_E_PROPERTY_NOT_ALLOWED Property not allowed.
+0xc00d3e91 MF_E_MEDIA_SOURCE_NOT_STARTED Media source not started.
+0xc00d3e98 MF_E_UNSUPPORTED_FORMAT The format is not supported.
+0xc00d3e99 MF_E_MP3_BAD_CRC MP3 bad checksum.
+0xc00d3e9a MF_E_NOT_PROTECTED Not protected.
+0xc00d3e9b MF_E_MEDIA_SOURCE_WRONGSTATE Media source wrong state.
+0xc00d3e9c MF_E_MEDIA_SOURCE_NO_STREAMS_SELECTED Media source no streams selected.
+0xc00d3e9d MF_E_CANNOT_FIND_KEYFRAME_SAMPLE Cannot find keyframe sample.
+0xc00d3e9e MF_E_UNSUPPORTED_CHARACTERISTICS Unsupported characteristics.
+0xc00d3e9f MF_E_NO_AUDIO_RECORDING_DEVICE No audio recording device.
+0xc00d3ea0 MF_E_AUDIO_RECORDING_DEVICE_IN_USE Audio recording device in use.
+0xc00d3ea1 MF_E_AUDIO_RECORDING_DEVICE_INVALIDATED Audio recording device invalidated.
+0xc00d3ea2 MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED Video recording device invalidated.
+0xc00d3ea3 MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED Video recording device preempted.
+0xc00d4268 MF_E_NETWORK_RESOURCE_FAILURE The network is not available.
+0xc00d4269 MF_E_NET_WRITE Network write.
+0xc00d426a MF_E_NET_READ Network read.
+0xc00d426b MF_E_NET_REQUIRE_NETWORK Network require network.
+0xc00d426c MF_E_NET_REQUIRE_ASYNC Network require async.
+0xc00d426d MF_E_NET_BWLEVEL_NOT_SUPPORTED Network bandwidth level not supported.
+0xc00d426e MF_E_NET_STREAMGROUPS_NOT_SUPPORTED Network stream groups not supported.
+0xc00d426f MF_E_NET_MANUALSS_NOT_SUPPORTED Network manual stream selection not supported.
+0xc00d4270 MF_E_NET_INVALID_PRESENTATION_DESCRIPTOR Network invalid presentation descriptor.
+0xc00d4271 MF_E_NET_CACHESTREAM_NOT_FOUND Network cache stream not found.
+0xc00d4274 MF_E_NET_REQUIRE_INPUT Network require input.
+0xc00d4275 MF_E_NET_REDIRECT Network redirect.
+0xc00d4276 MF_E_NET_REDIRECT_TO_PROXY Network redirect to proxy.
+0xc00d4277 MF_E_NET_TOO_MANY_REDIRECTS Network too many redirects.
+0xc00d4278 MF_E_NET_TIMEOUT The network did not answer in time.
+0xc00d4279 MF_E_NET_CLIENT_CLOSE Network client close.
+0xc00d427a MF_E_NET_BAD_CONTROL_DATA Network bad control data.
+0xc00d427b MF_E_NET_INCOMPATIBLE_SERVER Network incompatible server.
+0xc00d427c MF_E_NET_UNSAFE_URL Network unsafe url.
+0xc00d427d MF_E_NET_CACHE_NO_DATA Network cache no data.
+0xc00d427e MF_E_NET_EOL Network end of line.
+0xc00d427f MF_E_NET_BAD_REQUEST Network bad request.
+0xc00d4280 MF_E_NET_INTERNAL_SERVER_ERROR Network internal server error.
+0xc00d4281 MF_E_NET_SESSION_NOT_FOUND Network session not found.
+0xc00d4282 MF_E_NET_NOCONNECTION Network no connection.
+0xc00d4283 MF_E_NET_CONNECTION_FAILURE Network connection failure.
+0xc00d4284 MF_E_NET_INCOMPATIBLE_PUSHSERVER Network incompatible push server.
+0xc00d4285 MF_E_NET_SERVER_ACCESSDENIED Network server access denied.
+0xc00d4286 MF_E_NET_PROXY_ACCESSDENIED Network proxy access denied.
+0xc00d4287 MF_E_NET_CANNOTCONNECT No connection to the server could be made.
+0xc00d4288 MF_E_NET_INVALID_PUSH_TEMPLATE Network invalid push template.
+0xc00d4289 MF_E_NET_INVALID_PUSH_PUBLISHING_POINT Network invalid push publishing point.
+0xc00d428a MF_E_NET_BUSY Network busy.
+0xc00d428b MF_E_NET_RESOURCE_GONE Network resource gone.
+0xc00d428c MF_E_NET_ERROR_FROM_PROXY Network error from proxy.
+0xc00d428d MF_E_NET_PROXY_TIMEOUT Network proxy timeout.
+0xc00d428e MF_E_NET_SERVER_UNAVAILABLE Network server unavailable.
+0xc00d428f MF_E_NET_TOO_MUCH_DATA Network too much data.
+0xc00d4290 MF_E_NET_SESSION_INVALID Network session invalid.
+0xc00d4291 MF_E_OFFLINE_MODE Offline mode.
+0xc00d4292 MF_E_NET_UDP_BLOCKED Network UDP blocked.
+0xc00d4293 MF_E_NET_UNSUPPORTED_CONFIGURATION Network unsupported configuration.
+0xc00d4294 MF_E_NET_PROTOCOL_DISABLED Network protocol disabled.
+0xc00d4295 MF_E_NET_COMPANION_DRIVER_DISCONNECT Network companion driver disconnect.
+0xc00d4650 MF_E_ALREADY_INITIALIZED The object has been initialized already.
+0xc00d4651 MF_E_BANDWIDTH_OVERRUN Bandwidth overrun.
+0xc00d4652 MF_E_LATE_SAMPLE The sample came too late.
+0xc00d4653 MF_E_FLUSH_NEEDED It must be flushed first.
+0xc00d4654 MF_E_INVALID_PROFILE Invalid profile.
+0xc00d4655 MF_E_INDEX_NOT_COMMITTED Index not committed.
+0xc00d4656 MF_E_NO_INDEX No index.
+0xc00d4657 MF_E_CANNOT_INDEX_IN_PLACE Cannot index in place.
+0xc00d4658 MF_E_MISSING_ASF_LEAKYBUCKET Missing ASF leaky bucket.
+0xc00d4659 MF_E_INVALID_ASF_STREAMID Invalid ASF stream number.
+0xc00d4a38 MF_E_STREAMSINK_REMOVED Stream sink removed.
+0xc00d4a3a MF_E_STREAMSINKS_OUT_OF_SYNC Stream sinks out of sync.
+0xc00d4a3b MF_E_STREAMSINKS_FIXED Stream sinks fixed.
+0xc00d4a3c MF_E_STREAMSINK_EXISTS Stream sink exists.
+0xc00d4a3d MF_E_SAMPLEALLOCATOR_CANCELED Sample allocator canceled.
+0xc00d4a3e MF_E_SAMPLEALLOCATOR_EMPTY Sample allocator empty.
+0xc00d4a3f MF_E_SINK_ALREADYSTOPPED Sink already stopped.
+0xc00d4a40 MF_E_ASF_FILESINK_BITRATE_UNKNOWN ASF file sink bitrate unknown.
+0xc00d4a41 MF_E_SINK_NO_STREAMS The sink has no streams.
+0xc00d4a43 MF_E_METADATA_TOO_LONG Metadata too long.
+0xc00d4a44 MF_E_SINK_NO_SAMPLES_PROCESSED The sink got no samples.
+0xc00d4a45 MF_E_SINK_HEADERS_NOT_FOUND Sink headers not found.
+0xc00d4e20 MF_E_VIDEO_REN_NO_PROCAMP_HW Video renderer no colour controls hardware.
+0xc00d4e21 MF_E_VIDEO_REN_NO_DEINTERLACE_HW Video renderer no deinterlace hardware.
+0xc00d4e22 MF_E_VIDEO_REN_COPYPROT_FAILED Video renderer copy protection failed.
+0xc00d4e23 MF_E_VIDEO_REN_SURFACE_NOT_SHARED Video renderer surface not shared.
+0xc00d4e24 MF_E_VIDEO_DEVICE_LOCKED Someone else has locked the video device.
+0xc00d4e25 MF_E_NEW_VIDEO_DEVICE There is a new video device, and the handle is no longer valid.
+0xc00d4e26 MF_E_NO_VIDEO_SAMPLE_AVAILABLE There is no video sample to show.
+0xc00d4e84 MF_E_NO_AUDIO_PLAYBACK_DEVICE There is no device that plays sound.
+0xc00d4e85 MF_E_AUDIO_PLAYBACK_DEVICE_IN_USE Another program has the sound device.
+0xc00d4e86 MF_E_AUDIO_PLAYBACK_DEVICE_INVALIDATED The sound device is gone.
+0xc00d4e87 MF_E_AUDIO_SERVICE_NOT_RUNNING The service for sound is not running.
+0xc00d4e88 MF_E_AUDIO_BUFFER_SIZE_ERROR Audio buffer size error.
+0xc00d4e89 MF_E_AUDIO_CLIENT_WRAPPER_SPOOF_ERROR Audio client wrapper spoof error.
+0xc00d520e MF_E_TOPO_INVALID_OPTIONAL_NODE Topology invalid optional node.
+0xc00d5211 MF_E_TOPO_CANNOT_FIND_DECRYPTOR Topology cannot find decryptor.
+0xc00d5212 MF_E_TOPO_CODEC_NOT_FOUND There is no decoder or encoder for this format.
+0xc00d5213 MF_E_TOPO_CANNOT_CONNECT Two nodes of the topology do not fit each other.
+0xc00d5214 MF_E_TOPO_UNSUPPORTED The topology is not supported.
+0xc00d5215 MF_E_TOPO_INVALID_TIME_ATTRIBUTES Topology invalid time attributes.
+0xc00d5216 MF_E_TOPO_LOOPS_IN_TOPOLOGY The topology has a loop.
+0xc00d5217 MF_E_TOPO_MISSING_PRESENTATION_DESCRIPTOR Topology missing presentation descriptor.
+0xc00d5218 MF_E_TOPO_MISSING_STREAM_DESCRIPTOR Topology missing stream descriptor.
+0xc00d5219 MF_E_TOPO_STREAM_DESCRIPTOR_NOT_SELECTED Topology stream descriptor not selected.
+0xc00d521a MF_E_TOPO_MISSING_SOURCE Topology missing source.
+0xc00d521b MF_E_TOPO_SINK_ACTIVATES_UNSUPPORTED Topology sink activates unsupported.
+0xc00d61ac MF_E_SEQUENCER_UNKNOWN_SEGMENT_ID Sequencer unknown segment id.
+0xc00d61ae MF_E_NO_SOURCE_IN_CACHE No source in cache.
+0xc00d6d60 MF_E_TRANSFORM_TYPE_NOT_SET A media type must be set first.
+0xc00d6d61 MF_E_TRANSFORM_STREAM_CHANGE The output has another format from here on: a new media type must be chosen.
+0xc00d6d62 MF_E_TRANSFORM_INPUT_REMAINING Transform input remaining.
+0xc00d6d63 MF_E_TRANSFORM_PROFILE_MISSING Transform profile missing.
+0xc00d6d64 MF_E_TRANSFORM_PROFILE_INVALID_OR_CORRUPT Transform profile invalid or corrupt.
+0xc00d6d65 MF_E_TRANSFORM_PROFILE_TRUNCATED Transform profile truncated.
+0xc00d6d66 MF_E_TRANSFORM_PROPERTY_PID_NOT_RECOGNIZED Transform property PID not recognized.
+0xc00d6d67 MF_E_TRANSFORM_PROPERTY_VARIANT_TYPE_WRONG Transform property variant type wrong.
+0xc00d6d68 MF_E_TRANSFORM_PROPERTY_NOT_WRITEABLE Transform property not writeable.
+0xc00d6d69 MF_E_TRANSFORM_PROPERTY_ARRAY_VALUE_WRONG_NUM_DIM Transform property array value wrong number of dimensions.
+0xc00d6d6a MF_E_TRANSFORM_PROPERTY_VALUE_SIZE_WRONG Transform property value size wrong.
+0xc00d6d6b MF_E_TRANSFORM_PROPERTY_VALUE_OUT_OF_RANGE Transform property value out of range.
+0xc00d6d6c MF_E_TRANSFORM_PROPERTY_VALUE_INCOMPATIBLE Transform property value incompatible.
+0xc00d6d6d MF_E_TRANSFORM_NOT_POSSIBLE_FOR_CURRENT_OUTPUT_MEDIATYPE Transform not possible for current output media type.
+0xc00d6d6e MF_E_TRANSFORM_NOT_POSSIBLE_FOR_CURRENT_INPUT_MEDIATYPE Transform not possible for current input media type.
+0xc00d6d6f MF_E_TRANSFORM_NOT_POSSIBLE_FOR_CURRENT_MEDIATYPE_COMBINATION Transform not possible for current media type combination.
+0xc00d6d70 MF_E_TRANSFORM_CONFLICTS_WITH_OTHER_CURRENTLY_ENABLED_FEATURES Transform conflicts with other currently enabled features.
+0xc00d6d72 MF_E_TRANSFORM_NEED_MORE_INPUT More input is needed before there is output.
+0xc00d6d73 MF_E_TRANSFORM_NOT_POSSIBLE_FOR_CURRENT_SPKR_CONFIG Transform not possible for current speaker config.
+0xc00d6d74 MF_E_TRANSFORM_CANNOT_CHANGE_MEDIATYPE_WHILE_PROCESSING Transform cannot change media type while processing.
+0xc00d6d76 MF_E_UNSUPPORTED_D3D_TYPE Direct3D does not support this media type.
+0xc00d6d77 MF_E_TRANSFORM_ASYNC_LOCKED The transform is asynchronous and has not been unlocked.
+0xc00d6d78 MF_E_TRANSFORM_CANNOT_INITIALIZE_ACM_DRIVER Transform cannot initialize ACM driver.
+0xc00d6d79 MF_E_TRANSFORM_STREAM_INVALID_RESOLUTION Transform stream invalid resolution.
+0xc00d6d7a MF_E_TRANSFORM_ASYNC_MFT_NOT_SUPPORTED Transform async transform not supported.
+0xc00d6d7c MF_E_TRANSFORM_EXATTRIBUTE_NOT_SUPPORTED Transform extended attribute not supported.
+0xc00d7148 MF_E_LICENSE_INCORRECT_RIGHTS License incorrect rights.
+0xc00d7149 MF_E_LICENSE_OUTOFDATE License out of date.
+0xc00d714a MF_E_LICENSE_REQUIRED License required.
+0xc00d714b MF_E_DRM_HARDWARE_INCONSISTENT DRM hardware inconsistent.
+0xc00d714c MF_E_NO_CONTENT_PROTECTION_MANAGER No content protection manager.
+0xc00d714d MF_E_LICENSE_RESTORE_NO_RIGHTS License restore no rights.
+0xc00d714e MF_E_BACKUP_RESTRICTED_LICENSE Backup restricted license.
+0xc00d714f MF_E_LICENSE_RESTORE_NEEDS_INDIVIDUALIZATION License restore needs individualization.
+0xc00d7151 MF_E_COMPONENT_REVOKED Component revoked.
+0xc00d7152 MF_E_TRUST_DISABLED Trust disabled.
+0xc00d7153 MF_E_WMDRMOTA_NO_ACTION WMDRM-OTA no action.
+0xc00d7154 MF_E_WMDRMOTA_ACTION_ALREADY_SET WMDRM-OTA action already set.
+0xc00d7155 MF_E_WMDRMOTA_DRM_HEADER_NOT_AVAILABLE WMDRM-OTA DRM header not available.
+0xc00d7156 MF_E_WMDRMOTA_DRM_ENCRYPTION_SCHEME_NOT_SUPPORTED WMDRM-OTA DRM encryption scheme not supported.
+0xc00d7157 MF_E_WMDRMOTA_ACTION_MISMATCH WMDRM-OTA action mismatch.
+0xc00d7158 MF_E_WMDRMOTA_INVALID_POLICY WMDRM-OTA invalid policy.
+0xc00d7159 MF_E_POLICY_UNSUPPORTED Policy unsupported.
+0xc00d715a MF_E_OPL_NOT_SUPPORTED Output protection level not supported.
+0xc00d715b MF_E_TOPOLOGY_VERIFICATION_FAILED Topology verification failed.
+0xc00d715c MF_E_SIGNATURE_VERIFICATION_FAILED Signature verification failed.
+0xc00d715d MF_E_DEBUGGING_NOT_ALLOWED Debugging not allowed.
+0xc00d715e MF_E_CODE_EXPIRED Code expired.
+0xc00d715f MF_E_GRL_VERSION_TOO_LOW Revocation list version too low.
+0xc00d7160 MF_E_GRL_RENEWAL_NOT_FOUND Revocation list renewal not found.
+0xc00d7161 MF_E_GRL_EXTENSIBLE_ENTRY_NOT_FOUND Revocation list extensible entry not found.
+0xc00d7162 MF_E_KERNEL_UNTRUSTED Kernel untrusted.
+0xc00d7163 MF_E_PEAUTH_UNTRUSTED Protected environment authentication untrusted.
+0xc00d7165 MF_E_NON_PE_PROCESS Non protected environment process.
+0xc00d7167 MF_E_REBOOT_REQUIRED Reboot required.
+0xc00d716a MF_E_GRL_INVALID_FORMAT Revocation list invalid format.
+0xc00d716b MF_E_GRL_UNRECOGNIZED_FORMAT Revocation list unrecognized format.
+0xc00d716c MF_E_ALL_PROCESS_RESTART_REQUIRED All process restart required.
+0xc00d716d MF_E_PROCESS_RESTART_REQUIRED Process restart required.
+0xc00d716e MF_E_USERMODE_UNTRUSTED User mode untrusted.
+0xc00d716f MF_E_PEAUTH_SESSION_NOT_STARTED Protected environment authentication session not started.
+0xc00d7170 MF_E_INSUFFICIENT_BUFFER The buffer is too small for this.
+0xc00d7171 MF_E_PEAUTH_PUBLICKEY_REVOKED Protected environment authentication public key revoked.
+0xc00d7172 MF_E_GRL_ABSENT Revocation list absent.
+0xc00d7174 MF_E_PE_UNTRUSTED Protected environment untrusted.
+0xc00d7175 MF_E_PEAUTH_NOT_STARTED Protected environment authentication not started.
+0xc00d7176 MF_E_INCOMPATIBLE_SAMPLE_PROTECTION Incompatible sample protection.
+0xc00d7177 MF_E_PE_SESSIONS_MAXED Protected environment sessions maxed.
+0xc00d7178 MF_E_HIGH_SECURITY_LEVEL_CONTENT_NOT_ALLOWED High security level content not allowed.
+0xc00d7179 MF_E_TEST_SIGNED_COMPONENTS_NOT_ALLOWED Test signed components not allowed.
+0xc00d717a MF_E_ITA_UNSUPPORTED_ACTION Input trust authority unsupported action.
+0xc00d717b MF_E_ITA_ERROR_PARSING_SAP_PARAMETERS Input trust authority error parsing SAP parameters.
+0xc00d717c MF_E_POLICY_MGR_ACTION_OUTOFBOUNDS Policy mgr action out of bounds.
+0xc00d717d MF_E_BAD_OPL_STRUCTURE_FORMAT Bad output protection level structure format.
+0xc00d717e MF_E_ITA_UNRECOGNIZED_ANALOG_VIDEO_PROTECTION_GUID Input trust authority unrecognized analog video protection identifier.
+0xc00d717f MF_E_NO_PMP_HOST No protected media path host.
+0xc00d7180 MF_E_ITA_OPL_DATA_NOT_INITIALIZED Input trust authority output protection level data not initialized.
+0xc00d7181 MF_E_ITA_UNRECOGNIZED_ANALOG_VIDEO_OUTPUT Input trust authority unrecognized analog video output.
+0xc00d7182 MF_E_ITA_UNRECOGNIZED_DIGITAL_VIDEO_OUTPUT Input trust authority unrecognized digital video output.
+0xc00d7183 MF_E_RESOLUTION_REQUIRES_PMP_CREATION_CALLBACK Resolution requires protected media path creation callback.
+0xc00d7184 MF_E_INVALID_AKE_CHANNEL_PARAMETERS Invalid AKE channel parameters.
+0xc00d7185 MF_E_CONTENT_PROTECTION_SYSTEM_NOT_ENABLED Content protection system not enabled.
+0xc00d7186 MF_E_UNSUPPORTED_CONTENT_PROTECTION_SYSTEM Unsupported content protection system.
+0xc00d7187 MF_E_DRM_MIGRATION_NOT_SUPPORTED DRM migration not supported.
+0xc00d7188 MF_E_HDCP_AUTHENTICATION_FAILURE HDCP authentication failure.
+0xc00d7189 MF_E_HDCP_LINK_FAILURE HDCP link failure.
+0xc00d9c40 MF_E_CLOCK_INVALID_CONTINUITY_KEY Clock invalid continuity key.
+0xc00d9c41 MF_E_CLOCK_NO_TIME_SOURCE The clock has no source of time.
+0xc00d9c42 MF_E_CLOCK_STATE_ALREADY_SET Clock state already set.
+0xc00d9c43 MF_E_CLOCK_NOT_SIMPLE The clock does not run at its own rate alone.
+0xc00da028 MF_E_NO_MORE_DROP_MODES No more drop modes.
+0xc00da029 MF_E_NO_MORE_QUALITY_LEVELS No more quality levels.
+0xc00da02a MF_E_DROPTIME_NOT_SUPPORTED Drop time not supported.
+0xc00da02b MF_E_QUALITYKNOB_WAIT_LONGER Quality control wait longer.
+0xc00da02c MF_E_QM_INVALIDSTATE Quality manager invalid state.
+0xc00da410 MF_E_TRANSCODE_NO_CONTAINERTYPE Transcode no container type.
+0xc00da411 MF_E_TRANSCODE_PROFILE_NO_MATCHING_STREAMS Transcode profile no matching streams.
+0xc00da412 MF_E_TRANSCODE_NO_MATCHING_ENCODER Transcode no matching encoder.
+0xc00da413 MF_E_TRANSCODE_INVALID_PROFILE Transcode invalid profile.
+0xc00da7f8 MF_E_ALLOCATOR_NOT_INITIALIZED Allocator not initialized.
+0xc00da7f9 MF_E_ALLOCATOR_NOT_COMMITED Allocator not committed.
+0xc00da7fa MF_E_ALLOCATOR_ALREADY_COMMITED Allocator already committed.
+0xc00da7fb MF_E_STREAM_ERROR Stream error.
+0xc00da7fc MF_E_INVALID_STREAM_STATE Invalid stream state.
+0xc00da7fd MF_E_HW_STREAM_NOT_CONNECTED Hardware stream not connected.
+0xc00dabe0 MF_E_NO_CAPTURE_DEVICES_AVAILABLE There is no device to record with.
+0xc00dabe1 MF_E_CAPTURE_SINK_OUTPUT_NOT_SET Capture sink output not set.
+0xc00dabe2 MF_E_CAPTURE_SINK_MIRROR_ERROR Capture sink mirror error.
+0xc00dabe3 MF_E_CAPTURE_SINK_ROTATE_ERROR Capture sink rotate error.
+0xc00dabe4 MF_E_CAPTURE_ENGINE_INVALID_OP Capture engine invalid operation.
+0xc00dabe5 MF_E_CAPTURE_ENGINE_ALL_EFFECTS_REMOVED Capture engine all effects removed.
+0xc00dabe6 MF_E_CAPTURE_SOURCE_NO_INDEPENDENT_PHOTO_STREAM_PRESENT Capture source no independent photo stream present.
+0xc00dabe7 MF_E_CAPTURE_SOURCE_NO_VIDEO_STREAM_PRESENT Capture source no video stream present.
+0xc00dabe8 MF_E_CAPTURE_SOURCE_NO_AUDIO_STREAM_PRESENT Capture source no audio stream present.
+0xc00dabe9 MF_E_CAPTURE_SOURCE_DEVICE_EXTENDEDPROP_OP_IN_PROGRESS Capture source device extended property operation in progress.
+0xc00dabea MF_E_CAPTURE_PROPERTY_SET_DURING_PHOTO Capture property set during photo.
+0xc00dabeb MF_E_CAPTURE_NO_SAMPLES_IN_QUEUE Capture no samples in queue.
+0xc00dabec MF_E_HW_ACCELERATED_THUMBNAIL_NOT_SUPPORTED Hardware accelerated thumbnail not supported.
+0xc00dabed MF_E_UNSUPPORTED_CAPTURE_DEVICE_PRESENT Unsupported capture device present.
+0xc00dafc8 MF_E_TIMELINECONTROLLER_UNSUPPORTED_SOURCE_TYPE Timeline controller unsupported source type.
+0xc00dafc9 MF_E_TIMELINECONTROLLER_NOT_ALLOWED Timeline controller not allowed.
+0xc00dafca MF_E_TIMELINECONTROLLER_CANNOT_ATTACH Timeline controller cannot attach.
+0xc00db3b0 MF_E_MEDIA_EXTENSION_APPSERVICE_CONNECTION_FAILED Media extension app service connection failed.
+0xc00db3b1 MF_E_MEDIA_EXTENSION_APPSERVICE_REQUEST_FAILED Media extension app service request failed.
+0xc00db3b2 MF_E_MEDIA_EXTENSION_PACKAGE_INTEGRITY_CHECK_FAILED Media extension package integrity check failed.
+0xc00db3b3 MF_E_MEDIA_EXTENSION_PACKAGE_LICENSE_INVALID Media extension package license invalid.
+0xc00db3b4 MF_E_MEDIA_EXTENSION_PACKAGE_BAD_STATUS Media extension package bad status.
+0xc00db798 MF_E_CAMERA_PRIVACY_NOT_ALLOWED Camera privacy not allowed.
+0xc00db79a MF_E_CAMERA_FSPROFILE_INVALID Camera frame source profile invalid.

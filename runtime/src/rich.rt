@@ -719,9 +719,11 @@ fn stream_in<S: Sys>(s: &S, w: u64, e: u64, how: u64, at: u64) -> Answer {
             None => { if failed == 0 && size != 0 { s.w32(s.part(at, 8, 4), 0xFFFFFFF0)?; } else if size == 0 && !part { load(s, w, e, Some(Wide { at: 0, count: 0 }), None)?; } Ok(0) }
         }
     } else {
-        let page = if how & 0x20 != 0 { crate::text::real_page(how >> 16 & 0xFFFF) } else { crate::text::ANSI };
+        let marked = size >= 3 && peek8(bytes) == 0xEF && peek8(bytes + 1) == 0xBB && peek8(bytes + 2) == 0xBF;
+        // Without a code page UTF-8's mark at the start says it. An Inno Setup wizard gives its licence so, which its help lets be UTF-8.
+        let page = if how & 0x20 != 0 { crate::text::real_page(how >> 16 & 0xFFFF) } else if marked { crate::text::UTF8 } else { crate::text::ANSI };
         let t = if unit == 2 { let skip = if size >= 2 && peek16(bytes) == 0xFEFF { 1 } else { 0 }; Wide { at: bytes + 2 * skip, count: size / 2 - skip } } else {
-            let skip = if page == crate::text::UTF8 && size >= 3 && peek8(bytes) == 0xEF && peek8(bytes + 1) == 0xBB && peek8(bytes + 2) == 0xBF { 3 } else { 0 };
+            let skip = if page == crate::text::UTF8 && marked { 3 } else { 0 };
             let (t, _) = crate::text::widen(s, page, bytes + skip, size - skip);
             t
         };

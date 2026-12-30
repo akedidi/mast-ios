@@ -69,10 +69,12 @@ pub fn rouse<S: Sys>(s: &S, thread: u64) {
     s.wake(thread + WAKE);
 }
 
+/// Sleeps on the thread's word for at most `units`, unless it was asked to end on its way here: nobody would wake it again.
+fn doze<S: Sys>(s: &S, units: u64) { if s.t(TERMINATING) == 0 { s.block(s.thread() + WAKE, units); } }
 /// Sleeps on the thread's word for at most `units`. What is to end the thread ends it here.
 fn sleep<S: Sys>(s: &S, units: u64) {
     if units == 0 { return; }
-    s.block(s.thread() + WAKE, units);
+    doze(s, units);
     crate::threads::check_end(s);
 }
 
@@ -84,6 +86,7 @@ fn refresh<S: Sys>(s: &S, list: u64, count: u64) {
         let o = peek(list + 8 * i);
         if peek(o + TYPE) == THREAD_OBJECT { crate::far::refresh(s, o); }
         if peek(o + TYPE) == PROCESS_OBJECT { crate::peers::refresh(s, o); }
+        if peek(o + TYPE) == PORT { crate::port::refresh(s, o); }
         i += 1;
     }
 }
@@ -167,6 +170,22 @@ fn ended<S: Sys>(s: &S, w: u64, me: u64, last: bool) -> Option<u64> {
     Some(if abandoned { ABANDONED } else { 0 })
 }
 
+/// Whether the object of a wait completion packet is signalled, which then has what the end of a wait does to it. The packet's `block`
+/// is like a thread's, with 0 for the thread.
+pub fn met<S: Sys>(s: &S, o: u64, block: u64) -> bool {
+    if !crate::shared_object::begin(s, o, true) { return false; }
+    let r = ready(o, 0, block);
+    if r { take(o, 0); }
+    crate::shared_object::end(s, o);
+    r
+}
+/// Puts a wait completion packet's block at the end of its object's list, or takes it out.
+pub fn enlist_packet(o: u64, block: u64, on: bool) {
+    let mut at = o + WAITERS;
+    while peek(at) != 0 && peek(at) != block { at = peek(at); }
+    if on { poke(block, 0); poke(at, block); } else if peek(at) == block { poke(at, peek(block)); }
+}
+
 fn waiting<S: Sys>(s: &S) -> u64 {
     if s.t(WAIT_BLOCKS) == 0 { s.set_t(WAIT_BLOCKS, keep(BLOCKS + BLOCK * MOST_OBJECTS)); }
     s.t(WAIT_BLOCKS)
@@ -202,6 +221,7 @@ pub fn signal<S: Sys>(s: &S, o: u64) {
     let (mut last, mut woken) = (0u64, 0u64);
     while b != 0 {
         let t = peek(b + 8);
+        if t == 0 { let block = b; b = peek(b); crate::port::signalled(s, o, block); continue; }
         let w = peek(t + WAIT_BLOCKS);
         b = peek(b);
         if peek(t + TERMINATING) != 0 || peek(w + W_RESULT) != 0 { continue; }
@@ -241,10 +261,13 @@ pub fn reset<S: Sys>(s: &S, o: u64) -> u64 {
     crate::shared_object::end(s, o);
     was
 }
-/// Wakes all threads that wait for an object, so that each looks again.
+/// Wakes all threads that wait for an object, or for the port of a packet that does, so that each looks again.
 pub fn look_again<S: Sys>(s: &S, o: u64) {
     let mut b = peek(o + WAITERS);
-    while b != 0 { rouse(s, peek(b + 8)); b = peek(b); }
+    while b != 0 {
+        if peek(b + 8) == 0 { look_again(s, crate::port::port_of(b)); } else { rouse(s, peek(b + 8)); }
+        b = peek(b);
+    }
 }
 
 /// Waits for one or all of `count` objects, whose places are at `list` in the runtime's memory, for so many units
@@ -301,7 +324,7 @@ fn wait_in<S: Sys>(s: &S, list: u64, count: u64, all: bool, end: u64, alertable:
         if !looked { looked = true; if crate::threads::calm(s) { continue; } }
         poke32(s.thread() + WAKE, 0);
         if !on { on = true; enlist(s, list, count, true); }
-        s.block(s.thread() + WAKE, units);
+        doze(s, units);
         // A suspended waiter must not take the packet until it resumes. What it was woken for is another's meanwhile. Leave
         // the wait before ending the thread.
         if s.t(SUSPENDED) != 0 { let mut i = 0u64; while i < count { pass_on(s, peek(list + 8 * i), 0); i += 1; } }
@@ -339,6 +362,9 @@ pub fn pause<S: Sys>(s: &S, limit: u64, alertable: bool) -> Answer {
     if limit == 0 && !(alertable && s.t(APCS) != 0) { s.give_way(); }
     let end = deadline(s, limit);
     loop {
+        // Who suspended it meanwhile has read its registers, and may put them back: over those of an APC that it began since, which would
+        // be lost.
+        if s.t(SUSPENDED) != 0 { crate::threads::hold(s); }
         // A timer's APC for this thread comes in its wait.
         if alertable { crate::timer::fire(s); }
         if alertable && s.t(APCS) != 0 { run_apcs(s)?; return Ok(USER_APC); }
@@ -402,29 +428,40 @@ pub fn one<S: Sys>(s: &S, o: u64) -> u64 { let list = crate::own::scratch(s, 8);
 const LISTS: u64 = 256;
 fn list_of(lists: u64, key: u64) -> u64 { lists + 16 * (key.wrapping_mul(0x9E3779B97F4A7C15) >> 56) }
 
-/// Sleeps until `wake_key` wakes it for `key`, or until `end`. It tells whether that woke it.
-pub fn wait_key<S: Sys>(s: &S, key: u64, end: u64) -> bool {
-    let me = s.thread();
+/// Puts a thread at the end of those that wait for `key`, so that the first to wait is the first to wake.
+pub fn queue_for<S: Sys>(s: &S, thread: u64, key: u64) {
     if s.p(KEYED_LISTS) == 0 { s.set_p(KEYED_LISTS, keep(16 * LISTS)); }
-    // At the end of its list, so that the first to wait is the first to wake.
     let list = list_of(s.p(KEYED_LISTS), key);
     let last = peek(list + 8);
-    poke(me + KEYED, key);
-    poke(me + KEYED_NEXT, 0);
-    poke(me + KEYED_LAST, last);
-    poke(if last == 0 { list } else { last + KEYED_NEXT }, me);
-    poke(list + 8, me);
-    poke32(me + WAKE, 0);
+    poke(thread + KEYED, key);
+    poke(thread + KEYED_NEXT, 0);
+    poke(thread + KEYED_LAST, last);
+    poke(if last == 0 { list } else { last + KEYED_NEXT }, thread);
+    poke(list + 8, thread);
+    poke32(thread + WAKE, 0);
+}
+/// Takes a thread out of the list that it waits in, if it does, and wakes it.
+pub fn unqueue<S: Sys>(s: &S, thread: u64) { if peek(thread + KEYED) != 0 { unkey(s, thread); rouse(s, thread); } }
+/// Sleeps until this thread, which `queue_for` put in a list, is taken out of it, or until `end`, or because it is to end, which is left
+/// to the caller. It tells whether it was taken out.
+pub fn wait_queued<S: Sys>(s: &S, end: u64) -> bool {
+    let me = s.thread();
     loop {
         let units = left(s, end);
         if units == 0 || peek(me + KEYED) == 0 { break; }
-        s.block(me + WAKE, units);
+        doze(s, units);
         if peek(me + KEYED) == 0 || s.t(TERMINATING) != 0 { break; }
         // Something else woke it, such as an APC: it goes on waiting.
         poke32(me + WAKE, 0);
     }
     let woken = peek(me + KEYED) == 0;
     if !woken { unkey(s, me); }
+    woken
+}
+/// Sleeps until `wake_key` wakes it for `key`, or until `end`. It tells whether that woke it.
+pub fn wait_key<S: Sys>(s: &S, key: u64, end: u64) -> bool {
+    queue_for(s, s.thread(), key);
+    let woken = wait_queued(s, end);
     crate::threads::check_end(s);
     woken
 }
@@ -442,6 +479,12 @@ fn next_of(from: u64, key: u64) -> u64 {
     t
 }
 fn first_of<S: Sys>(s: &S, key: u64) -> u64 { let lists = s.p(KEYED_LISTS); if lists == 0 { 0 } else { next_of(peek(list_of(lists, key)), key) } }
+/// Wakes the first thread that waits for `key`, and gives its records, or 0 if none does.
+pub fn wake_first<S: Sys>(s: &S, key: u64) -> u64 {
+    let t = first_of(s, key);
+    if t != 0 { unqueue(s, t); }
+    t
+}
 /// Wakes the first thread that waits for `key`, or all of them. It gives how many it woke.
 pub fn wake_key<S: Sys>(s: &S, key: u64, all: bool) -> u64 {
     let mut n = 0u64;

@@ -552,7 +552,8 @@ def games_state(p):
     games = [('Counter-Strike 2', 2), ('Subnautica 2', 2), ('Deadlock', 2), ('Geometry Dash', 2), ('DOOM', 2), ('Dead Cells', 2),
              ('Combat Master', 2), ('Overwatch 2', 2), ('DREDGE', 2), ('Goat Simulator', 2), ('Rain World', 2), ('Nidhogg 2', 2),
              ('CONTROL Resonant', 2), ('BeamNG.drive', 2), ('PEAK', 2), ('Ori', 2), ('Portal 2', 2), ('Mirror\u2019s Edge', 2),
-             ('Phantom Blade Zero', 2), ('Celeste', 2), ('DOOM Eternal', 2), ('GTA V Enhanced', 2), ('God of War Ragnar\u00f6k', 2), ('Marvel Rivals', 2), ('Portal with RTX', 0)]
+             ('Phantom Blade Zero', 2), ('Celeste', 2), ('DOOM Eternal', 2), ('GTA V Enhanced', 2), ('God of War Ragnar\u00f6k', 2), ('Marvel Rivals', 2),
+             ('Diablo II: Resurrected', 2), ('ULTRAKILL', 2), ('Transformers: FoC', 2), ('Hogwarts Legacy', 2), ('Portal with RTX', 0)]
     each = (p.right - p.left) / 4
     for i, (name, state) in enumerate(games):
         x, y = p.left + each * (i % 4), p.y + 26 * (i // 4)

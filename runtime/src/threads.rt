@@ -296,10 +296,13 @@ fn wind_up<S: Sys>(s: &S, code: u64) {
         }
         i += 1;
     }
-    if s.t(CRT_OWN) != 0 { crate::crt::guest_free(s, s.t(CRT_OWN)); s.set_t(CRT_OWN, 0); }
-    if s.t(FLS_VALUES) != 0 { give_back(s.t(FLS_VALUES)); s.set_t(FLS_VALUES, 0); }
+    if s.t(CRT_OWN) != 0 { crate::crt::guest_free(s, s.t(CRT_OWN)); s.set_t(CRT_OWN, 0); crate::reads::errno_at(s, 0); }
+    let values = s.t(FLS_VALUES);
+    crate::k_base::set_fls(s, 0);
+    crate::k_base::give_fls(s, values);
     while s.t(APCS) != 0 { let a = s.t(APCS); s.set_t(APCS, peek(a + sync::APC_NEXT)); give_back(a); }
     let o = s.t(OWN_OBJECT);
+    crate::named_pipe::thread_ended(s, o);
     let (user, system) = s.thread_times(s.t(HOST_THREAD));
     poke(o + object::ENDED, s.now());
     poke(o + object::USER_TIME, user);
@@ -329,7 +332,8 @@ pub fn prioritize<S: Sys>(s: &S, o: u64, level: u64) {
     if t == 0 { return; }
     if t == s.thread() { s.set_priority(level); } else { poke(t + PRIORITY_WANTED, (level & 0xFFFFFFFF) | 1 << 32); ask(s, t); }
 }
-fn hold<S: Sys>(s: &S) {
+/// Waits for as long as this thread is suspended.
+pub fn hold<S: Sys>(s: &S) {
     loop {
         check_end(s);
         if s.t(SUSPENDED) == 0 { return; }
@@ -464,7 +468,9 @@ pub fn terminate<S: Sys>(s: &S, o: u64, code: u64) {
     if t == 0 { if crate::far::is(o) { let _ = crate::far::terminate(s, o, code); } return; }
     if t == s.thread() { finish(s, code); }
     poke(t + TERMINATING, ENDING | (code & 0xFFFFFFFF));
+    crate::named_pipe::stop_waiting(s, o, object::IO_CANCELLED);
     ask(s, t);
+    crate::winsock::wake_all(s);
 }
 /// Has every other thread end when it next can, while the process ends.
 pub fn end_others<S: Sys>(s: &S) {

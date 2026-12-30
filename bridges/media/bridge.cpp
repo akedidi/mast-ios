@@ -41,6 +41,7 @@ extern "C" __attribute__((visibility("default"))) const mbi_bridge *mbi_bridge_e
     static const std::vector<mbi_export> readwrite = joined<mbi_export>({ server, reader_exports, writer_exports });
     static const std::vector<mbi_export> play = joined<mbi_export>({ server, play_exports });
     static const std::vector<mbi_export> quartz = joined<mbi_export>({ server, show_exports });
+    static const std::vector<mbi_export> evr = joined<mbi_export>({ server, evr_exports });
     static const std::vector<mbi_module> modules = [] {
         std::vector<mbi_module> v;
         auto add = [&](const char *name, const std::vector<mbi_export> &e) { v.push_back({ name, e.data(), e.size(), "10.0.19041.1" }); };
@@ -50,15 +51,16 @@ extern "C" __attribute__((visibility("default"))) const mbi_bridge *mbi_bridge_e
         add("mfplay.dll", play);
         add("mfmediaengine.dll", server);
         add("quartz.dll", quartz);
+        add("evr.dll", evr);
         add("mastdxc.dll", dxcore_exports);
         // The decoders' own DLLs and some of DirectShow's, which have nothing but their classes.
-        for (auto name : { "msmpeg2vdec.dll", "msauddecmft.dll", "mp3dmod.dll", "colorcnv.dll", "resampledmo.dll", "msvproc.dll", "hevcdecoder.dll", "mp4sdecd.dll", "mfmjpegdec.dll", "msvp9dec.dll", "qedit.dll", "devenum.dll", "evr.dll" }) add(name, server);
+        for (auto name : { "msmpeg2vdec.dll", "msauddecmft.dll", "mp3dmod.dll", "colorcnv.dll", "resampledmo.dll", "msvproc.dll", "hevcdecoder.dll", "mp4sdecd.dll", "mfmjpegdec.dll", "msvp9dec.dll", "qedit.dll", "devenum.dll" }) add(name, server);
         return v;
     }();
     static const std::vector<mbi_interface> interfaces = joined<mbi_interface>({ sound_interfaces(), dxcore_interfaces(), interfaces_of<IUnknown, IClassFactory, ISequentialStream, IStream, IMFAttributes, IMFMediaType, IMFVideoMediaType, IMFAudioMediaType, IMFMediaBuffer, IMF2DBuffer, IMF2DBuffer2, IMFDXGIBuffer, IMFSample,
         IMFMediaEvent, IMFMediaEventGenerator, IMFMediaEventQueue, IMFAsyncResult, IMFAsyncCallback, IMFByteStream, IMFCollection, IMFActivate, IMFDXGIDeviceManager, IMFMediaSource, IMFMediaStream, IMFStreamDescriptor, IMFPresentationDescriptor,
         IMFMediaTypeHandler, IMFSourceResolver, IMFTopologyNode, IMFTopology, IMFTopoLoader, IMFMediaSession, IMFMediaSink, IMFStreamSink, IMFClock, IMFPresentationClock, IMFPresentationTimeSource, IMFClockStateSink, IMFGetService, IMFRateControl,
-        IMFRateSupport, IMFSimpleAudioVolume, IMFAudioStreamVolume, IMFSampleGrabberSinkCallback, IMFVideoDisplayControl, IMFVideoSampleAllocator, IMFVideoSampleAllocatorEx, IMFVideoSampleAllocatorNotify, IMFVideoSampleAllocatorCallback, IMFShutdown, IMFTransform, IMFSourceReader, IMFSourceReaderEx, IMFSourceReaderCallback, IMFSinkWriter, IMFSinkWriterCallback, IMFReadWriteClassFactory, IWMResamplerProps, IMFMediaEngine, IMFMediaEngineEx, IMFMediaEngineNotify, IMFMediaEngineClassFactory, IMFMediaError, IMFMediaTimeRange, IMFMediaEngineSrcElements,
+        IMFRateSupport, IMFSimpleAudioVolume, IMFAudioStreamVolume, IMFSampleGrabberSinkCallback, IMFVideoDisplayControl, IMFVideoSampleAllocator, IMFVideoSampleAllocatorEx, IMFVideoSampleAllocatorNotify, IMFVideoSampleAllocatorCallback, IMFTrackedSample, IMFDesiredSample, IMFShutdown, IMFTransform, IMFSourceReader, IMFSourceReaderEx, IMFSourceReaderCallback, IMFSinkWriter, IMFSinkWriterCallback, IMFReadWriteClassFactory, IWMResamplerProps, IMFMediaEngine, IMFMediaEngineEx, IMFMediaEngineNotify, IMFMediaEngineClassFactory, IMFMediaError, IMFMediaTimeRange, IMFMediaEngineSrcElements,
         IMFPMediaPlayer, IMFPMediaItem, IMFPMediaPlayerCallback,
         IPersist, IMediaFilter, IBaseFilter, IPin, IMemInputPin, IMemAllocator, IMediaSample, IEnumPins, IEnumFilters, IEnumMediaTypes, IFilterGraph, IGraphBuilder, IFilterGraph2, IFileSourceFilter, IReferenceClock, IDispatch, IMediaControl, IMediaEvent,
         IMediaEventEx, IMediaEventSink, IMediaPosition, IMediaSeeking, IBasicAudio, IBasicVideo, IBasicVideo2, IVideoWindow, ISampleGrabber, ISampleGrabberCB, IVMRWindowlessControl, IVMRWindowlessControl9, IVMRFilterConfig, IVMRFilterConfig9, IAMFilterMiscFlags,

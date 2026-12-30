@@ -490,7 +490,6 @@ _wfindfirsti64 = ucrtbase._wfindfirst64
 _wfindnexti64 = ucrtbase._wfindnext64
 _setjmp = ucrtbase.__intrinsic_setjmp
 _setjmpex = ucrtbase.__intrinsic_setjmpex
-___mb_cur_max_l_func = ucrtbase.___mb_cur_max_func
 # The classes outside `std`, as programs of the compilers before Visual C++ 7 have them.
 data ??_7exception@@6B@ 16 8
 data ??_7bad_cast@@6B@ 16 8

@@ -1624,6 +1624,7 @@ module placeholders memoryapi
 UnmapViewOfFileEx bool(ptr,u32) implemented
 VirtualAlloc2 ptr(handle,ptr,u64,u32,u32,ptr,u32) partial
 VirtualAlloc2FromApp ptr(handle,ptr,u64,u32,u32,ptr,u32) partial
+CreateFileMapping2 handle(handle,ptr,u32,u32,u32,u64,wstr,ptr,u32) partial
 MapViewOfFile3 ptr(handle,handle,ptr,u64,u64,u32,u32,ptr,u32) partial
 MapViewOfFile3FromApp ptr(handle,handle,ptr,u64,u64,u32,u32,ptr,u32) partial
 UnmapViewOfFile2 bool(handle,ptr,u32) partial

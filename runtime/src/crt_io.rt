@@ -4,7 +4,7 @@
 //! The C runtime's files: descriptors, streams, and what `printf` and `scanf` do with them. A stream's record is
 //! the runtime's own, and the program has only an address that stands for it.
 
-use crate::crt::{self, EACCES, EBADF, EEXIST, EINVAL, EMFILE, ENOMEM, ERANGE, EILSEQ, bad, c, from_windows, invalid, page, set_c, set_errno, shared};
+use crate::crt::{self, EACCES, EBADF, EEXIST, EINVAL, EMFILE, ENOMEM, ENOSPC, ERANGE, EILSEQ, bad, c, from_windows, invalid, page, set_c, set_errno, shared};
 use crate::crt_text::digit;
 use crate::effects::*;
 use crate::file;
@@ -31,6 +31,8 @@ const TEXT: u64 = 4;
 const UTF16: u64 = 8;
 const UTF8: u64 = 0x10;
 const ENDED: u64 = 0x20;
+/// Of the line feed that comes next the return before it went already, and a pipe that doesn't wait had no room for more.
+const RETURNED: u64 = 0x40;
 
 /// Takes the process's three streams, which may be missing.
 pub fn set_up<S: Sys>(s: &S, r: u64, g: u64) {
@@ -97,7 +99,7 @@ fn show_fd<S: Sys>(s: &S, at: u64) {
 /// Bytes of the file as they are. At the end there are none.
 fn raw_read<S: Sys>(s: &S, fd: u64, to: u64, n: u64) -> Option<u64> {
     let Some(at) = slot(s, fd) else { set_errno(s, EBADF); return None; };
-    let r = match object::get(s, peek(at), FILE) { Ok(o) => file::read(s, o, to, n, None), Err(e) => Err(e) };
+    let r = match object::get(s, peek(at), FILE) { Ok(o) => { object::hold(s, o, 0); let r = file::read(s, o, to, n, None); object::unhold(s, o); r } Err(e) => Err(e) };
     match r {
         Ok(n) => Some(n),
         Err(END_OF_FILE) | Err(PIPE_BROKEN) => Some(0),
@@ -109,9 +111,9 @@ fn raw_write<S: Sys>(s: &S, fd: u64, from: u64, n: u64) -> Option<u64> {
     let place = if peek(at + 8) & APPEND != 0 { Some(file::END) } else { None };
     let mut done = 0u64;
     while done < n {
-        let r = match object::get(s, peek(at), FILE) { Ok(o) => file::write(s, o, from + done, n - done, place), Err(e) => Err(e) };
+        let r = match object::get(s, peek(at), FILE) { Ok(o) => { object::hold(s, o, 0); let r = file::write(s, o, from + done, n - done, place); object::unhold(s, o); r } Err(e) => Err(e) };
         match r {
-            Ok(0) => break,
+            Ok(0) => { set_errno(s, ENOSPC); break; }
             Ok(m) => done += m,
             Err(e) => { set_last_error(s, win32(e)); from_windows(s, win32(e)); if e == ACCESS_DENIED { set_errno(s, EBADF); } return None; }
         }
@@ -213,19 +215,33 @@ pub fn _read<S: Sys>(s: &S, fd: u64, to: u64, n: u64) -> Answer {
 }
 fn step_back<S: Sys>(s: &S, at: u64) { match object::get(s, peek(at), FILE) { Ok(o) => if peek(o + file::STATE) & file::SEEKS != 0 { let p = file::position(s, o); file::set_position(s, o, p - 1); }, Err(_) => {} } }
 pub fn _write<S: Sys>(s: &S, fd: u64, from: u64, n: u64) -> Answer {
-    let Some(at) = slot(s, fd) else { return invalid(s, EBADF, END); };
+    if slot(s, fd).is_none() { return invalid(s, EBADF, END); }
     if n >> 31 != 0 || (from == 0 && n != 0) { return invalid(s, EINVAL, END); }
     if n == 0 { return Ok(0); }
     let p = s.span(from, n, READ)?;
-    let done = if peek(at + 8) & TEXT != 0 && peek(at + 8) & (UTF16 | UTF8) == 0 {
-        let b = keep(2 * n);
-        let (mut i, mut k) = (0u64, 0u64);
-        while i < n { let v = peek8(p + i); if v == 10 { poke8(b + k, 13); k += 1; } poke8(b + k, v); k += 1; i += 1; }
-        let r = raw_write(s, fd, b, k);
-        give_back(b);
-        r
-    } else { raw_write(s, fd, p, n) };
-    Ok(match done { Some(0) => { set_errno(s, 28); END } Some(_) => n, None => END })
+    Ok(match write_out(s, fd, p, n) { Some(0) | None => END, Some(m) => m })
+}
+/// Writes the program's bytes as the descriptor's mode has them: how many of them went, which is fewer than `n` only for a pipe that
+/// doesn't wait. A line feed counts once it went itself, and not only the return before it.
+fn write_out<S: Sys>(s: &S, fd: u64, p: u64, n: u64) -> Option<u64> {
+    let Some(at) = slot(s, fd) else { set_errno(s, EBADF); return None; };
+    if peek(at + 8) & (TEXT | UTF16 | UTF8) != TEXT { return raw_write(s, fd, p, n); }
+    let returned = peek(at + 8) & RETURNED != 0 && peek8(p) == 10;
+    let b = keep(2 * n);
+    let (mut i, mut k) = (0u64, 0u64);
+    while i < n { let v = peek8(p + i); if v == 10 && (i != 0 || !returned) { poke8(b + k, 13); k += 1; } poke8(b + k, v); k += 1; i += 1; }
+    let went = raw_write(s, fd, b, k);
+    give_back(b);
+    let m = went?;
+    let mut half = false;
+    if m != k {
+        half = returned;
+        i = 0;
+        k = 0;
+        while k < m { half = peek8(p + i) == 10 && !half; if !half { i += 1; } k += 1; }
+    }
+    poke(at + 8, (peek(at + 8) & !RETURNED) | if half { RETURNED } else { 0 });
+    Some(i)
 }
 fn seek_fd<S: Sys>(s: &S, fd: u64, by: u64, from: u64) -> Answer {
     let Some(at) = slot(s, fd) else { return invalid(s, EBADF, END); };
@@ -282,7 +298,7 @@ pub fn _setmode<S: Sys>(s: &S, fd: u64, mode: u64) -> Answer {
     let Some(at) = slot(s, fd) else { return invalid(s, EBADF, END); };
     let kind = match mode & 0xFFFFFFFF { 0x4000 => TEXT, 0x8000 => 0, 0x10000 | 0x20000 => TEXT | UTF16, 0x40000 => TEXT | UTF8, _ => return invalid(s, EINVAL, END) };
     let old = peek(at + 8);
-    mark(s, at, (old & !(TEXT | UTF16 | UTF8)) | kind);
+    mark(s, at, (old & !(TEXT | UTF16 | UTF8 | RETURNED)) | kind);
     Ok(if old & UTF16 != 0 { 0x20000 } else if old & UTF8 != 0 { 0x40000 } else if old & TEXT != 0 { 0x4000 } else { 0x8000 })
 }
 /// _LK_UNLCK 0, _LK_LOCK 1, _LK_NBLCK 2, _LK_RLCK 3 and _LK_NBRLCK 4. Those that wait try ten times, a second apart.
@@ -368,10 +384,15 @@ fn of<S: Sys>(s: &S, place: u64) -> Option<u64> {
     }
 }
 fn named<S: Sys>(s: &S, place: u64) -> Option<u64> {
-    // The old runtime's three, 0x30 bytes apart or 0x20 in a 32-bit program, are the same streams as the Universal one's.
-    let old = old_files(s);
+    // An old runtime's three, 0x30 bytes apart or 0x20 in a 32-bit program, are the same streams as the Universal one's.
     let one = if s.narrow() { 0x20 } else { 0x30 };
-    let place = if old > 1 && place >= old && place < old + 3 * one && (place - old) % one == 0 { shared(s) + crt::STANDARD_FILES + 0x40 * ((place - old) / one) } else { place };
+    let mut place = place;
+    let mut i = 0u64;
+    while i < crt::OLD_RUNTIMES.len() as u64 {
+        let old = c(s, crt::OLD_FILES + 8 * i);
+        if old != 0 && place >= old && place < old + 3 * one && (place - old) % one == 0 { place = shared(s) + crt::STANDARD_FILES + 0x40 * ((place - old) / one); break; }
+        i += 1;
+    }
     let mut f = c(s, crt::STREAMS); while f != 0 && peek(f + PLACE) != place { f = peek(f + NEXT); } if f == 0 { None } else { Some(f) } }
 /// What a wrong stream makes of a call.
 fn no_stream<S: Sys>(s: &S, value: u64) -> Answer { invalid(s, EINVAL, value) }
@@ -385,8 +406,13 @@ fn flush<S: Sys>(s: &S, f: u64) -> bool {
     drop(f, HELD);
     let n = peek(f + COUNT);
     poke(f + COUNT, 0);
-    if n != 0 && raw_write(s, peek(f + FD), peek(f + BYTES), n) != Some(n) { add(f, FAILED); return false; }
-    true
+    if n == 0 { return true; }
+    let went = raw_write(s, peek(f + FD), peek(f + BYTES), n);
+    if went == Some(n) { return true; }
+    add(f, FAILED);
+    // What a pipe that doesn't wait had no room for is written the next time.
+    if let Some(m) = went { copy(peek(f + BYTES), peek(f + BYTES) + m, n - m); poke(f + COUNT, n - m); add(f, HELD); }
+    false
 }
 /// Input that was read ahead and isn't wanted: the file's position goes back to where the program is.
 fn forget<S: Sys>(s: &S, f: u64) {
@@ -448,9 +474,16 @@ fn raw_put<S: Sys>(s: &S, f: u64, v: u64) -> bool {
     poke(f + COUNT, n + 1);
     true
 }
-fn put_byte<S: Sys>(s: &S, f: u64, v: u64) -> bool { if v == 10 && fd_flags(s, f) & TEXT != 0 && !raw_put(s, f, 13) { return false; } raw_put(s, f, v) }
+fn put_byte<S: Sys>(s: &S, f: u64, v: u64) -> bool {
+    let line = v == 10 && fd_flags(s, f) & TEXT != 0;
+    if line && !raw_put(s, f, 13) { return false; }
+    if raw_put(s, f, v) { return true; }
+    // The return goes with the line feed or not at all.
+    if line && is(f, HELD) { poke(f + COUNT, peek(f + COUNT) - 1); }
+    false
+}
 /// What follows each call that writes: a stream without a buffer, or one to the console, keeps nothing.
-fn settle<S: Sys>(s: &S, f: u64) -> bool { if is(f, HELD) && (peek(f + BUFFERING) == NONE || device(s, peek(f + FD))) { flush(s, f) } else { true } }
+fn settle<S: Sys>(s: &S, f: u64) -> bool { if is(f, HELD) && (peek(f + BUFFERING) == NONE || device(s, peek(f + FD))) { if flush(s, f) { return true; } drop(f, HELD); poke(f + COUNT, 0); false } else { true } }
 /// A unit of wide text, in the encoding of the stream. One opened as binary has it as it is.
 fn put_wide<S: Sys>(s: &S, f: u64, w: Wide, i: u64) -> (u64, bool) {
     let flags = fd_flags(s, f);
@@ -609,11 +642,12 @@ pub fn with_fd<S: Sys>(s: &S, fd: u64, mode: Wide) -> Answer {
 }
 pub fn _fdopen<S: Sys>(s: &S, fd: u64, mode: u64) -> Answer { if mode == 0 { return invalid(s, EINVAL, 0); } let w = narrow_in(s, mode)?; with_fd(s, fd, w) }
 pub fn _wfdopen<S: Sys>(s: &S, fd: u64, mode: u64) -> Answer { if mode == 0 { return invalid(s, EINVAL, 0); } let w = s.wide(mode)?; with_fd(s, fd, w) }
-pub fn flush_all<S: Sys>(s: &S) -> u64 { let (mut n, mut f) = (0u64, c(s, crt::STREAMS)); while f != 0 { if peek(f + FD) != END { flush(s, f); n += 1; } f = peek(f + NEXT); } n }
-pub fn _flushall<S: Sys>(s: &S) -> Answer { Ok(flush_all(s)) }
+/// Flushes every stream: how many there are, and whether all of it went.
+pub fn flush_all<S: Sys>(s: &S) -> (u64, bool) { let (mut n, mut good, mut f) = (0u64, true, c(s, crt::STREAMS)); while f != 0 { if peek(f + FD) != END { if !flush(s, f) { good = false; } n += 1; } f = peek(f + NEXT); } (n, good) }
+pub fn _flushall<S: Sys>(s: &S) -> Answer { Ok(flush_all(s).0) }
 pub fn _fcloseall<S: Sys>(s: &S) -> Answer { let first = shared(s) + crt::STANDARD_FILES; let mut n = 0u64; loop { let mut f = c(s, crt::STREAMS); while f != 0 && peek(f + PLACE) >= first && peek(f + PLACE) < first + 0xC0 { f = peek(f + NEXT); } if f == 0 { return Ok(n); } fclose(s, peek(f + PLACE))?; n += 1; } }
 pub fn fflush<S: Sys>(s: &S, at: u64) -> Answer {
-    if at == 0 { flush_all(s); return Ok(0); }
+    if at == 0 { return Ok(if flush_all(s).1 { 0 } else { END }); }
     let Some(f) = of(s, at) else { return no_stream(s, END); };
     if is(f, FILLED) { forget(s, f); }
     Ok(if flush(s, f) { 0 } else { END })
@@ -676,9 +710,17 @@ pub fn putwc<S: Sys>(s: &S, v: u64, at: u64) -> Answer { fputwc(s, v, at) }
 pub fn putwchar<S: Sys>(s: &S, v: u64) -> Answer { let at = __acrt_iob_func(s, 1)?; fputwc(s, v, at) }
 pub fn _getw<S: Sys>(s: &S, at: u64) -> Answer { let Some(f) = of(s, at) else { return no_stream(s, END); }; let mut v = 0u64; for i in 0..4u64 { let b = get_byte(s, f); if b == END { return Ok(END); } v |= b << ((8 * i) as u32); } Ok(v) }
 pub fn _putw<S: Sys>(s: &S, v: u64, at: u64) -> Answer { let Some(f) = of(s, at) else { return no_stream(s, END); }; for i in 0..4u64 { if !put_byte(s, f, (v >> ((8 * i) as u32)) & 0xFF) { return Ok(END); } } Ok(if settle(s, f) { v } else { END }) }
+/// Where the stream is, if not all of the memory for what is to be read is there. That is no error yet, as there may be less to read.
+fn way_back<S: Sys>(s: &S, f: u64, to: u64, size: u64) -> Answer { if s.span(to, size, WRITE).is_ok() { Ok(END) } else { place(s, f) } }
+/// The stream goes back there after a refused access: a handler of the program's may put the memory there, and then all is read again.
+fn or_back<S: Sys>(s: &S, at: u64, back: u64, r: Answer) -> Answer { if r.is_err() && back != END { let _ = _fseeki64(s, at, back, 0); } r }
 fn line<S: Sys>(s: &S, to: u64, room: u64, at: u64, unit: u64) -> Answer {
     if to == 0 || negative(signed32(room)) || room == 0 { return if room == 0 && to != 0 { Ok(0) } else { invalid(s, EINVAL, 0) }; }
     let Some(f) = of(s, at) else { return no_stream(s, 0); };
+    let back = way_back(s, f, to, room * unit)?;
+    or_back(s, at, back, line_of(s, to, room, f, unit))
+}
+fn line_of<S: Sys>(s: &S, to: u64, room: u64, f: u64, unit: u64) -> Answer {
     let mut n = 0u64;
     while n < room - 1 {
         let mark = s.t(crate::own::SCRATCH);
@@ -729,6 +771,10 @@ pub fn fread_s<S: Sys>(s: &S, to: u64, room: u64, size: u64, count: u64, at: u64
     let Some(f) = of(s, at) else { return no_stream(s, 0); };
     let n = size * count;
     if n > room { s.clear(to, room)?; return invalid(s, ERANGE, 0); }
+    let back = way_back(s, f, to, n)?;
+    or_back(s, at, back, read_items(s, to, f, n, size))
+}
+fn read_items<S: Sys>(s: &S, to: u64, f: u64, n: u64, size: u64) -> Answer {
     let mut i = 0u64;
     if fd_flags(s, f) & TEXT == 0 && peek(f + BACKS) == 0 && !is(f, AT_END) {
         // Whole buffers don't go through the stream's own.
@@ -764,10 +810,13 @@ pub fn fwrite<S: Sys>(s: &S, from: u64, size: u64, count: u64, at: u64) -> Answe
     let Some(f) = of(s, at) else { return no_stream(s, 0); };
     let n = size * count;
     let p = s.span(from, n, READ)?;
-    if fd_flags(s, f) & TEXT == 0 && n >= peek(f + ROOM) && is(f, WRITES) {
+    let flags = fd_flags(s, f);
+    if flags & (UTF16 | UTF8) == 0 && (peek(f + BUFFERING) == NONE || (flags & TEXT == 0 && n >= peek(f + ROOM))) && is(f, WRITES) {
         if is(f, FILLED) || peek(f + BACKS) != 0 { forget(s, f); }
         if !flush(s, f) { return Ok(0); }
-        return match raw_write(s, peek(f + FD), p, n) { Some(m) => Ok(m / size), None => { add(f, FAILED); Ok(0) } };
+        let m = match write_out(s, peek(f + FD), p, n) { Some(m) => m, None => 0 };
+        if m != n { add(f, FAILED); }
+        return Ok(m / size);
     }
     let mut i = 0u64;
     while i < n { if !put_byte(s, f, peek8(p + i)) { return Ok(i / size); } i += 1; }
@@ -974,31 +1023,22 @@ pub fn _filbuf<S: Sys>(s: &S, at: u64) -> Answer { emptied(s, at)?; fgetc(s, at)
 pub fn _filwbuf<S: Sys>(s: &S, at: u64) -> Answer { emptied(s, at)?; fgetwc(s, at) }
 pub fn _flsbuf<S: Sys>(s: &S, v: u64, at: u64) -> Answer { emptied(s, at)?; fputc(s, v, at) }
 pub fn _flswbuf<S: Sys>(s: &S, v: u64, at: u64) -> Answer { emptied(s, at)?; fputwc(s, v, at) }
-pub fn __iob_func<S: Sys>(s: &S) -> Answer { Ok(old_files(s)) }
-/// The old runtimes' DLLs, which have an `_iob` of their own: msvcrt.dll first.
-const OLD_RUNTIMES: [&[u8]; 6] = [b"msvcrt.dll", b"msvcr120.dll", b"msvcr110.dll", b"msvcr100.dll", b"msvcr90.dll", b"msvcr80.dll"];
-/// An old runtime's `_iob`, its three FILEs, which programs reach as data or by `__iob_func`; 1 for none. A
-/// process has one of these runtimes as a rule, and its streams are the Universal runtime's.
-fn old_files<S: Sys>(s: &S) -> u64 {
-    let known = c(s, crt::OLD_IOB);
-    if known != 0 { return known; }
-    let mut at = 0u64;
-    let mut i = 0usize;
-    while i < OLD_RUNTIMES.len() && at == 0 {
-        at = match crate::module::loaded(s, crate::own::ascii(s, OLD_RUNTIMES[i])) { Some(m) => crate::module::own(s, m, b"_iob"), None => 0 };
-        i += 1;
+/// The first loaded old runtime's `_iob`, msvcrt.dll's before the others'.
+pub fn __iob_func<S: Sys>(s: &S) -> Answer {
+    let mut i = 0u64;
+    while i < crt::OLD_RUNTIMES.len() as u64 { let at = c(s, crt::OLD_FILES + 8 * i); if at != 0 { return Ok(at); } i += 1; }
+    Ok(0)
+}
+/// An old runtime was loaded: its `_iob`, three FILEs that programs reach as data or by `__iob_func`, are the Universal runtime's streams.
+pub fn add_old_files<S: Sys>(s: &S, runtime: u64, at: u64) {
+    set_c(s, crt::OLD_FILES + 8 * runtime, at);
+    if !s.narrow() || __iob_func(s) != Ok(at) { return; }
+    let mut f = c(s, crt::STREAMS);
+    while f != 0 {
+        let i = peek(f + PLACE).wrapping_sub(shared(s) + crt::STANDARD_FILES) / 0x40;
+        if i < 3 { show(f, at + 0x20 * i); }
+        f = peek(f + NEXT);
     }
-    let at = if at == 0 { 1 } else { at };
-    set_c(s, crt::OLD_IOB, at);
-    if at > 1 && s.narrow() {
-        let mut f = c(s, crt::STREAMS);
-        while f != 0 {
-            let i = peek(f + PLACE).wrapping_sub(shared(s) + crt::STANDARD_FILES) / 0x40;
-            if i < 3 { show(f, at + 0x20 * i); }
-            f = peek(f + NEXT);
-        }
-    }
-    at
 }
 /// The va_list of a variadic function whose first `fixed` arguments are named. The arguments that came in
 /// registers are stored in their home slots above the return address, which the caller keeps for them, so that all

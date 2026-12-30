@@ -165,7 +165,7 @@ pub fn SwitchToFiber<S: Sys>(s: &S, to: u64) -> Answer {
     s.set_t(STACK_HIGH, peek(to + STACK_TOP));
     s.set_t(STACK_LOW, peek(to + STACK_BOTTOM));
     s.set_t(STACK_GUARANTEE, peek(to + GUARANTEE));
-    s.set_t(FLS_VALUES, peek(to + FLS));
+    crate::k_base::set_fls(s, peek(to + FLS));
     s.set_t(FIBER, to);
     if s.arm() { crate::arm::load_fiber(s, to + SAVED_ARM); return Ok(0); }
     // The stub's `ret` takes the other fiber's place to go on from its stack.
@@ -182,10 +182,10 @@ pub fn DeleteFiber<S: Sys>(s: &S, f: u64) -> Answer {
     s.span(f, RECORD, READ)?;
     if peek(f + FLS) != 0 {
         let mine = s.t(FLS_VALUES);
-        s.set_t(FLS_VALUES, peek(f + FLS));
+        crate::k_base::set_fls(s, peek(f + FLS));
         let r = crate::k_base::fls_end(s);
-        give_back(s.t(FLS_VALUES));
-        s.set_t(FLS_VALUES, mine);
+        crate::k_base::give_fls(s, s.t(FLS_VALUES));
+        crate::k_base::set_fls(s, mine);
         r?;
     }
     if peek(f + SAVED_ROOM) != 0 { let _ = vm::release(s, peek(f + SAVED_ROOM), 0, vm::MEM_RELEASE); }

@@ -357,17 +357,21 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `DlgDirSelectExA` | user32.dll | implemented | `runtime/src/user_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-dlgdirselectexa) | – | Waits | Waits |
 | `DlgDirSelectExW` | user32.dll | implemented | `runtime/src/user_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-dlgdirselectexw) | – | Waits | Waits |
 | `DllCanUnloadNow` | wintypes.dll, windows.gaming.input.dll | implemented | `runtime/src/winclasses.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
+| `DllCanUnloadNow` | atl.dll | implemented | `runtime/src/atl.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | hnetcfg.dll | implemented | `runtime/src/firewall.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | ieframe.dll | implemented | `runtime/src/webview.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | inseng.dll | implemented | `runtime/src/inseng.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
+| `DllCanUnloadNow` | mlang.dll | implemented | `runtime/src/mlang.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | mscoree.dll | implemented | `runtime/src/clr.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | msxml3.dll | implemented | `runtime/src/xmldom.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | netprofm.dll | implemented | `runtime/src/netlist.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllcanunloadnow) | – | Waits | Waits |
 | `DllCanUnloadNow` | oleaut32.dll | implemented | `runtime/src/dispatch_api.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-dllcanunloadnow) | – | Waits | Waits |
 | `DllGetActivationFactory` | wintypes.dll, windows.gaming.input.dll | implemented | `runtime/src/winclasses.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/previous-versions/br205771(v=vs.85)) | – | Waits | Waits |
+| `DllGetClassObject` | atl.dll | partial | `runtime/src/atl.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
 | `DllGetClassObject` | hnetcfg.dll | implemented | `runtime/src/firewall.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
 | `DllGetClassObject` | ieframe.dll | implemented | `runtime/src/webview.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
 | `DllGetClassObject` | inseng.dll | implemented | `runtime/src/inseng.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
+| `DllGetClassObject` | mlang.dll | implemented | `runtime/src/mlang.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
 | `DllGetClassObject` | mscoree.dll | implemented | `runtime/src/clr.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
 | `DllGetClassObject` | msxml3.dll | implemented | `runtime/src/xmldom.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
 | `DllGetClassObject` | netprofm.dll | implemented | `runtime/src/netlist.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/combaseapi/nf-combaseapi-dllgetclassobject) | – | Waits | Waits |
@@ -376,8 +380,16 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `DllGetVersion` | msi.dll | implemented | `runtime/src/msi_main.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-dllgetversion) | – | Waits | Waits |
 | `DllGetVersion` | shell32.dll | implemented | `runtime/src/shell_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-dllgetversion) | – | Waits | Waits |
 | `DllGetVersion` | shlwapi.dll | implemented | `runtime/src/shl_more.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlwapi/nf-shlwapi-dllgetversion) | – | Waits | Waits |
+| `DllRegisterServer` | atl.dll | implemented | `runtime/src/atl.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllregisterserver) | – | Waits | Waits |
+| `DllRegisterServer` | mlang.dll | implemented | `runtime/src/mlang.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllregisterserver) | – | Waits | Waits |
+| `DllRegisterServer` | mssip32.dll | stub | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllregisterserver) | – | Waits | Waits |
 | `DllRegisterServer` | oleaut32.dll | implemented | `runtime/src/dispatch_api.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-dllregisterserver) | – | Waits | Waits |
+| `DllRegisterServer` | softpub.dll | stub | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllregisterserver) | – | Waits | Waits |
+| `DllUnregisterServer` | atl.dll | implemented | `runtime/src/atl.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllunregisterserver) | – | Waits | Waits |
+| `DllUnregisterServer` | mlang.dll | implemented | `runtime/src/mlang.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllunregisterserver) | – | Waits | Waits |
+| `DllUnregisterServer` | mssip32.dll | stub | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllunregisterserver) | – | Waits | Waits |
 | `DllUnregisterServer` | oleaut32.dll | implemented | `runtime/src/dispatch_api.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-dllunregisterserver) | – | Waits | Waits |
+| `DllUnregisterServer` | softpub.dll | stub | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/olectl/nf-olectl-dllunregisterserver) | – | Waits | Waits |
 | `DMOGetName` | msdmo.dll | implemented | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/dmoreg/nf-dmoreg-dmogetname) | – | Waits | Waits |
 | `DMORegister` | msdmo.dll | implemented | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/dmoreg/nf-dmoreg-dmoregister) | – | Waits | Waits |
 | `DMOUnregister` | msdmo.dll | implemented | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/dmoreg/nf-dmoreg-dmounregister) | – | Waits | Waits |
@@ -463,6 +475,9 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `DrawThemeParentBackgroundEx` | uxtheme.dll | implemented | `runtime/src/theme.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/uxtheme/nf-uxtheme-drawthemeparentbackgroundex) | – | Waits | Waits |
 | `DrawThemeText` | uxtheme.dll | implemented | `runtime/src/theme.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/uxtheme/nf-uxtheme-drawthemetext) | – | Waits | Waits |
 | `DrawThemeTextEx` | uxtheme.dll | implemented | `runtime/src/theme.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/uxtheme/nf-uxtheme-drawthemetextex) | – | Waits | Waits |
+| `DriverCleanupPolicy` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `DriverFinalPolicy` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `DriverInitializePolicy` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
 | `DriveType` | shell32.dll | implemented | `runtime/src/shell_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-drivetype) | – | Waits | Waits |
 | `DSA_Clone` | comctl32.dll | implemented | `runtime/src/common.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/dpa_dsa/nf-dpa_dsa-dsa_clone) | – | Waits | Waits |
 | `DSA_Create` | comctl32.dll | implemented | `runtime/src/common.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/dpa_dsa/nf-dpa_dsa-dsa_create) | – | Waits | Waits |

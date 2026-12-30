@@ -234,7 +234,7 @@ fn argument_list<S: Sys>(s: &S, line: Wide) -> u64 {
     let mut whole = Buffer::new(s);
     whole.ascii(b"x ");
     whole.wide(line);
-    let (pairs, n) = crate::crt::split(s, whole.done());
+    let (pairs, n) = crate::crt::split(s, whole.done(), false);
     let k = keep(8 * n);
     let mut i = 1u64;
     while i < n {

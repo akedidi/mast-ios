@@ -314,7 +314,7 @@ AssocGetPerceivedType i32(wstr,ptr,ptr,ptr) partial
 AssocIsDangerous bool(wstr) implemented
 GetAcceptLanguagesW i32(ptr,ptr) implemented
 GetAcceptLanguagesA i32(ptr,ptr) implemented
-SHLoadIndirectString i32(wstr,ptr,u32,ptr) partial
+SHLoadIndirectString i32(wstr,ptr,u32,ptr) @487 partial
 SHStripMneumonicW u16(ptr) implemented -
 SHStripMneumonicA u16(ptr) implemented -
 DllGetVersion i32(ptr) implemented shlwapi

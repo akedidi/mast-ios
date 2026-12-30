@@ -77,7 +77,7 @@ fn type_name(kind: u64) -> &'static [u8] {
     match kind {
         object::FILE => b"File", object::MUTANT => b"Mutant", object::SEMAPHORE => b"Semaphore", object::KEY => b"Key",
         object::PROCESS_OBJECT => b"Process", object::THREAD_OBJECT => b"Thread", object::SECTION => b"Section", object::TOKEN => b"Token",
-        object::TIMER => b"Timer", object::PORT => b"IoCompletion", object::DEBUG => b"DebugObject", object::DIRECTORY => b"Directory", _ => b"Event",
+        object::TIMER => b"Timer", object::PORT => b"IoCompletion", object::WAIT_PACKET => b"WaitCompletionPacket", object::DEBUG => b"DebugObject", object::DIRECTORY => b"Directory", _ => b"Event",
     }
 }
 /// NtQueryObject: ObjectBasicInformation 0, ObjectNameInformation 1 and ObjectTypeInformation 2.

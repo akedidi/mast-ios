@@ -594,6 +594,8 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `SetXStateFeaturesMask` | kernelbase.dll, kernel32.dll | implemented | `runtime/src/k_process.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-setxstatefeaturesmask) | – | Waits | Waits |
 | `SfcGetNextProtectedFile` | sfc.dll | stub | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/sfc/nf-sfc-sfcgetnextprotectedfile) | – | Waits | Waits |
 | `SfcIsFileProtected` | sfc.dll | stub | `runtime/src/small.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/sfc/nf-sfc-sfcisfileprotected) | – | Waits | Waits |
+| `SfcWLEventLogoff` | sfc_os.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SfcWLEventLogon` | sfc_os.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
 | `SHAddDefaultPropertiesByExt` | shell32.dll | stub | `runtime/src/shell_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-shadddefaultpropertiesbyext) | – | Waits | Waits |
 | `SHAddFromPropSheetExtArray` | shell32.dll | stub | `runtime/src/shell_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shaddfrompropsheetextarray) | – | Waits | Waits |
 | `SHAddToRecentDocs` | shell32.dll | implemented | `runtime/src/shellapi.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shaddtorecentdocs) | – | Waits | Waits |
@@ -908,6 +910,16 @@ Made by `tools/signatures.py provenance`. [PROVENANCE.md](../../PROVENANCE.md) s
 | `SnmpUtilVarBindListCpy` | snmpapi.dll | implemented | `runtime/src/snmp.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/snmp/nf-snmp-snmputilvarbindlistcpy) | – | Waits | Waits |
 | `SnmpUtilVarBindListFree` | snmpapi.dll | implemented | `runtime/src/snmp.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/snmp/nf-snmp-snmputilvarbindlistfree) | – | Waits | Waits |
 | `socket` | ws2_32.dll | implemented | `runtime/src/winsock.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-socket) | – | Waits | Waits |
+| `SoftpubAuthenticode` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubCheckCert` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubCleanup` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubDefCertInit` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubDumpStructure` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubFreeDefUsageCallData` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubInitialize` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubLoadDefUsageCallData` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubLoadMessage` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
+| `SoftpubLoadSignature` | softpub.dll | stub | `runtime/src/small.rt` | no page of its own | – | Waits | Waits |
 | `SoundSentry` | user32.dll | stub | `runtime/src/user_rest.rt` | [Microsoft Learn](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-soundsentry) | – | Waits | Waits |
 | `spin_end` | ucrtbase.dll, msvcrt.dll, msvcr100.dll, msvcr110.dll, msvcr120.dll, msvcr80.dll, msvcr90.dll | implemented | `runtime/src/cxxrt.rt` | no page of its own | – | Waits | Waits |
 | `spin_new` | ucrtbase.dll, msvcrt.dll, msvcr100.dll, msvcr110.dll, msvcr120.dll, msvcr80.dll, msvcr90.dll | implemented | `runtime/src/cxxrt.rt` | no page of its own | – | Waits | Waits |

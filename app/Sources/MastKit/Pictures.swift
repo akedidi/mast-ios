@@ -8,7 +8,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 /// The pictures of games: the person's own, then Steam's from its cache on this Mac, then those from Steam's public addresses, which get
-/// the game's number and nothing else. What is loaded is kept small, in Mast's caches.
+/// the game's number and nothing else. A game that has none of these has the icon of its program. What is loaded is kept small, in Mast's
+/// caches.
 public struct Pictures: Sendable {
     let places: Places
     /// Where Steam is installed.
@@ -26,11 +27,9 @@ public struct Pictures: Sendable {
 
     static func isApp(_ app: String) -> Bool { UInt32(app) != nil && app.utf8.allSatisfy { (48...57).contains($0) } }
 
-    public func own(_ app: String) -> URL {
-        // The name of a game that isn't Steam's can have anything in it.
-        let name = Self.isApp(app) ? app : SHA256.hash(data: Data(app.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-        return places.ownPictures.appending(path: "\(name).jpg")
-    }
+    /// The name of a game that isn't Steam's can have anything in it.
+    private static func name(_ app: String) -> String { isApp(app) ? app : SHA256.hash(data: Data(app.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined() }
+    public func own(_ app: String) -> URL { places.ownPictures.appending(path: "\(Self.name(app)).jpg") }
     private func kept(_ app: String) -> URL { places.pictures.appending(path: "\(app).jpg") }
     private func absent(_ app: String) -> URL { places.pictures.appending(path: "\(app).none") }
 
@@ -65,6 +64,36 @@ public struct Pictures: Sendable {
         return nil
     }
 
+    /// The icon of a game's program, for a game without a picture. It is looked for once, and again after a week if there was none.
+    public func icon(of game: Game) -> URL? {
+        let kept = places.pictures.appending(path: "\(Self.name(game.app)).icon.png"), absent = places.pictures.appending(path: "\(Self.name(game.app)).icon.none")
+        if Files.isFile(kept) { return kept }
+        // A game on a drive that isn't there, or in a folder that macOS keeps from the app, has one all the same.
+        guard (try? FileManager.default.contentsOfDirectory(atPath: game.folder.path)) != nil else { return nil }
+        if let asked = try? FileManager.default.attributesOfItem(atPath: absent.path)[.modificationDate] as? Date, asked.timeIntervalSinceNow > -7 * 86400 { return nil }
+        // Not every program has an icon: that of a game can be in the small one that starts the large one. But what a person added can lie
+        // among other things, as in Downloads, whose icons aren't its own.
+        let given = [game.program].compactMap { $0 }
+        for program in given + (game.store == nil && !given.isEmpty ? [] : Self.likely(game).prefix(6)) {
+            if let image = ProgramIcon.image(of: game.folder.appending(path: program)), (try? Self.write(image, to: kept, as: .png)) != nil { return kept }
+        }
+        _ = try? Files.write(Data(), to: absent)
+        return nil
+    }
+
+    /// The programs of a game that may have its icon: those named like it first, as `cs2.exe` for Counter-Strike 2, and then the largest.
+    private static func likely(_ game: Game) -> [String] {
+        func plain(_ text: String) -> String { String(text.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        let first = game.name.split { !($0.isLetter || $0.isNumber) }.compactMap(\.first)
+        let names = [plain(game.name), plain(game.folder.lastPathComponent)].filter { !$0.isEmpty }, short = first.count > 1 ? plain(String(first)) : ""
+        let others = ["start_protected", "physx", "console", "server", "editor"]
+        let all = Stores.programs(in: game.folder).map { path in
+            let file = (path as NSString).lastPathComponent.lowercased(), name = plain((file as NSString).deletingPathExtension)
+            return (path: path, like: name == short || names.contains { name.count > 2 && (name.hasPrefix($0) || $0.hasPrefix(name)) }, other: others.contains { file.contains($0) })
+        }
+        return all.filter { $0.like && !$0.other }.map(\.path) + all.filter { !$0.like && !$0.other }.map(\.path)
+    }
+
     /// No cookies and nothing kept, and no more than a few at a time.
     private static let session: URLSession = {
         let plan = URLSessionConfiguration.ephemeral
@@ -88,9 +117,9 @@ public struct Pictures: Sendable {
         ] as CFDictionary)
     }
 
-    private static func write(_ image: CGImage, to url: URL) throws {
+    private static func write(_ image: CGImage, to url: URL, as type: UTType = .jpeg) throws {
         let data = NSMutableData()
-        guard let to = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
+        guard let to = CGImageDestinationCreateWithData(data, type.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
         CGImageDestinationAddImage(to, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         guard CGImageDestinationFinalize(to) else { throw CocoaError(.fileWriteUnknown) }
         try Files.write(data as Data, to: url)
@@ -107,7 +136,7 @@ public struct Pictures: Sendable {
 
     // What was loaded.
 
-    private var loaded: [URL] { Files.names(in: places.pictures).filter { $0.hasSuffix(".jpg") || $0.hasSuffix(".none") }.map { places.pictures.appending(path: $0) } }
+    private var loaded: [URL] { Files.names(in: places.pictures).filter { $0.hasSuffix(".jpg") || $0.hasSuffix(".png") || $0.hasSuffix(".none") }.map { places.pictures.appending(path: $0) } }
     public func size() -> Int64 { loaded.reduce(0) { $0 + ShaderCaches.size($1) } }
     public func clear() { for url in loaded { try? FileManager.default.removeItem(at: url) } }
 

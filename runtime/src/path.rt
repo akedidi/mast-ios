@@ -28,6 +28,8 @@ pub const PIPE_DEVICE: u64 = 5;
 pub const SOCKET_DEVICE: u64 = 6;
 /// The disk or a volume: see `disk`. The spot's path is the drive's letter, or 0 for the disk.
 pub const DISK_DEVICE: u64 = 7;
+/// A request queue of the HTTP Server API: see `httpapi`.
+pub const HTTP_DEVICE: u64 = 8;
 
 fn slash(unit: u64) -> bool { unit == SLASH || unit == 47 }
 fn letter(unit: u64) -> bool { let c = text::lower(unit); c >= 97 && c <= 122 }
@@ -39,15 +41,21 @@ fn device(name: Wide) -> u64 {
 }
 
 /// What RtlGetFullPathName_U makes of a path: an absolute one, without `.` and `..`, `/`, and spaces and dots at its
-/// end. The current folder is the process's.
+/// end. The current folder is the process's. One with exactly `\\?\` before it stays as it is, except for GetFullPathName, see `normalized`.
 pub fn full<S: Sys>(s: &S, path: Wide) -> Wide {
+    if !path.starts(b"\\\\?\\") { return normalized(s, path); }
+    let mut b = Buffer::new(s);
+    b.wide(path);
+    b.done()
+}
+/// The same for all paths: learn.microsoft.com/dotnet/standard/io/file-path-formats, "Skip normalization".
+pub fn normalized<S: Sys>(s: &S, path: Wide) -> Wide {
     let current = Wide { at: s.p(CURRENT_FOLDER), count: s.p(CURRENT_FOLDER + 8) };
     let mut b = Buffer::new(s);
     let rest;
     if slash(path.get(0)) && slash(path.get(1)) {
-        if path.get(2) == 63 && slash(path.get(3)) { b.wide(path); return b.done(); }
-        if path.get(2) == DOT && slash(path.get(3)) {
-            b.ascii(b"\\\\.\\");
+        if (path.get(2) == 63 || path.get(2) == DOT) && slash(path.get(3)) {
+            b.ascii(if path.get(2) == DOT { b"\\\\.\\" } else { b"\\\\?\\" });
             rest = path.from(4);
         } else {
             // A share, which `..` can't leave: `\\server\share`.
@@ -97,9 +105,9 @@ pub fn full<S: Sys>(s: &S, path: Wide) -> Wide {
             ended = true;
         } else {
             let mut n = part.count;
-            // Dots and spaces at the end don't count, and a dot at the end of any name doesn't.
+            // Dots and spaces at the end don't count, and a single dot at the end of any name doesn't: `...` is a name.
             if j >= rest.count { while n > 0 && (part.get(n - 1) == 32 || part.get(n - 1) == DOT) { n -= 1; } }
-            else if part.get(n - 1) == DOT { n -= 1; }
+            else if part.get(n - 1) == DOT && part.get(n - 2) != DOT { n -= 1; }
             b.wide(part.first(n));
             if ended { b.unit(SLASH); }
         }

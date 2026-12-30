@@ -1198,7 +1198,7 @@ pub fn long<S: Sys>(s: &S, w: u64, index: u64, value: u64, set: bool, size: u64)
     }
     if i >= 0 { return Ok(cut(ask(s, w, LONG, index, 0, size << 1)?)); }
     Ok(cut(match i {
-        -6 => peek(w + W_INSTANCE), -8 => handle(peek(w + W_OWNER)), -12 => peek(w + W_ID), -16 => peek(w + W_STYLE),
+        -6 => peek(w + W_INSTANCE), -8 => handle(window::parent_or_owner(s, w)), -12 => peek(w + W_ID), -16 => peek(w + W_STYLE),
         -20 => peek(w + W_EXSTYLE), -21 => peek(w + W_USERDATA), _ => return crate::k_base::fail(s, 1413),
     }))
 }

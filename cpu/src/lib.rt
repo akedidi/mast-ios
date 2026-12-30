@@ -113,6 +113,14 @@ fn go(cpu: Cpu, state: u64, count: u64) -> u64 {
                 }
                 if why == translate::EXIT_SAFEPOINT { return SAFEPOINT_STOP; }
                 if why == translate::EXIT_STOP { return jit::stopped(cpu); }
+                // Nothing runs in such a page, as the interpreter would find out below. ARM64EC code is in one, and each call from there
+                // comes back so, see host/ec.c.
+                if why == translate::EXIT_INTERPRET && cpu.get(translate::SAFEPOINT) == 0 {
+                    let rip = cpu.get(RIP);
+                    if rip >> 47 == 0 && memory::allowed(cpu.get(state::PAGES), rip) & (memory::EXECUTE | memory::GUARD) != memory::EXECUTE && !jit::breaks_at(rip) {
+                        return cpu.fault(rip, 8);
+                    }
+                }
             }
         }
         if cpu.get(translate::SAFEPOINT) != 0 { return SAFEPOINT_STOP; }

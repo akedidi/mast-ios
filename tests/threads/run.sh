@@ -29,6 +29,10 @@ x86_64-w64-mingw32-gcc -O2 -Wall -static tests/threads/slots.c -o "$out/slots.ex
 "$mast" run "$out/slots.exe" || failed=$((failed + 1))
 case "${TARGET:-}" in x86_64*) MAST_INTEL_GS=own "$mast" run "$out/slots.exe" || failed=$((failed + 1)) ;; esac
 
+# An instrumentation callback that uses the TEB by gs, set while other threads run.
+x86_64-w64-mingw32-gcc -O2 -Wall -static tests/threads/callback.c -o "$out/callback.exe"
+"$mast" run "$out/callback.exe" || failed=$((failed + 1))
+
 # Threads that ended give their memory back, which a 32-bit program would run out of first.
 for compiler in x86_64 i686; do
   $compiler-w64-mingw32-gcc -O1 -Wall -static tests/threads/many.c -o "$out/many-$compiler.exe"
@@ -58,6 +62,12 @@ for compiler in x86_64 i686; do
   echo "quick, $compiler"
   (cd "$out" && "$mast" run "quick-$compiler.exe" 20000 times) || failed=$((failed + 1))
   (cd "$out" && MAST_INTERPRET=1 "$mast" run "quick-$compiler.exe" 500) || failed=$((failed + 1))
+  # What programs read all the time, by the DLLs' own code and, with MAST_TRACE set, by the runtime alone.
+  $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/reads.c -o "$out/reads-$compiler.exe" -lsynchronization
+  echo "read all the time, $compiler"
+  (cd "$out" && "$mast" run "reads-$compiler.exe") || failed=$((failed + 1))
+  (cd "$out" && MAST_INTERPRET=1 "$mast" run "reads-$compiler.exe" 200) || failed=$((failed + 1))
+  (cd "$out" && MAST_TRACE=none "$mast" run "reads-$compiler.exe" 200 2> "reads-$compiler.txt") || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/sorts.c -o "$out/sorts-$compiler.exe"
   echo "sorting and searching, $compiler"
   (cd "$out" && "$mast" run "sorts-$compiler.exe") || failed=$((failed + 1))
@@ -76,6 +86,9 @@ for compiler in x86_64 i686; do
     $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/tables.c -o "$out/tables.exe"
     echo "tables of functions"
     (cd "$out" && "$mast" run tables.exe) || failed=$((failed + 1))
+    $compiler-w64-mingw32-gcc -O1 -Wall -static tests/threads/once.c -o "$out/once.exe"
+    echo "work that is done once"
+    (cd "$out" && "$mast" run once.exe) || failed=$((failed + 1))
   fi
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/files.c -o "$out/files-$compiler.exe"
   echo "one file read by many threads, $compiler"
@@ -83,6 +96,9 @@ for compiler in x86_64 i686; do
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/fair.c -o "$out/fair-$compiler.exe"
   echo "a turn for everyone, $compiler"
   (cd "$out" && "$mast" run "fair-$compiler.exe") || failed=$((failed + 1))
+  $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/turns.c -o "$out/turns-$compiler.exe"
+  echo "many threads that call at once, $compiler"
+  (cd "$out" && "$mast" run "turns-$compiler.exe") || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/heap.c -o "$out/heap-$compiler.exe"
   echo "heap, $compiler"
   (cd "$out" && "$mast" run "heap-$compiler.exe" 20000 times) || failed=$((failed + 1))
@@ -90,6 +106,10 @@ for compiler in x86_64 i686; do
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/blocks.c -o "$out/blocks-$compiler.exe" -lpsapi
   echo "blocks of all sizes from several threads, $compiler"
   (cd "$out" && "$mast" run "blocks-$compiler.exe" 20000) || failed=$((failed + 1))
+  $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/memory.c -o "$out/memory-$compiler.exe"
+  echo "memory from many threads, $compiler"
+  (cd "$out" && "$mast" run "memory-$compiler.exe" 3000 times) || failed=$((failed + 1))
+  (cd "$out" && MAST_INTERPRET=1 "$mast" run "memory-$compiler.exe" 100) || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O1 -Wall -static tests/threads/traps.c -o "$out/traps-$compiler.exe"
   "$mast" run "$out/traps-$compiler.exe" $way || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O1 -Wall -static tests/threads/meet.c -o "$out/meet-$compiler.exe"

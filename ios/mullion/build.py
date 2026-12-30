@@ -31,7 +31,10 @@ cpp += sources('d3d11') + [s for s in sources('d3d12') if not s.endswith('d3d12_
 cpp += [str(p) for p in sorted((mullion / 'libs/DXBCParser').glob('*.cpp'))]
 airconv = sources('airconv', end='airconv_cli_src')
 bridge = [s for s in sources('mast', "shared_library('mullion-bridge'", 'mast_tables ]')]
-objc = [str(src / s) for s in ('winemetal/winemetal_thunks.c', 'winemetal/winemetal_latency.c', 'winemetal/unix/winemetal_unix.c',
+objc = [str(src / s) for s in ('winemetal/winemetal_thunks.c', 'winemetal/winemetal_latency.c', 'winemetal/unix/airconv_bridge.c',
+                               'winemetal/unix/diagnostics.c', 'winemetal/unix/dispatch.c', 'winemetal/unix/ipc_sync.c',
+                               'winemetal/unix/metal_device.c', 'winemetal/unix/metal_encoders.c', 'winemetal/unix/metalfx.c',
+                               'winemetal/unix/window_display.c',
                                'winemetal/unix/cache.c', 'mast/mast_objects.c', 'mast/mast_kernel32.c', 'mast/mast_view.m', 'mast/mast_end.m')] + [str(here / 'mac.m')]
 cxxlib = sorted(str(p) for p in (cxx / 'libcxx/src').glob('*.cpp') if p.name not in ('print.cpp',)) + \
          sorted(str(p) for p in (cxx / 'libcxx/src/filesystem').glob('*.cpp') if p.name != 'int128_builtins.cpp') + \

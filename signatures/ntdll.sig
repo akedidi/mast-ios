@@ -215,6 +215,9 @@ NtCreateIoCompletion        status(ptr,u32,ptr,u32) partial -
 NtSetIoCompletion           status(handle,u64,u64,status,u64) implemented -
 NtRemoveIoCompletion        status(handle,ptr,ptr,ptr,ptr) implemented -
 NtRemoveIoCompletionEx      status(handle,ptr,u32,ptr,ptr,bool) implemented -
+NtCreateWaitCompletionPacket status(ptr,u32,ptr) partial https://learn.microsoft.com/en-us/windows/win32/devnotes/ntcreatewaitcompletionpacket
+NtAssociateWaitCompletionPacket status(handle,handle,handle,u64,u64,status,u64,ptr) partial https://learn.microsoft.com/en-us/windows/win32/devnotes/ntassociatewaitcompletionpacket
+NtCancelWaitCompletionPacket status(handle,bool) implemented https://learn.microsoft.com/en-us/windows/win32/devnotes/ntcancelwaitcompletionpacket
 
 module thread_api ntifs
 NtGetContextThread          status(handle,ptr) implemented -

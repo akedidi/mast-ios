@@ -771,13 +771,27 @@ pub fn issuer_in<S: Sys>(s: &S, block: u64) -> Answer {
     Ok(match block_of(s, c) { Some(b) => b, None => 0 })
 }
 /// CertGetIssuerCertificateFromStore: the next certificate of the store that has the subject's issuer as its subject. The
-/// flags are CERT_STORE_SIGNATURE_FLAG 1 and CERT_STORE_TIME_VALIDITY_FLAG 2; those that are found wrong stay set.
+/// flags are CERT_STORE_SIGNATURE_FLAG 1, CERT_STORE_TIME_VALIDITY_FLAG 2 and CERT_STORE_REVOCATION_FLAG 4; those that are found wrong stay
+/// set. A root is its own issuer: it isn't given, but the flags say how it is, which programs that go up a chain by themselves look at.
 pub fn CertGetIssuerCertificateFromStore<S: Sys>(s: &S, h: u64, subject: u64, previous: u64, flags: u64) -> Answer {
     let Some(b) = block_of(s, subject) else { return fail(s, ERROR_BAD_PARAMETER); };
-    // CRYPT_E_SELF_SIGNED
-    if own_issuer(b) { return fail(s, 0x80092007); }
+    if own_issuer(b) {
+        if previous != 0 { CertFreeCertificateContext(s, previous)?; }
+        if crate::certs_facts::CertVerifySubjectCertificateContext(s, subject, subject, flags)? == 0 { return Ok(0); }
+        // CRYPT_E_SELF_SIGNED
+        return fail(s, 0x80092007);
+    }
     let c = CertFindCertificateInStore(s, h, 1, 0, 0xC0000, subject, previous)?;
-    if c == 0 { return Ok(0); }
+    if c == 0 {
+        // Without an issuer only the time can be told. CERT_STORE_NO_ISSUER_FLAG 0x20000 says that nothing else was looked at.
+        let asked = s.r32(flags)?;
+        if previous == 0 && asked & !0x30007 == 0 {
+            s.w32(flags, asked & 2)?;
+            crate::certs_facts::CertVerifySubjectCertificateContext(s, subject, 0, flags)?;
+            s.w32(flags, s.r32(flags)? | asked & 5 | if asked & 5 != 0 { 0x20000 } else { 0 })?;
+        }
+        return fail(s, CRYPT_E_NOT_FOUND);
+    }
     if crate::certs_facts::CertVerifySubjectCertificateContext(s, subject, c, flags)? == 0 { CertFreeCertificateContext(s, c)?; return fail(s, 0x80070057); }
     Ok(c)
 }

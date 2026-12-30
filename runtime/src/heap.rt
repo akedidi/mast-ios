@@ -377,7 +377,7 @@ const Q_C_FREE: u64 = 9;
 const Q_CALLOC: u64 = 10;
 const Q_REALLOC: u64 = 11;
 /// What no call of these has for a result, but HeapSize, which is then called again.
-const NOT_DONE: u64 = 2;
+pub const NOT_DONE: u64 = 2;
 /// Such a call: its result, or NOT_DONE if the runtime's lock is needed. Then nothing has changed that a program could see, and it is made
 /// from the start. So is every call that fails or that a mistake of the program's is in.
 pub fn quick<S: Sys>(s: &S, which: u64) -> u64 {

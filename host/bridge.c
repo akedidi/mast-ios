@@ -592,6 +592,7 @@ uint32_t bridge_native(void *function, const Types *types, const char *module, c
     n->slot = slot;
     n->call = calls_kind(module, name);
     n->sight = calls_sight(module, name);
+    n->quiet = calls_quiet(module, name, types);
     return __atomic_add_fetch(&native_count, 1, __ATOMIC_RELEASE);
 }
 const Types *bridge_types(const char *text, const void *const *refs, Scope *scope) { return types_of(text, refs, scope); }
@@ -1096,6 +1097,8 @@ static void take_doors(const Lent *l) {
 }
 #endif
 
+static int quiet_over;     // no function is known to be quiet any more, see calls_quiet
+
 // The guest called this native function. It gives 0, or the address of an argument on the guest's stack that isn't there.
 static inline __attribute__((always_inline)) uint64_t call_native(uint64_t t, Native *n, int locked) {
     const Types *types = n->types;
@@ -1239,6 +1242,7 @@ static inline __attribute__((always_inline)) uint64_t call_native(uint64_t t, Na
     }
     if (locked) mast_runtime_unlock();
     bridge_current = t;
+    if (__builtin_expect(n->quiet == QUIET_ENDS, 0)) __atomic_store_n(&quiet_over, 1, __ATOMIC_RELAXED);
     calls_drawn(n, types->count ? slot_of(t, types, stack, 0) : 0);
 #if defined(__x86_64__)
     Lent lent;
@@ -1266,7 +1270,7 @@ static inline __attribute__((always_inline)) uint64_t call_native(uint64_t t, Na
 #endif
         }
     // What the function gives in memory, and its address, before the guest's stack can change.
-    uint64_t gives[4], given[4], iid[4], arrays[4], lengths[4], had[4][8];
+    uint64_t gives[4], given[4], iid[4], arrays[4], lengths[4], few[4][8], *had[4], kept[4];
     const mbi_interface *of[4];
     int count = 0, array_count = 0;
     if (types->after) {
@@ -1296,11 +1300,18 @@ static inline __attribute__((always_inline)) uint64_t call_native(uint64_t t, Na
     }
     // A function may give fewer objects than there is room for, or none with S_FALSE, which is a success. What the program had there is no
     // object of a bridge's then, and may be nothing at all.
-    for (int i = 0; i < array_count; i++)
-        for (uint64_t k = 0; k < 8; k++) {
-            uint64_t at = arrays[i] + 8 * k;
-            had[i][k] = k < lengths[i] && guests(at) && (page_of(at) & PAGE_READ) ? *(uint64_t *)at : 0;
+    // How many there is room for says nothing without a list: a program that asks how many there are leaves anything there.
+    for (int i = 0; i < array_count; i++) {
+        enum { MOST = 0x10000 };
+        if (!arrays[i]) lengths[i] = 0;
+        uint64_t many = lengths[i] < MOST ? lengths[i] : MOST;
+        had[i] = many <= 8 ? few[i] : malloc(8 * many);
+        for (kept[i] = 0; had[i] && kept[i] < many; kept[i]++) {
+            uint64_t at = arrays[i] + 8 * kept[i];
+            if (!guests(at) || !(page_of(at) & PAGE_READ)) break;
+            had[i][kept[i]] = *(uint64_t *)at;
         }
+    }
     int side = mast_ec_to(EC_OUTSIDE);
 #if defined(__x86_64__)
     if (types->windows) mast_windows_invoke(n->function, registers, room, types->stack); else
@@ -1339,12 +1350,14 @@ static inline __attribute__((always_inline)) uint64_t call_native(uint64_t t, Na
                 if (iid[i]) see_object(object, (const mbi_interface *)iid[i], types->scope);
             }
             for (int i = 0; i < array_count; i++)
-                for (uint64_t k = 0; arrays[i] && k < lengths[i]; k++) {
+                for (uint64_t k = 0; k < lengths[i]; k++) {
                     behind_there(&((uint64_t *)arrays[i])[k]);
                     uint64_t object = ((uint64_t *)arrays[i])[k];
-                    if (k >= 8 || object != had[i][k]) see_object(object, of[i], types->scope);
+                    // The same object may have come once more, or another where it was.
+                    if (k >= kept[i] || object != had[i][k] || is_object(object)) see_object(object, of[i], types->scope);
                 }
         }
+        for (int i = 0; i < array_count; i++) if (had[i] != few[i]) free(had[i]);
     }
     if (locked) mast_runtime_lock();
     if (types->result == 'f') { FIELD(t, XMM0) = (uint32_t)registers[8]; FIELD(t, XMM0 + 8) = 0; }
@@ -1379,13 +1392,16 @@ static inline __attribute__((always_inline)) uint64_t call_direct(uint64_t t, Na
         for (uint32_t k = 0; k < many; k++) if (guests(((uint64_t *)v[i])[k])) return 1;
     }
     bridge_current = t;
+    if (__builtin_expect(n->quiet == QUIET_ENDS, 0)) __atomic_store_n(&quiet_over, 1, __ATOMIC_RELAXED);
     calls_drawn(n, v[0]);
     Crossing crossing;
     int matters = calls_matter(n->call);
     if (matters) calls_begin(&crossing, n, v);
-    int side = mast_ec_to(EC_OUTSIDE);
+    // The switch and back takes longer than all else here. It is there for calls of the program's functions, which a quiet function makes none
+    // of. If one did, ARM64EC code would run without its TEB until it calls something, see on_fault.
+    int quiet = mast_ec_here && n->quiet == QUIET && !__atomic_load_n(&quiet_over, __ATOMIC_RELAXED), side = quiet ? 0 : mast_ec_to(EC_OUTSIDE);
     uint64_t result = ((uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t))n->function)(v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
-    mast_ec_back(side);
+    if (!quiet) mast_ec_back(side);
     if (matters) calls_end(&crossing, v);
     if (doors_in) result = door_out(result);
     FIELD(t, RAX) = types->result == 'i' || types->result == 'I' ? (uint32_t)result : result;
@@ -1449,8 +1465,33 @@ static uint64_t stub_of(uint64_t t, uint32_t number) {
     stub_at(at, number);
     used += 16;
     n->stub = (uint64_t)at;
+    __atomic_store_n(&n->back, n->stub + 10, __ATOMIC_RELEASE);
     return n->stub;
 }
+#if defined(__arm64__) && !defined(MAST_IOS)
+// The same for ARM64EC code, which has a native function's own address from a vtable, and knows no translated code that stands for it: where
+// the system call of its stub returns to, and its number. 0 if no call came there yet, which `fetch` finds out about, and for a setter or a draw
+// of Direct3D 11: what stands before the stub of one often saves the call, and that is x86-64 code.
+// A function keeps its number for good, and so a place in `met` is right for its function, whoever wrote it.
+uint64_t mast_native_at(uint64_t function, uint32_t *number) {
+    enum { PLACES = 4096 };
+    static uint32_t met[PLACES];
+    uint32_t *place = &met[(function >> 2 ^ function >> 14) & (PLACES - 1)], known = __atomic_load_n(place, __ATOMIC_ACQUIRE);
+    Native *n = known ? native(known - 1) : NULL;
+    if (!n || (uint64_t)n->function != function) {
+        if (!function || function >> 47 || guests(function)) return 0;
+        os_unfair_lock_lock(&tables);
+        uint64_t *there = table_find(&by_function, function);
+        known = there ? (uint32_t)*there : 0;
+        os_unfair_lock_unlock(&tables);
+        if (!known) return 0;
+        n = native(known - 1);
+        __atomic_store_n(place, known, __ATOMIC_RELEASE);
+    }
+    *number = known - 1 | NATIVE_BIT;
+    return __atomic_load_n(&n->back, __ATOMIC_ACQUIRE);
+}
+#endif
 
 // Whether `newer` has all the methods of `of`, the same ones first, and more.
 static int extends(const mbi_interface *newer, const mbi_interface *of) {

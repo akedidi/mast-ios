@@ -867,8 +867,13 @@ fn spi<S: Sys>(s: &S, action: u64, value: u64, at: u64, narrow: bool) -> Answer 
             Ok(1)
         }
         0x2B => { s.w32(at + 4, 160)?; s.w32(at + 8, 2)?; s.w32(at + 12, 2)?; s.w32(at + 16, 8)?; Ok(1) }
-        // HIGHCONTRAST: its size, its flags and the scheme's name, a pointer.
-        0x42 => { s.w32(at + 4, 0)?; s.wp(at + 8, 0)?; Ok(1) }
+        // HIGHCONTRAST: its size, its flags and the scheme's name, a pointer. Programs with Qt ask with room for a BOOL alone, and go by the refusal.
+        0x42 => {
+            if at == 0 || s.r32(at)? != if s.narrow() { 12 } else { 16 } { return crate::k_base::fail(s, 87); }
+            s.w32(at + 4, 0)?;
+            s.wp(at + 8, 0)?;
+            Ok(1)
+        }
         0x48 => { s.w32(at + 4, 0)?; Ok(1) }
         0x16 => put32(1),
         0x03 => { if at == 0 { return crate::k_base::fail(s, 87); } s.give(at, parameters(s), 12)?; Ok(1) }

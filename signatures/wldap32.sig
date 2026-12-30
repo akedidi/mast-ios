@@ -238,6 +238,7 @@ MastLdap46 ptr(ptr) @46 stub 0 8250 -
 MastLdap50 ptr(ptr) @50 stub 0 8250 -
 MastLdap60 ptr(ptr) @60 stub 0 8250 -
 MastLdap79 ptr(ptr) @79 stub 0 8250 -
+MastLdap117 ptr(ptr) @117 stub 0 8250 -
 MastLdap118 ptr(ptr) @118 stub 0 8250 -
 MastLdap127 ptr(ptr) @127 stub 0 8250 -
 MastLdap133 ptr(ptr) @133 stub 0 8250 -

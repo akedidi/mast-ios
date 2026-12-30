@@ -253,6 +253,19 @@ def setters(clang):
     return '// Made by tools/signatures.py of signatures/calls.s and calls32.s.\n' + ''.join(lines)
 
 
+def beginnings(code):
+    """What each quick function of guest.s begins with, for mast_ec_library in host/ec.c, which knows by that whether an export is as Mast made it.
+    The others begin like any stub."""
+    none = Function('', 'none', 'void', [])
+    none.id = 0
+    # The number is behind these 8 bytes.
+    plain = stub(none)[:8]
+    first = {name[:-6]: (body + plain)[:8] for name, body in code.items() if name.endswith('@quick')}
+    rows = ['    { "%s", 0x%016Xull },\n' % (name, struct.unpack('<Q', first[name])[0]) for name in sorted(first, key=str.encode)]
+    return ('// Made by tools/signatures.py of signatures/guest.s.\n#define QUICK_NONE 0x%016Xull\n' % struct.unpack('<Q', plain)[0]
+            + 'typedef struct { const char *name; unsigned long long first; } Begins;\nstatic const Begins quick_begin[] = {\n%s};\n' % ''.join(rows))
+
+
 def trimmed(code, target):
     """Without the `nop`s that stand before the next function."""
     if target != 'aarch64':
@@ -331,11 +344,48 @@ def version_resource(library):
     info = block('VS_VERSION_INFO', fixed, padded([
         block('StringFileInfo', b'', block('040904B0', b'', strings, True), True),
         block('VarFileInfo', b'', block('Translation', struct.pack('<HH', 0x409, 1200)), True)]))
-    # Three folders of one entry each: type 16, name 1, language 0x409.
-    tree = b''
-    for level, number in enumerate((16, 1, 0x409)):
-        tree += struct.pack('<IIHHHHII', 0, 0, 0, 0, 0, 1, number, 24 * (level + 1) | (0x80000000 if level < 2 else 0))
-    return lambda rva: tree + struct.pack('<IIII', rva + 88, len(info), 0, 0) + info
+    messages = message_table(library)
+    data = ([(11, messages)] if messages else []) + [(16, info)]
+    # The folder of the types, and for each a folder for its name, 1, and one for its language, 0x409; then where each one's data is.
+    tree = struct.pack('<IIHHHH', 0, 0, 0, 0, 0, len(data))
+    folders = len(tree) + 8 * len(data)
+    entries = folders + 48 * len(data)
+    for i, (number, _) in enumerate(data):
+        tree += struct.pack('<II', number, 0x80000000 | folders + 48 * i)
+    for i in range(len(data)):
+        tree += struct.pack('<IIHHHHII', 0, 0, 0, 0, 0, 1, 1, 0x80000000 | folders + 48 * i + 24)
+        tree += struct.pack('<IIHHHHII', 0, 0, 0, 0, 0, 1, 0x409, entries + 16 * i)
+    places, body, at = [], b'', entries + 16 * len(data)
+    for _, content in data:
+        places.append((at + len(body), len(content)))
+        body += content + b'\0' * (-len(content) % 8)
+    return lambda rva: tree + b''.join(struct.pack('<IIII', rva + place, size, 0, 0) for place, size in places) + body
+
+
+def message_table(library):
+    """An RT_MESSAGETABLE of signatures/NAME.messages, if the DLL has one: each line a number, its name and the text."""
+    path = os.path.join(ROOT, 'signatures', library.name.replace('.dll', '.messages'))
+    if not os.path.exists(path):
+        return b''
+    texts = {}
+    for line in open(path):
+        if not line.startswith('#'):
+            number, _, text = line.rstrip('\n').split(' ', 2)
+            texts[int(number, 16)] = text
+    # Blocks of numbers that follow each other.
+    blocks = []
+    for number in sorted(texts):
+        if not blocks or blocks[-1][-1] + 1 != number:
+            blocks.append([])
+        blocks[-1].append(number)
+    head, body = struct.pack('<I', len(blocks)), b''
+    for block in blocks:
+        head += struct.pack('<III', block[0], block[-1], 4 + 12 * len(blocks) + len(body))
+        for number in block:
+            text = (texts[number] + '\r\n\0').encode('utf-16-le')
+            text += b'\0' * (-len(text) % 4)
+            body += struct.pack('<HH', 4 + len(text), 1) + text
+    return head + body
 
 
 def rooted(library, libraries, seen):
@@ -590,7 +640,11 @@ def real(f):
 
 # What Q_ALLOCATE and the numbers after it in runtime/src/heap.rt are.
 HEAP = {'rtl_RtlAllocateHeap': 4, 'rtl_RtlFreeHeap': 5, 'rtl_RtlReAllocateHeap': 6, 'rtl_RtlSizeHeap': 7,
-        'crt_malloc': 8, 'crt_free': 9, 'crt_calloc': 10, 'crt_realloc': 11}
+        'crt_malloc': 8, 'crt_free': 9, 'crt_calloc': 10, 'crt_realloc': 11,
+        # And in runtime/src/k_base.rt.
+        'k_base_VirtualAlloc': 12, 'k_base_VirtualFree': 13, 'k_base_VirtualProtect': 14, 'k_base_VirtualQuery': 15,
+        # And of `heap` in runtime/src/dispatch.rt, which need no lock at all.
+        'k_base_Sleep': 20, 'k_base_GetCurrentProcessorNumber': 21}
 
 
 def assembly(functions):
@@ -607,7 +661,7 @@ def assembly(functions):
             out.append('    .quad _mast_thunk_missing, 0x%X, Ln%d, 0x%X\n' % (result, f.id, 1 << 63 if error is None else error))
         else:
             # Which of those go without the runtime's lock, see `Lfree` in host/dispatch.s: the Mac's functions of one or two
-            # real numbers, double or single, SwitchToThread, and those of the heaps, see `quick` in runtime/src/heap.rt. No error of a missing
+            # real numbers, double or single, SwitchToThread, and those of the heaps and of memory, see HEAP. No error of a missing
             # function looks like it.
             free = 1 if f.kinds in ('Hd_d', 'Hdd_d') else 2 if f.kinds in ('Hf_f', 'Hff_f') else 3 if f.name == 'SwitchToThread' else HEAP.get(f.key, 0)
             out.append('    .quad _mast_thunk_%s, _%s, Ln%d, 0x%X\n' % (f.kinds, f.host or 'mast_' + f.key, f.id, free and 1 << 62 | free))
@@ -766,6 +820,7 @@ def build(clang):
     sources(functions, owned, messages)
     write(os.path.join(BUILD, 'prototypes.h'), header(libraries))
     write(os.path.join(BUILD, 'calls.h'), setters(clang))
+    write(os.path.join(BUILD, 'quick.h'), beginnings(code))
     rows = []
     for library in libraries.values():
         for name, row in sorted(library.exports.items()):

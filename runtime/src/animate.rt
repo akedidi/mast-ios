@@ -221,7 +221,7 @@ fn open<S: Sys>(s: &S, w: u64, c: u64, instance: u64, name: u64, narrow: bool) -
         if h != NONE && h != 0 {
             let n = crate::k_files::GetFileSize(s, h, 0).unwrap_or(0xFFFFFFFF);
             if n != 0xFFFFFFFF && n > 0 && n < 0x10000000 {
-                let buffer = crate::k_base::VirtualAlloc(s, 0, n, 0x3000, 4).unwrap_or(0);
+                let buffer = match crate::vm::allocate(s, 0, n, 0x3000, 4, 0) { Ok((at, _)) => at, Err(_) => 0 };
                 if buffer != 0 {
                     let mark = window::room_mark(s);
                     let got = window::room(s, 8);
@@ -231,7 +231,7 @@ fn open<S: Sys>(s: &S, w: u64, c: u64, instance: u64, name: u64, narrow: bool) -
                         data = keep(read); copy(data, p, read); size = read;
                     }
                     window::room_back(s, mark);
-                    let _ = crate::k_base::VirtualFree(s, buffer, 0, 0x8000);
+                    let _ = crate::vm::release(s, buffer, 0, 0x8000);
                 }
             }
             let _ = crate::k_files::CloseHandle(s, h);

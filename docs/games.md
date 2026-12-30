@@ -2,8 +2,8 @@
 
 # Games and programs that were tried
 
-**What was started with Mast, and how far it came.** As of 27 December 2026, on one Mac: an M6 with 16 GB and macOS 27.4. The games were started
-through Steam, and the owner of the project tested each to work, but for Portal with RTX.
+**What was started with Mast, and how far it came.** As of 29 December 2026, on one Mac: an M6 with 16 GB and macOS 27.4. Most of the games
+were started through Steam, and the owner of the project tested each to work, but for Portal with RTX.
 
 > [!IMPORTANT]
 > **Mast is in early development. Expect bugs, crashes and games that don't run yet.** Another Mac or a later version of a
@@ -11,7 +11,7 @@ through Steam, and the owner of the project tested each to work, but for Portal 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/docs/games-state-dark.svg">
-  <img src="../assets/docs/games-state-light.svg" width="100%" alt="How far 25 games came. Tested, and they work: Counter-Strike 2, Subnautica 2, Deadlock, Geometry Dash, DOOM (2016), Dead Cells, Combat Master, Overwatch 2, DREDGE, Goat Simulator, Rain World, Nidhogg 2, CONTROL Resonant, BeamNG.drive, PEAK, Ori and the Blind Forest, Portal 2, Mirror's Edge, Phantom Blade Zero, Celeste, DOOM Eternal, GTA V Enhanced, God of War Ragnarök, Marvel Rivals. Doesn't start yet: Portal with RTX.">
+  <img src="../assets/docs/games-state-light.svg" width="100%" alt="How far 29 games came. Tested, and they work: Counter-Strike 2, Subnautica 2, Deadlock, Geometry Dash, DOOM (2016), Dead Cells, Combat Master, Overwatch 2, DREDGE, Goat Simulator, Rain World, Nidhogg 2, CONTROL Resonant, BeamNG.drive, PEAK, Ori and the Blind Forest, Portal 2, Mirror's Edge, Phantom Blade Zero, Celeste, DOOM Eternal, GTA V Enhanced, God of War Ragnarök, Marvel Rivals, Diablo II: Resurrected, ULTRAKILL, Transformers: Fall of Cybertron, Hogwarts Legacy. Doesn't start yet: Portal with RTX.">
 </picture>
 
 | Sign | Means |
@@ -47,6 +47,10 @@ through Steam, and the owner of the project tested each to work, but for Portal 
 | DOOM Eternal | Vulkan | ● | Played, in full screen, with DLSS | Short stalls in its menu on a Mac with 16 GB, of which it takes nearly 10 |
 | GTA V Enhanced | Direct3D 12 | ● | Played on Mullion and D3DMetal, after its launcher signed in. Story mode only | On VKD3D / DXVK / D7VK its menu has no text and no pictures |
 | Marvel Rivals | Direct3D 12 | ● | Played, through its launcher, its agreement and its login | |
+| Diablo II: Resurrected | Direct3D 12 | ● | Installed and started by Battle.net, and signed in, with the build for arm64 and with the one for Rosetta 2 | |
+| ULTRAKILL | Direct3D 11 | ● | Played | |
+| Transformers: Fall of Cybertron | Direct3D 9, 32-bit | ● | Played, with dgVoodoo and ReShade, on Mullion | |
+| Hogwarts Legacy | Direct3D 12 | ● | Played. A person also started it from Epic Games | Much slower on Mullion than on D3DMetal: a person with an M2 Max saw 7 frames a second against 43 |
 | Portal with RTX | Vulkan by RTX Remix, 32-bit | ○ | Stops at its start | The one game here that isn't proven yet. Needs ray tracing in Vulkan |
 | God of War Ragnarök | Direct3D 12 | ● | Played, with DLSS, at about 48 frames a second | |
 
@@ -59,7 +63,8 @@ Kernel anti-cheat can't run, as Mast has no Windows kernel. VAC isn't of that ki
 | Steam | ● | Installs, updates, signs in, shows the library, starts games |
 | Rockstar Games | ● | Signs in and starts GTA V Enhanced |
 | Epic Games | ● | Signs in, stays signed in, and starts Hogwarts Legacy, as a person reported |
-| Ubisoft Connect, Battle.net | ◐ | Install, and show their login. Nobody has signed in |
+| Battle.net | ● | Signs in, stays signed in, installs and starts Diablo II: Resurrected |
+| Ubisoft Connect | ◐ | Installs, and shows its login. Nobody has signed in |
 
 ## Programs
 
@@ -68,9 +73,11 @@ Kernel anti-cheat can't run, as Mast has no Windows kernel. VAC isn't of that ki
 | Notepad++, PuTTY, 7-Zip | ● | Open, edit and save from Finder |
 | Node.js, LuaJIT, PyPy | ● | Eight threads and more under stress, for three rounds |
 | Clang, zstd | ● | The same results as the Mac's own |
-| Setups of Visual C++ 2008 to 2022, DirectX, XNA and PhysX | ● | Run through, silently: [Installers](installers.md#what-games-bring-along) |
-| dgVoodoo 2.87.6 | ◐ | Its control panel works. A 32-bit Direct3D 9 game ran with its DLL through Direct3D 12 on Mullion, at 60 frames a second |
-| ReShade 6.9.1 | ● | Its setup finds the game, gets its effects and installs, and its menu opens in the game. It also loads in the 32-bit game above |
+| Setups of Visual C++ 2005 to 2022, DirectX, XNA and PhysX | ● | Run through, silently: [Installers](installers.md#what-games-bring-along) |
+| dgVoodoo 2.87.6 | ◐ | Its control panel works. Transformers: Fall of Cybertron, a 32-bit Direct3D 9 game, ran with its DLL through Direct3D 12 on Mullion, at 60 frames a second |
+| ReShade 6.9.1 | ● | Its setup finds the game, gets its effects and installs, and its menu opens in the game. It also loads in Transformers: Fall of Cybertron |
+| Godot's editor 4.9.dev, and programs built with Go 1.27 | ● | Start |
+| mGBA, shadPS4, RPCS3 | ◐ | Start. No game has run in them here |
 
 ## Rules for single games
 

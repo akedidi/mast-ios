@@ -170,6 +170,7 @@ pub fn answer<S: Sys>(s: &S, h: u64, what: u64, value: u64, given: u64, extra: u
             if extra < if narrow { narrow_exception::CONTEXT_SIZE - 512 } else { CONTEXT_SIZE } { return Err(INVALID_PARAMETER); }
             if extra < context_size(given, narrow) { return Err(INVALID_PARAMETER); }
             threads::wait_still(s, o);
+            if peek(t + SUSPENDED) != 0 { crate::ec::settle(s, t); }
             if what == SET {
                 if narrow { narrow_exception::restore_at(t, given); } else { exception::restore_at(t, given); }
                 return Ok(());

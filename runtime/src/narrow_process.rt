@@ -95,6 +95,9 @@ pub fn describe<S: Sys>(s: &S) {
 /// After the program's image is there.
 pub fn image<S: Sys>(s: &S, base: u64) { poke32(peb(s) + 0x08, base); }
 
+/// Where a 32-bit program finds the block of its variables, or 0 before its parameters are there.
+pub fn environment_place<S: Place>(s: &S) -> u64 { let at = peek32(peb(s) + 0x10); if at == 0 { 0 } else { at + 0x48 } }
+
 /// The TEB of the thread of these records, after `process::set_up_thread_of` made the runtime's.
 pub fn set_up_thread<S: Sys>(s: &S, t: u64) {
     let from = peek(t + TEB);

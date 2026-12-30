@@ -239,6 +239,8 @@ const F_FIRST_SIZE: u64 = 1 << 33;
 const F_BEHIND: u64 = 1 << 34;
 /// The Mac changes the window's size right now.
 const F_BY_MAC: u64 = 1 << 35;
+/// It was minimized, or comes back: its WM_WINDOWPOSCHANGED says that it has a new size, also where it keeps the one that it had.
+const F_STATE: u64 = 1 << 36;
 pub const F_PENDING: u64 = F_SIZE | F_MOVE | F_ACTIVATE | F_DEACTIVATE | F_BEHIND | F_MINIMIZE | F_RESTORE;
 
 // A class's record.
@@ -2126,6 +2128,8 @@ pub fn show<S: Sys>(s: &S, w: u64, how: u64) -> Answer {
         if crate::hooks::refused(s, crate::hooks::HCBT_MINMAX, h, how)? || record(s, h) != w { return Ok(if was { 1 } else { 0 }); }
     }
     let minimized = peek(w + W_FLAGS) & F_MINIMIZED != 0;
+    // One that was maximized before goes back to that: devblogs.microsoft.com/oldnewthing/20040707-00/?p=38523.
+    let how = if how == 9 && top && minimized && peek(w + W_FLAGS) & F_MAXIMIZED != 0 { 3 } else { how };
     match how {
         0 => {
             if !was { return Ok(0); }
@@ -2139,14 +2143,15 @@ pub fn show<S: Sys>(s: &S, w: u64, how: u64) -> Answer {
         2 | 6 | 7 | 11 => {
             if !was { let _ = send(s, w, WM_SHOWWINDOW, 1, 0)?; }
             if top {
-                save_normal(w);
+                if peek(w + W_FLAGS) & F_MAXIMIZED == 0 { save_normal(w); }
                 poke(w + W_STYLE, peek(w + W_STYLE) | WS_MINIMIZE | WS_VISIBLE);
                 poke(w + W_FLAGS, peek(w + W_FLAGS) | F_MINIMIZED);
                 let slot = peek(w + W_SLOT);
                 if slot != 0 { s.ui(UI_WINDOW_SHOW, slot, 3, 0, 0, 0, 0); }
                 crate::foreign::publish(s, w);
-                if !minimized { crate::winevents::tell(s, crate::winevents::MINIMIZE_START, handle(w), 0, 0)?; }
-                let _ = send(s, w, WM_SIZE, 1, 0)?;
+                let h = handle(w);
+                if !minimized { crate::winevents::tell(s, crate::winevents::MINIMIZE_START, h, 0, 0)?; }
+                if record(s, h) == w { tell_state(s, w, false)?; }
             } else {
                 set_pos(s, w, 0, 0, 0, 0, 0, SWP_SHOWWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE, false)?;
             }
@@ -2157,9 +2162,12 @@ pub fn show<S: Sys>(s: &S, w: u64, how: u64) -> Answer {
                 if peek(w + W_FLAGS) & F_MAXIMIZED == 0 { save_normal(w); }
                 poke(w + W_STYLE, (peek(w + W_STYLE) | WS_MAXIMIZE) & !WS_MINIMIZE);
                 poke(w + W_FLAGS, (peek(w + W_FLAGS) | F_MAXIMIZED) & !F_MINIMIZED);
+                let slot = peek(w + W_SLOT);
+                if minimized && slot != 0 { s.ui(UI_WINDOW_SHOW, slot, 5, 0, 0, 0, 0); }
                 let h = handle(w);
                 let wa = limits(s, w)?.full;
                 if record(s, h) != w { return Ok(0); }
+                if minimized { poke(w + W_FLAGS, peek(w + W_FLAGS) | F_STATE); }
                 set_pos(s, w, 0, wa.l, wa.t, wa.width(), wa.height(), SWP_SHOWWINDOW | SWP_NOZORDER | SWP_FRAMECHANGED, false)?;
                 if minimized { crate::winevents::tell(s, crate::winevents::MINIMIZE_END, handle(w), 0, 0)?; }
                 activate_shown(s, w)?;
@@ -2175,7 +2183,10 @@ pub fn show<S: Sys>(s: &S, w: u64, how: u64) -> Answer {
                 poke(w + W_STYLE, peek(w + W_STYLE) & !(WS_MINIMIZE | WS_MAXIMIZE));
                 poke(w + W_FLAGS, f & !(F_MINIMIZED | F_MAXIMIZED));
                 let slot = peek(w + W_SLOT);
-                if f & F_MINIMIZED != 0 && slot != 0 { s.ui(UI_WINDOW_SHOW, slot, 5, 0, 0, 0, 0); }
+                if minimized {
+                    if slot != 0 { s.ui(UI_WINDOW_SHOW, slot, 5, 0, 0, 0, 0); }
+                    poke(w + W_FLAGS, peek(w + W_FLAGS) | F_STATE);
+                }
                 let (x, y, ww, wh) = (peek(w + W_NORMAL_X) as i64, peek(w + W_NORMAL_Y) as i64, peek(w + W_NORMAL_W) as i64, peek(w + W_NORMAL_H) as i64);
                 set_pos(s, w, 0, x, y, ww, wh, SWP_SHOWWINDOW | SWP_NOZORDER | SWP_FRAMECHANGED, false)?;
                 if minimized { crate::winevents::tell(s, crate::winevents::MINIMIZE_END, handle(w), 0, 0)?; }
@@ -2196,6 +2207,11 @@ pub fn show<S: Sys>(s: &S, w: u64, how: u64) -> Answer {
         }
     }
     Ok(if was { 1 } else { 0 })
+}
+/// The messages of a window that was minimized or came back, at the place and size that it keeps for when it is seen again.
+fn tell_state<S: Sys>(s: &S, w: u64, from_host: bool) -> Result<(), Fault> {
+    poke(w + W_FLAGS, peek(w + W_FLAGS) | F_STATE);
+    set_pos(s, w, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE, from_host)
 }
 fn save_normal(w: u64) {
     for f in [W_X, W_Y, W_W, W_H].iter() { poke(w + *f + (W_NORMAL_X - W_X), peek(w + *f)); }
@@ -2232,6 +2248,8 @@ pub fn set_pos<S: Sys>(s: &S, w: u64, after: u64, x: i64, y: i64, cx: i64, cy: i
     if flags & SWP_NOSIZE != 0 { cx = ow; cy = oh; }
     if cx < 0 { cx = 0; }
     if cy < 0 { cy = 0; }
+    let state = peek(w + W_FLAGS) & F_STATE != 0;
+    poke(w + W_FLAGS, peek(w + W_FLAGS) & !F_STATE);
     let h = handle(w);
     let mark = room_mark(s);
     let pos = room(s, 40);
@@ -2284,7 +2302,8 @@ pub fn set_pos<S: Sys>(s: &S, w: u64, after: u64, x: i64, y: i64, cx: i64, cy: i
         }
         crate::display::cover(s, w);
     }
-    crate::bridge::windows_changed(s);
+    // What a bridge shows in one that goes to the Dock stays, for its picture there.
+    if !state || peek(w + W_FLAGS) & F_MINIMIZED == 0 { crate::bridge::windows_changed(s); }
     // What to paint again.
     if flags & SWP_NOREDRAW == 0 {
         if visible && (sized || moved || flags & SWP_FRAMECHANGED != 0 || !was_visible) {
@@ -2300,14 +2319,14 @@ pub fn set_pos<S: Sys>(s: &S, w: u64, after: u64, x: i64, y: i64, cx: i64, cy: i
     poke32(pos + 16, x as u64); poke32(pos + 20, y as u64); poke32(pos + 24, cx as u64); poke32(pos + 28, cy as u64);
     let mut done = flags;
     if !moved { done |= SWP_NOMOVE; }
-    if !sized { done |= SWP_NOSIZE; }
+    if state { done &= !SWP_NOSIZE; } else if !sized { done |= SWP_NOSIZE; }
     poke32(pos + 32, done);
     let _ = send(s, w, WM_WINDOWPOSCHANGED, 0, pos)?;
     room_back(s, mark);
     if visible && record(s, h) == w && peek(w + W_FLAGS) & F_FIRST_SIZE != 0 {
         poke(w + W_FLAGS, peek(w + W_FLAGS) & !F_FIRST_SIZE);
         // One that got its size as it was shown has heard of it by WM_WINDOWPOSCHANGED.
-        if !sized { tell_place(s, w, if peek(w + W_STYLE) & WS_MAXIMIZE != 0 { 2 } else { 0 })?; }
+        if !sized && !state { tell_place(s, w, if peek(w + W_STYLE) & WS_MAXIMIZE != 0 { 2 } else { 0 })?; }
     }
     Ok(())
 }
@@ -2595,6 +2614,10 @@ pub fn GetParent<S: Sys>(s: &S, h: u64) -> Answer {
     if peek(w + W_STYLE) & WS_CHILD != 0 { return Ok(handle(peek(w + W_PARENT))); }
     Ok(handle(peek(w + W_OWNER)))
 }
+/// GWLP_HWNDPARENT: the window that a window lies in, and of one that lies in none its owner.
+pub fn parent_or_owner<S: Sys>(s: &S, w: u64) -> u64 {
+    if peek(w + W_PARENT) == 0 || top_level(s, w) { peek(w + W_OWNER) } else { peek(w + W_PARENT) }
+}
 /// GetAncestor: GA_PARENT 1, GA_ROOT 2, GA_ROOTOWNER 3.
 pub fn GetAncestor<S: Sys>(s: &S, h: u64, kind: u64) -> Answer {
     let w = any(s, h);
@@ -2849,7 +2872,7 @@ pub fn window_long<S: Sys>(s: &S, h: u64, index: u64, value: u64, set: bool, siz
     let old = match index {
         -4 => peek(w + W_PROC),
         -6 => peek(w + W_INSTANCE),
-        -8 => handle(peek(w + W_OWNER)),
+        -8 => handle(parent_or_owner(s, w)),
         -12 => peek(w + W_ID),
         -16 => peek(w + W_STYLE),
         -20 => peek(w + W_EXSTYLE),
@@ -2955,7 +2978,8 @@ pub fn GetWindowPlacement<S: Sys>(s: &S, h: u64, to: u64) -> Answer {
     let w = any(s, h);
     if w == 0 { return crate::k_base::fail(s, 1400); }
     let f = peek(w + W_FLAGS);
-    s.w32(to + 4, 0)?;
+    // WPF_RESTORETOMAXIMIZED.
+    s.w32(to + 4, if f & F_MINIMIZED != 0 && f & F_MAXIMIZED != 0 { 2 } else { 0 })?;
     s.w32(to + 8, if f & F_MINIMIZED != 0 { 2 } else if f & F_MAXIMIZED != 0 { 3 } else if peek(w + W_STYLE) & WS_VISIBLE != 0 { 1 } else { 0 })?;
     s.w64(to + 12, 0xFFFFFFFFFFFFFFFF)?;
     s.w64(to + 20, 0xFFFFFFFFFFFFFFFF)?;
@@ -2978,6 +3002,10 @@ pub fn SetWindowPlacement<S: Sys>(s: &S, h: u64, at: u64) -> Answer {
     if early { let _ = show(s, w, how)?; }
     set_pos(s, w, 0, r.l, r.t, r.width(), r.height(), SWP_NOZORDER | SWP_NOACTIVATE, false)?;
     save_normal(w);
+    if how == 2 && s.r32(at + 4)? & 2 != 0 && top_level(s, w) {
+        poke(w + W_STYLE, peek(w + W_STYLE) | WS_MAXIMIZE);
+        poke(w + W_FLAGS, peek(w + W_FLAGS) | F_MAXIMIZED);
+    }
     if !early { let _ = show(s, w, how)?; }
     Ok(1)
 }
@@ -3277,12 +3305,13 @@ fn pending_of<S: Sys>(s: &S, h: u64) -> Result<(), Fault> {
                 if f & F_SIZE != 0 { crate::paint::update_now(s, t)?; if record(s, h) == 0 { return Ok(()); } }
             }
             if f & F_MINIMIZE != 0 {
+                if f & (F_MINIMIZED | F_MAXIMIZED) == 0 { save_normal(t); }
                 poke(t + W_STYLE, peek(t + W_STYLE) | WS_MINIMIZE);
                 poke(t + W_FLAGS, peek(t + W_FLAGS) | F_MINIMIZED);
                 crate::foreign::publish(s, t);
                 if f & F_MINIMIZED == 0 { crate::winevents::tell(s, crate::winevents::MINIMIZE_START, h, 0, 0)?; }
                 if record(s, h) == 0 { return Ok(()); }
-                let _ = send(s, t, WM_SIZE, 1, 0)?;
+                tell_state(s, t, true)?;
                 if record(s, h) == 0 { return Ok(()); }
             }
             if f & F_RESTORE != 0 {
@@ -3291,7 +3320,7 @@ fn pending_of<S: Sys>(s: &S, h: u64) -> Result<(), Fault> {
                 crate::foreign::publish(s, t);
                 if f & F_MINIMIZED != 0 { crate::winevents::tell(s, crate::winevents::MINIMIZE_END, h, 0, 0)?; }
                 if record(s, h) == 0 { return Ok(()); }
-                let _ = send(s, t, WM_SIZE, 0, client_size_lparam(t))?;
+                tell_state(s, t, true)?;
                 if record(s, h) == 0 { return Ok(()); }
                 crate::paint::invalidate_all(s, t, true);
             }

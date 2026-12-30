@@ -25,6 +25,9 @@ const PRESERVE: u64 = 2;
 const ATTRIBUTES: u64 = 5;
 const EC_CODE: u64 = 0x40;
 
+/// How often a place between two addresses is looked for again.
+const MOST_TRIES: u64 = 100;
+
 /// Whether MEM_EXTENDED_PARAMETERs, which `limits` looked at, ask for memory for ARM64EC code.
 fn for_ec<S: Sys>(s: &S, at: u64, count: u64) -> Result<bool, Fault> {
     let mut i = 0u64;
@@ -81,13 +84,19 @@ fn allocate<S: Sys>(s: &S, process: u64, at: u64, size: u64, kind: u64, protect:
         return Ok(made);
     }
     if special != 0 && (special != RESERVE_PLACEHOLDER || kind & !(RESERVE_PLACEHOLDER | vm::MEM_TOP_DOWN) != vm::MEM_RESERVE || protect != 1 || size & 0xFFF != 0) { return Ok(Err(INVALID_PARAMETER)); }
-    let at = if bound {
-        match vm::place_between(s, size, low, if high == 0 { vm::HIGHEST } else { high }, if align == 0 { 0x10000 } else { align }, kind & vm::MEM_TOP_DOWN != 0) {
-            Some(at) => at,
-            None => return Ok(Err(NO_MEMORY)),
-        }
-    } else { at };
-    let made = vm::allocate(s, at, size, kind & !special, protect, 0);
+    let mut tries = 0u64;
+    let made = loop {
+        let at = if bound {
+            match vm::place_between(s, size, low, if high == 0 { vm::HIGHEST } else { high }, if align == 0 { 0x10000 } else { align }, kind & vm::MEM_TOP_DOWN != 0) {
+                Some(at) => at,
+                None => return Ok(Err(NO_MEMORY)),
+            }
+        } else { at };
+        let made = vm::allocate(s, at, size, kind & !special, protect, 0);
+        // Another thread may have got the place that was found.
+        if made != Err(CONFLICTING_ADDRESSES) || !bound || tries == MOST_TRIES { break made; }
+        tries += 1;
+    };
     if let Ok((at, whole)) = made { if special != 0 { vm::mark_placeholder(s, at); } if ec { vm::make_ec(s, at, whole, protect); } }
     Ok(made)
 }
@@ -140,16 +149,29 @@ fn map<S: Sys>(s: &S, section: u64, process: u64, at: u64, offset: u64, size: u6
         if (at | offset) & 0x3FFF != 0 { return Ok(Err(MAPPED_ALIGNMENT)); }
         if !vm::take_placeholder(s, at, size) { return Ok(Err(CONFLICTING_ADDRESSES)); }
         let r = k_base::new_view_in(s, section, access, offset, least(size, total - offset), at, 0x3FFF);
-        if r.is_err() { vm::put_placeholder(s, at, size); }
+        if r.is_err() { vm::leave_placeholder(s, at, size); }
         return Ok(r.map(|at| (at, whole)));
     }
-    let at = if bound {
-        match vm::place_between(s, whole, low, if high == 0 { vm::HIGHEST } else { high }, if align == 0 { 0x10000 } else { align }, kind & vm::MEM_TOP_DOWN != 0) {
-            Some(at) => at,
-            None => return Ok(Err(NO_MEMORY)),
-        }
-    } else { at };
-    Ok(k_base::new_view(s, section, access, offset, size, at).map(|at| (at, whole)))
+    let mut tries = 0u64;
+    loop {
+        let at = if bound {
+            match vm::place_between(s, whole, low, if high == 0 { vm::HIGHEST } else { high }, if align == 0 { 0x10000 } else { align }, kind & vm::MEM_TOP_DOWN != 0) {
+                Some(at) => at,
+                None => return Ok(Err(NO_MEMORY)),
+            }
+        } else { at };
+        let made = k_base::new_view(s, section, access, offset, size, at);
+        if made != Err(CONFLICTING_ADDRESSES) || !bound || tries == MOST_TRIES { return Ok(made.map(|at| (at, whole))); }
+        tries += 1;
+    }
+}
+/// CreateFileMapping2: CreateFileMapping with the access of the handle and SEC_ flags of their own.
+pub fn CreateFileMapping2<S: Sys>(s: &S, file: u64, security: u64, access: u64, protect: u64, kind: u64, size: u64, name: u64, more: u64, count: u64) -> Answer {
+    if let Err(e) = limits(s, more, count)? { return k_base::refuse(s, e); }
+    if protect & 0xFFFFFF00 != 0 || kind & 0xFF != 0 { return k_base::refuse(s, INVALID_PARAMETER); }
+    let h = k_base::CreateFileMappingW(s, file, security, protect | kind, size >> 32, size, name)?;
+    if h != 0 { object::set_grant(s, h, k_base::section_grant(access)); }
+    Ok(h)
 }
 pub fn MapViewOfFile3<S: Sys>(s: &S, section: u64, process: u64, at: u64, offset: u64, size: u64, kind: u64, protect: u64, more: u64, count: u64) -> Answer {
     match map(s, section, if process == 0 { CURRENT } else { process }, at, offset, size, kind, protect, more, count)? { Ok((at, _)) => Ok(at), Err(e) => k_base::refuse(s, e) }
@@ -173,12 +195,10 @@ fn unmap<S: Sys>(s: &S, process: u64, at: u64, flags: u64) -> u64 {
         Ok(p) => return if flags & PRESERVE != 0 { NOT_SUPPORTED } else { match door::unmap(s, p, at) { Ok(()) => SUCCESS, Err(e) => e } },
         Err(e) => return e,
     }
-    let Some((base, whole)) = vm::view_of(s, at) else { return NOT_MAPPED_VIEW; };
+    let Some((base, _)) = vm::view_of(s, at) else { return NOT_MAPPED_VIEW; };
     // Only a view that took a placeholder's place can leave one.
     if flags & PRESERVE != 0 && !vm::was_placeholder(s, base) { return CONFLICTING_ADDRESSES; }
-    if !vm::drop_view(s, at) { return NOT_MAPPED_VIEW; }
-    if flags & PRESERVE != 0 { vm::put_placeholder(s, base, whole); }
-    SUCCESS
+    if if flags & PRESERVE != 0 { vm::drop_view_to_placeholder(s, at) } else { vm::drop_view(s, at) } { SUCCESS } else { NOT_MAPPED_VIEW }
 }
 pub fn UnmapViewOfFile2<S: Sys>(s: &S, process: u64, at: u64, flags: u64) -> Answer {
     match unmap(s, if process == 0 { CURRENT } else { process }, at, flags) { SUCCESS => Ok(1), e => k_base::refuse(s, e) }

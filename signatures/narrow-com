@@ -777,3 +777,11 @@ size MastRichEdit50Proc
 
 dll mscoree.dll
 DllGetClassObject = shared
+
+dll atl.dll
+DllGetClassObject = shared
+MastAx_Scroll i32(ptr,two)
+size MastAx_Proc AtlAxDialogBoxW AtlAxDialogBoxA AtlAxCreateDialogW AtlAxCreateDialogA
+
+dll mlang.dll
+DllGetClassObject = shared

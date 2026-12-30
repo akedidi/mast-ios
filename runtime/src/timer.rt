@@ -90,6 +90,8 @@ pub fn fire<S: Sys>(s: &S) {
     let mut o = s.p(TIMERS);
     while o != 0 {
         let due = peek(o + DUE);
+        // A wait completion packet may have the last reference to it, and lets go of it once it is signalled.
+        poke(o + COUNT, peek(o + COUNT) + 1);
         if due != 0 && due <= now {
             poke(o + SIGNAL, 1);
             sync::signal(s, o);
@@ -109,10 +111,15 @@ pub fn fire<S: Sys>(s: &S) {
         }
         let due = peek(o + DUE);
         if due != 0 && (first == 0 || due < first) { first = due; }
-        o = peek(o + NEXT);
+        let next = peek(o + NEXT);
+        object::release(s, o);
+        o = next;
     }
     s.set_p(TIMERS_DUE, first);
 }
+
+/// When a timer is due, or FOREVER, as for what isn't one.
+pub fn due(o: u64) -> u64 { if peek(o + TYPE) == TIMER && peek(o + DUE) != 0 { peek(o + DUE) } else { sync::FOREVER } }
 
 /// How long until the soonest timer is due that can end a wait of the calling thread for these objects, or FOREVER: one
 /// of them, or in an `alertable` wait one whose APC is the thread's.
@@ -122,7 +129,8 @@ pub fn soonest<S: Sys>(s: &S, list: u64, count: u64, alertable: bool) -> u64 {
     let mut i = 0u64;
     while i < count {
         let o = peek(list + 8 * i);
-        if peek(o + TYPE) == TIMER && peek(o + DUE) != 0 && peek(o + DUE) < first { first = peek(o + DUE); }
+        let due = if peek(o + TYPE) == object::PORT { crate::port::due(o) } else { due(o) };
+        if due < first { first = due; }
         i += 1;
     }
     if alertable && s.p(TIMERS_APCS) != 0 {

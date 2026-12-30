@@ -50,6 +50,24 @@ static std::vector<IWbemClassObject *> ask(const wchar_t *query, HRESULT wanted 
     e->Release();
     return all;
 }
+// A program may ask for more at once than there are, with anything in the places that nothing is put into.
+static void more_than_there_are() {
+    const size_t anything = size_t(0x4D002000000000ull);
+    for (ULONG room : { 2, 7, 8, 9, 10, 64 }) {
+        IEnumWbemClassObject *e = nullptr;
+        if (!ok(cim->ExecQuery(Bstr(L"WQL"), Bstr(L"SELECT * FROM Win32_OperatingSystem"), WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &e), "ExecQuery")) return;
+        IWbemClassObject *o[64];
+        for (size_t i = 0; i < 64; i++) o[i] = reinterpret_cast<IWbemClassObject *>(anything + 8 * i);
+        ULONG n = 0;
+        is(e->Next(WBEM_INFINITE, room, o, &n), HRESULT(WBEM_S_FALSE), "Next for more than there are");
+        number(n, 1, "how many it gave");
+        if (n == 1) { check(get(o[0], L"Caption") != L"", "its caption"); o[0]->Release(); }
+        bool stays = true;
+        for (size_t i = room; i < 64; i++) stays = stays && o[i] == reinterpret_cast<IWbemClassObject *>(anything + 8 * i);
+        check(stays, "what is behind the list stays");
+        e->Release();
+    }
+}
 static void drop(std::vector<IWbemClassObject *> &all) { for (auto o : all) o->Release(); all.clear(); }
 static void same_text(IWbemClassObject *o, const wchar_t *name, const std::wstring &wanted) { char w[80]; snprintf(w, sizeof w, "%ls", name); text(get(o, name).c_str(), wanted.c_str(), w); }
 static std::wstring key(const wchar_t *path, const wchar_t *name) { wchar_t t[400] = L""; DWORD n = sizeof t; RegGetValueW(HKEY_LOCAL_MACHINE, path, name, RRF_RT_REG_SZ, nullptr, t, &n); return t; }
@@ -464,7 +482,7 @@ int wmain(int count, wchar_t **given) {
     IWbemLocator *l = nullptr;
     if (!ok(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator, reinterpret_cast<void **>(&l)), "WbemLocator") || !ok(l->ConnectServer(Bstr(L"ROOT\\CIMV2"), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &cim), "ConnectServer")) return done(count > 1 ? "wmi-after" : "wmi");
     ok(CoSetProxyBlanket(cim, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE), "CoSetProxyBlanket");
-    machine(); devices(); programs(); queries(); without_waiting(); more(l); scripts();
+    machine(); devices(); programs(); queries(); more_than_there_are(); without_waiting(); more(l); scripts();
     cim->Release(); l->Release();
     CoUninitialize();
     return done(after ? "wmi-after" : "wmi");

@@ -1004,6 +1004,14 @@ fn texts_of<S: Sys>(s: &S, array: u64, line: bool) -> Result<Wide, Fault> {
     if line { w.ascii(b"\r\n"); }
     Ok(w.done())
 }
+/// For atl.dll's host of a control: goes to an address, or shows a page of HTML. S_OK for a control that isn't of this class.
+pub fn shown_by_host<S: Sys>(s: &S, o: u64, w: Wide, html: bool) -> Answer {
+    if class_of(s, o)? != WEB { return Ok(S_OK); }
+    if !html { return go(s, o, w); }
+    write_more(s, o, w)?;
+    poke(o + WRITES, 0);
+    Ok(S_OK)
+}
 pub fn MastWebDoc_write<S: Sys>(s: &S, o: u64, list: u64) -> Answer { let b = of(s, o)?; let w = texts_of(s, list, false)?; write_more(s, b, w)?; Ok(S_OK) }
 pub fn MastWebDoc_writeln<S: Sys>(s: &S, o: u64, list: u64) -> Answer { let b = of(s, o)?; let w = texts_of(s, list, true)?; write_more(s, b, w)?; Ok(S_OK) }
 pub fn MastWebDoc_open<S: Sys>(s: &S, o: u64, _address: u64, _name: u64, _features: u64, _replace: u64, to: u64) -> Answer {

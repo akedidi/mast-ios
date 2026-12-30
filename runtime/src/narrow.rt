@@ -200,9 +200,11 @@ fn field(id: u64, i: u64) -> Field {
     let r = structure(id) + 16 + 32 * i;
     Field { near: peek32(r), far: peek32(r + 4), kind: peek32(r + 8), count: peek32(r + 12), other: peek32(r + 16), extra: peek32(r + 20), chosen: peek32(r + 24), value: peek32(r + 28) }
 }
-/// A version of a structure ends where a field starts, or at the end of all: the same place in the other layout.
+/// A version of a structure ends where a field starts, or at the end of all: the same place in the other layout. Room beyond its end
+/// is as much there.
 fn other_size(id: u64, given: u64, wide: bool) -> u64 {
-    if given == size(id, wide) { return size(id, !wide); }
+    let whole = size(id, wide);
+    if given >= whole { return size(id, !wide) + given - whole; }
     let mut i = 0u64;
     while i < fields(id) {
         let f = field(id, i);

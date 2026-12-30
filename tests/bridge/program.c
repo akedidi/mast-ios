@@ -5,6 +5,7 @@
 
 #define COBJMACROS
 #include <windows.h>
+#include <setjmp.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -91,6 +92,11 @@ static __thread int own_count;
 static LONG attached, detached;
 static int64_t plain(void *context, int64_t i) { own_count++; InterlockedAdd64((LONG64 *)context, i); return i * 2; }
 static int64_t nested(void *context, int64_t i) { return i ? CallPlain(nested, context, i) + 1 : 1; }
+// Out of the bridge by a jump, and by way of an exception that a handler goes on from.
+static jmp_buf away;
+static int64_t leaves(void *context, int64_t i) { (*(int *)context)++; if (i == 3) longjmp(away, 5); return Half(4) == 2; }
+static LONG CALLBACK goes_on(EXCEPTION_POINTERS *p) { return p->ExceptionRecord->ExceptionCode == 0xE0001234 ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH; }
+static int64_t raises(void *context, int64_t i) { RaiseException(0xE0001234, 0, 0, NULL); ++*(int *)context; return i; }
 static DWORD later_thread;
 static int64_t later(void *context, int64_t i) { *(int64_t *)context = i; later_thread = GetCurrentThreadId(); Sleep(5); return 0; }
 static int64_t sees_error(void *context, int64_t i) { (void)context; SetLastError(4321); return i; }
@@ -209,6 +215,13 @@ int main(void) {
     int64_t total = 0;
     CHECK(CallPlain(plain, &total, 100) == 9900 && total == 4950);
     CHECK(CallPlain(nested, &total, 9) == 511, "nested");
+    volatile int left = 0, calls = 0;
+    for (volatile int i = 0; i < 300; i++) { int how = setjmp(away); if (!how) CallPlain(leaves, (void *)&calls, 10); else left += how; if (Half(6) != 3) left = -1000; }
+    CHECK(left == 1500 && calls == 1200, "%d, %d", left, calls);
+    void *handler = AddVectoredExceptionHandler(1, goes_on);
+    calls = 0;
+    CHECK(CallPlain(raises, (void *)&calls, 20) == 190 && calls == 20, "%d", calls);
+    RemoveVectoredExceptionHandler(handler);
     own_count = 0;
     total = 0;
     CHECK(CallOnThread(plain, &total) == 4 * 9900 && total == 4 * 4950, "%lld", (long long)total);

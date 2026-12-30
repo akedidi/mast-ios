@@ -1108,6 +1108,349 @@ QUICK \name
 9:
 .endr
 
+// What a program reads all the time, see the same in guest.s and `runtime/src/reads.rt`: in the PEB at the same places, in the TEB from
+// 0x1800 on, which counts from the TEB's own address, as fs may reach less far.
+.irp name, FlsGetValue, FlsGetValue2
+QUICK \name
+    mov edx, [esp + 4]
+    lea eax, [edx - 1]
+    cmp eax, 4079
+    jae 9f
+    mov ecx, fs:[0x18]
+    mov ecx, [ecx + 0x1800]
+    test ecx, ecx
+    jz 9f
+    .ifc \name, FlsGetValue
+    mov dword ptr fs:[0x34], 0
+    .endif
+    mov eax, [ecx + edx * 8]
+    ret 4
+9:
+.endr
+QUICK FlsSetValue
+    mov edx, [esp + 4]
+    lea eax, [edx - 1]
+    cmp eax, 4079
+    jae 9f
+    mov ecx, fs:[0x18]
+    mov ecx, [ecx + 0x1800]
+    test ecx, ecx
+    jz 9f
+    cmp dword ptr [ecx + edx * 8], 0
+    je 9f
+    // Each value has 64 bits, and the upper ones of what was there may be set.
+    mov eax, [esp + 8]
+    mov [ecx + edx * 8], eax
+    mov dword ptr [ecx + edx * 8 + 4], 0
+    mov eax, 1
+    ret 8
+9:
+QUICK _errno
+    mov eax, fs:[0x18]
+    mov eax, [eax + 0x1810]
+    test eax, eax
+    jz 9f
+    ret
+9:
+QUICK IsDebuggerPresent
+    mov ecx, fs:[0x30]
+    xor eax, eax
+    cmp byte ptr [ecx + 2], 0
+    setne al
+    ret
+QUICK GetACP
+    mov eax, 1252
+    ret
+QUICK GetOEMCP
+    mov eax, 437
+    ret
+.irp name, GetModuleHandleW, GetModuleHandleA
+QUICK \name
+    cmp dword ptr [esp + 4], 0
+    jne 9f
+    mov eax, fs:[0x30]
+    mov eax, [eax + 8]
+    test eax, eax
+    jz 9f
+    ret 4
+9:
+.endr
+QUICK GetActiveProcessorCount
+    movzx eax, word ptr [esp + 4]
+    test eax, eax
+    jz 1f
+    cmp eax, 0xFFFF
+    jne 9f
+1:  mov eax, fs:[0x30]
+    mov eax, [eax + 0x64]
+    ret 4
+9:
+QUICK IsProcessorFeaturePresent
+    mov ecx, [esp + 4]
+    cmp ecx, 64
+    jae 9f
+    mov edx, fs:[0x30]
+    cmp dword ptr [edx + 0xF48], 0
+    je 9f
+    mov eax, ecx
+    shr eax, 5
+    mov eax, [edx + eax * 4 + 0xF48]
+    shr eax, cl
+    and eax, 1
+    ret 4
+9:
+QUICK RtlEncodePointer
+    mov ecx, fs:[0x30]
+    cmp dword ptr [ecx + 0xF44], 0
+    je 9f
+    mov ecx, [ecx + 0xF40]
+    mov eax, [esp + 4]
+    xor eax, ecx
+    ror eax, cl
+    ret 4
+9:
+QUICK RtlDecodePointer
+    mov ecx, fs:[0x30]
+    cmp dword ptr [ecx + 0xF44], 0
+    je 9f
+    mov ecx, [ecx + 0xF40]
+    mov eax, [esp + 4]
+    rol eax, cl
+    xor eax, ecx
+    ret 4
+9:
+.irp name, GetSystemTimeAsFileTime, GetSystemTimePreciseAsFileTime
+QUICK \name
+    CLOCK
+    mov ecx, fs:[0x30]
+    mov esi, [ecx + 0xF20]
+    test esi, 1
+    jnz 8f
+    mov edi, eax
+    mov ebp, edx
+    sub edi, [ecx + 0xF38]
+    sbb ebp, [ecx + 0xF3C]
+    jae 8f
+    add eax, [ecx + 0xF28]
+    adc edx, [ecx + 0xF2C]
+    mov edi, [ecx + 0xF30]
+    mov ebp, [ecx + 0xF34]
+    cmp [ecx + 0xF20], esi
+    jne 8f
+    mov ebx, edx
+    cmp eax, edi
+    sbb ebx, ebp
+    jae 1f
+    mov eax, edi
+    mov edx, ebp
+1:  mov ecx, [esp + 20]
+    mov [ecx], eax
+    mov [ecx + 4], edx
+    CLOCK_END
+    ret 4
+8:  CLOCK_END
+9:
+.endr
+.irp name, WaitOnAddress, RtlWaitOnAddress
+QUICK \name
+    mfence
+    cmp dword ptr [esp + 12], 4
+    jne 9f
+    mov ecx, [esp + 4]
+    mov edx, [esp + 8]
+    mov eax, [ecx]
+    cmp eax, [edx]
+    je 9f
+    .ifc \name, WaitOnAddress
+    mov eax, 1
+    .else
+    xor eax, eax
+    .endif
+    ret 16
+9:
+.endr
+
+// GetEnvironmentVariable, as in guest.s. esi: the entry, ebx: the name, ebp: its first letter; edi, edx: the 32 bytes that were looked
+// at last and a bit for each zero in them that is still ahead.
+.macro ZEROS
+    movdqa xmm1, [edi]
+    movdqa xmm2, [edi + 16]
+    pcmpeqw xmm1, xmm0
+    pcmpeqw xmm2, xmm0
+    packsswb xmm1, xmm2
+    pmovmskb edx, xmm1
+.endm
+.macro NEXT_ZERO
+1:  test edx, edx
+    jnz 2f
+    add edi, 32
+    ZEROS
+    jmp 1b
+2:  bsf eax, edx
+.endm
+.macro VARIABLE_POP
+    pop ebp
+    pop edi
+    pop esi
+    pop ebx
+.endm
+.macro VARIABLE size, unit
+    mov ecx, [esp + 4]
+    cmp ecx, 0x10000
+    jb 9f
+    mov eax, fs:[0x30]
+    cmp dword ptr [eax + 0xF18], 0
+    je 9f
+    movzx edx, \size ptr [ecx]
+    dec edx
+    cmp edx, 127
+    jae 9f
+    inc edx
+    cmp edx, 61
+    je 9f
+    push ebx
+    push esi
+    push edi
+    push ebp
+    mov ebx, ecx
+    mov ebp, edx
+    or ebp, 32
+    mov ecx, [eax + 0x10]
+    mov edx, fs:[0x18]
+3:  mov esi, [ecx + 0x48]
+    mov eax, esi
+    xchg [edx + 0x1808], eax
+    cmp [ecx + 0x48], esi
+    jne 3b
+    test esi, esi
+    jz 8f
+    test esi, 1
+    jnz 8f
+    pxor xmm0, xmm0
+    mov edi, esi
+    and edi, -32
+    ZEROS
+    mov ecx, esi
+    and ecx, 31
+    shr ecx, 1
+    shr edx, cl
+    shl edx, cl
+4:  movzx eax, word ptr [esi]
+    test eax, eax
+    jz 7f
+    cmp eax, 127
+    ja 8f
+    or eax, 32
+    cmp eax, ebp
+    je 6f
+5:  NEXT_ZERO
+    lea esi, [edi + eax * 2 + 2]
+    lea eax, [edx - 1]
+    and edx, eax
+    jmp 4b
+
+6:  xor ecx, ecx
+1:  movzx eax, \size ptr [ebx + ecx * \unit]
+    movzx ebp, word ptr [esi + ecx * 2]
+    test eax, eax
+    jz 3f
+    cmp eax, 61
+    je 8f
+    cmp eax, 127
+    ja 8f
+    cmp eax, ebp
+    jne 2f
+    inc ecx
+    jmp 1b
+2:  cmp ebp, 127
+    ja 8f
+    xor eax, ebp
+    cmp eax, 32
+    jne 4f
+    or ebp, 32
+    sub ebp, 97
+    cmp ebp, 26
+    jae 4f
+    inc ecx
+    jmp 1b
+3:  cmp ebp, 61
+    je 3f
+    test ebp, ebp
+    jz 8f
+4:  movzx ebp, \size ptr [ebx]
+    or ebp, 32
+    jmp 5b
+3:  lea esi, [esi + ecx * 2 + 2]
+    NEXT_ZERO
+    lea ecx, [edi + eax * 2]
+    sub ecx, esi
+    jb 8f
+    shr ecx, 1
+    mov edi, [esp + 24]
+.endm
+.macro VARIABLE_END
+4:  mov ecx, fs:[0x18]
+    mov dword ptr fs:[0x34], 0
+    mov dword ptr [ecx + 0x1808], 0
+    VARIABLE_POP
+    ret 12
+7:  mov ecx, fs:[0x18]
+    mov dword ptr fs:[0x34], 203
+    xor eax, eax
+    mov [ecx + 0x1808], eax
+    VARIABLE_POP
+    ret 12
+8:  mov ecx, fs:[0x18]
+    mov dword ptr [ecx + 0x1808], 0
+    VARIABLE_POP
+9:
+.endm
+QUICK GetEnvironmentVariableW
+    VARIABLE word, 2
+    test edi, edi
+    jz 5f
+    cmp [esp + 28], ecx
+    jbe 5f
+    xor edx, edx
+2:  cmp edx, ecx
+    je 3f
+    movzx eax, word ptr [esi + edx * 2]
+    mov [edi + edx * 2], ax
+    inc edx
+    jmp 2b
+3:  mov word ptr [edi + ecx * 2], 0
+    mov eax, ecx
+    jmp 4f
+5:  lea eax, [ecx + 1]
+    VARIABLE_END
+QUICK GetEnvironmentVariableA
+    VARIABLE byte, 1
+    test edi, edi
+    jz 5f
+    cmp [esp + 28], ecx
+    jbe 5f
+    xor edx, edx
+2:  cmp edx, ecx
+    je 3f
+    movzx eax, word ptr [esi + edx * 2]
+    cmp eax, 127
+    ja 8f
+    mov [edi + edx], al
+    inc edx
+    jmp 2b
+3:  mov byte ptr [edi + ecx], 0
+    mov eax, ecx
+    jmp 4f
+5:  xor edx, edx
+1:  cmp edx, ecx
+    je 3f
+    cmp word ptr [esi + edx * 2], 127
+    ja 8f
+    inc edx
+    jmp 1b
+3:  lea eax, [ecx + 1]
+    VARIABLE_END
+
 .irp name, InitOnceExecuteOnce, RtlRunOnceExecuteOnce
 QUICK \name
     mov ecx, [esp + 4]

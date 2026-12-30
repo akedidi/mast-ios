@@ -3,6 +3,9 @@
 
 // A program that calls library.c and is called by it. Whichever of the two is ARM64EC code and which x86-64, it says the same.
 #define _WIN32_WINNT 0x0A00
+#include <errno.h>
+#include <float.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -228,6 +231,120 @@ static void windows(void) {
     DestroyWindow(h);
 }
 
+// Real numbers' way to round and their marks, across calls of the library, of Windows and of functions that call back.
+static volatile double one_of = 1, three_of = 3, zero_of = 0;
+static int far_up(int a) { return a + (one_of / three_of > 0.33333333333333331); }
+static double WINAPI third(void) { return one_of / three_of; }
+static void rounding(void) {
+    const double nearest = third();
+    int bad = 0;
+    for (int i = 0; i < 100; i++) {
+        unsigned now;
+        _controlfp_s(&now, i & 1 ? _RC_UP : _RC_DOWN, _MCW_RC);
+        double a = third();
+        bad += next(1) != 2 || third() != a;
+        VirtualQuery(&failed, &(MEMORY_BASIC_INFORMATION){ 0 }, sizeof(MEMORY_BASIC_INFORMATION));
+        bad += third() != a;
+        GetFileType(NULL);
+        HeapFree(GetProcessHeap(), 0, HeapAlloc(GetProcessHeap(), 0, 40));
+        bad += third() != a || (i & 1 ? a <= nearest : a > nearest);
+        // The library rounds so too, and so does what it calls.
+        int order_of = 0;
+        bad += guarded(far_up, 1, &order_of) != (i & 1 ? 2 : 1);
+        bad += reals(one_of / three_of, 0, 0, 0, 0, 0, 0) != a;
+        _controlfp_s(&now, _RC_NEAR, _MCW_RC);
+        bad += third() != nearest;
+    }
+    CHECK("the way to round across calls", !bad);
+    bad = 0;
+    for (int i = 0; i < 100; i++) {
+        _clearfp();
+        bad += (_statusfp() & (_SW_INEXACT | _SW_ZERODIVIDE)) != 0;
+        next(1); GetFileType(NULL); next(1);
+        bad += (_statusfp() & (_SW_INEXACT | _SW_ZERODIVIDE)) != 0;
+        volatile double x = one_of / zero_of; (void)x;
+        next(1);
+        bad += !(_statusfp() & _SW_ZERODIVIDE) || (_statusfp() & _SW_INEXACT);
+        x = third();
+        bad += !(_statusfp() & _SW_INEXACT);
+    }
+    _clearfp();
+    CHECK("the marks across calls", !bad);
+    // Mathematics, which needs nobody's lock while its results are numbers.
+    volatile double big = 1e300, two = 2;
+    volatile float some = 0.5f;
+    bad = 0;
+    for (int i = 0; i < 100; i++) {
+        errno = 0;
+        bad += fabs(sin(0.5 * two) - 0.8414709848078965) > 1e-15 || fabsf(sinf(some) - 0.47942555f) > 1e-7f || pow(two, 10) != 1024 || errno;
+        bad += pow(big, two) != HUGE_VAL || errno != ERANGE;
+    }
+    CHECK("mathematics", !bad);
+}
+
+// A program that puts code of its own in the place of a function of Windows gets that from then on, and the function once it is gone.
+typedef DWORD (WINAPI *TypeOf)(HANDLE);
+static int hooked;
+static DWORD WINAPI my_type(HANDLE h) { (void)h; hooked++; return 4711; }
+static void hooks(void) {
+    volatile TypeOf type = (TypeOf)(void *)GetProcAddress(GetModuleHandleA("ntdll.dll"), "RtlGetCurrentPeb");
+    BYTE *at = (BYTE *)(void *)type, before[12], jump[12] = { 0x48, 0xB8, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xE0 };
+    void *peb = ((void *(WINAPI *)(void))(void *)type)(), *to = (void *)my_type;
+    DWORD old;
+    int bad = !at || !VirtualProtect(at, 12, PAGE_EXECUTE_READWRITE, &old);
+    memcpy(jump + 2, &to, 8);
+    if (!bad) for (int i = 0; i < 20; i++) {
+        memcpy(before, at, 12);
+        memcpy(at, jump, 12);
+        FlushInstructionCache(GetCurrentProcess(), at, 12);
+        bad += type(NULL) != 4711 || type(NULL) != 4711;
+        memcpy(at, before, 12);
+        FlushInstructionCache(GetCurrentProcess(), at, 12);
+        bad += ((void *(WINAPI *)(void))(void *)type)() != peb;
+    }
+    CHECK("a function with a hook", !bad && hooked == 40);
+}
+
+// Threads that are stopped anywhere on the way out of one kind of code and into the other, and looked at.
+static volatile LONG crossing, crossed_wrong;
+static DWORD WINAPI crosses(void *a) {
+    ULONG_PTR low, high;
+    GetCurrentThreadStackLimits(&low, &high);
+    for (LONG i = 0; crossing; i++) {
+        double r = one_of / three_of;
+        MEMORY_BASIC_INFORMATION m;
+        void *p = HeapAlloc(GetProcessHeap(), 0, 24);
+        int good = next(i) == i + 1 && VirtualQuery((void *)low, &m, sizeof m) == sizeof m && p && mixed(1, r, 3, 4, 5, 6, 7) == my_mixed(1, r, 3, 4, 5, 6, 7);
+        HeapFree(GetProcessHeap(), 0, p);
+        SwitchToThread();
+        if (!good || r != one_of / three_of) InterlockedIncrement(&crossed_wrong);
+    }
+    return (DWORD)(ULONG_PTR)a;
+}
+static void stops(void) {
+    int bad = 0;
+    crossing = 1;
+    HANDLE t = CreateThread(0, 0, crosses, (void *)7, 0, 0);
+    Sleep(5);
+    for (int i = 0; i < 3000; i++) {
+        CONTEXT c;
+        MEMORY_BASIC_INFORMATION s = { 0 };
+        memset(&c, 0, sizeof c);
+        c.ContextFlags = CONTEXT_FULL;
+        if (SuspendThread(t) || !GetThreadContext(t, &c)) { bad++; ResumeThread(t); continue; }
+        VirtualQuery((void *)c.Rsp, &s, sizeof s);
+        bad += !c.Rip || s.State != MEM_COMMIT || s.Protect != PAGE_READWRITE;
+        ResumeThread(t);
+        if (i % 16 == 0) SwitchToThread();
+    }
+    crossing = 0;
+    DWORD code = 0;
+    if (WaitForSingleObject(t, 20000)) bad++;
+    GetExitCodeThread(t, &code); CloseHandle(t);
+    if (bad || crossed_wrong) printf("%d looks, %ld rounds\n", bad, crossed_wrong);
+    CHECK("a thread that is stopped between two kinds of code", !bad && !crossed_wrong && code == 7);
+}
+
 // A function of Windows that begins with x86-64 instructions of its own before it calls Mast, and calls back. And one of a DLL whose
 // functions are the Mac's.
 static BOOL CALLBACK once(PINIT_ONCE o, void *p, void **c) { (void)o; *c = p; return TRUE; }
@@ -298,6 +415,9 @@ int main(int argc, char **argv) {
     deep(); puts("deep");
     exceptions(); puts("exceptions");
     threads(); puts("threads");
+    rounding(); puts("rounding");
+    hooks(); puts("hooks");
+    stops(); puts("stops");
     stack(); puts("stack");
     windows(); puts("windows");
     through_translated();

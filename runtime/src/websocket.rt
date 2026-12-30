@@ -1,0 +1,789 @@
+// Copyright 2026 MetalSharp
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! websocket.dll: the WebSocket Protocol Component. It does no networking: it says what headers a handshake needs, makes frames of what a
+//! program sends and messages of what it received, and the program moves the bytes. So it is RFC 6455 and Microsoft's pages of websocket.h.
+//!
+//! A handle is a record of the runtime's. What the program gets pointers to is guest memory: the headers of the handshake, and the two buffers,
+//! which are the program's own if it gave one. A frame's header and, for a client, its masked data go through the buffer for sending; a server's
+//! data goes from where the program has it. In the buffer for receiving the first 8 bytes stay free, so that a pong's header, which is longer
+//! than its ping's for a client, always has room before the data that it sends back.
+
+use crate::effects::*;
+use crate::k_memory::free_guest;
+use crate::own::{ascii, copy, give_back, keep, lower, same, scratch, Buffer};
+use crate::process::guest_keep;
+use crate::state::*;
+
+const S_OK: u64 = 0;
+const E_INVALIDARG: u64 = 0x80070057;
+const E_OUTOFMEMORY: u64 = 0x8007000E;
+const E_HANDLE: u64 = 0x80070006;
+const E_MORE: u64 = 0x8007007A; // ERROR_INSUFFICIENT_BUFFER
+const BAD_OPERATION: u64 = 0x83760001;
+const BAD_FORMAT: u64 = 0x83760002;
+const BAD_PROTOCOL: u64 = 0x83760003;
+const BAD_EXTENSION: u64 = 0x83760004;
+
+// WEB_SOCKET_ACTION.
+const NOTHING: u64 = 0;
+const SEND_IT: u64 = 1;
+const SENT: u64 = 2;
+const RECEIVE_IT: u64 = 3;
+const RECEIVED: u64 = 4;
+// WEB_SOCKET_BUFFER_TYPE.
+const TEXT: u64 = 0x80000000;
+const BINARY: u64 = 0x80000002;
+const CLOSE: u64 = 0x80000004;
+const PING_PONG: u64 = 0x80000005;
+const PONG: u64 = 0x80000006;
+
+// What an action's context says it was.
+const OF_SEND: u64 = 0x10;
+const OF_RECEIVE: u64 = 0x20;
+const OF_PONG: u64 = 0x30;
+
+const MAGIC: u64 = 0x54454B434F534257;
+// The record.
+const H_MAGIC: u64 = 0;
+const H_FLAGS: u64 = 8;
+/// The buffers, guest memory: where each starts and its size, and the block of Mast's own that has them, or 0.
+const H_IN: u64 = 16;
+const H_IN_SIZE: u64 = 24;
+const H_OUT: u64 = 32;
+const H_OUT_SIZE: u64 = 40;
+const H_OWNED: u64 = 48;
+/// What was received and not looked at yet, from and to in the buffer.
+const H_FROM: u64 = 56;
+const H_TO: u64 = 64;
+/// The operations that wait, the oldest first.
+const H_SENDS: u64 = 72;
+const H_RECEIVES: u64 = 80;
+/// What the last action of each kind was, until it is completed, and how many bytes it is about.
+const H_SEND_ACT: u64 = 88;
+const H_SEND_BYTES: u64 = 96;
+const H_RECEIVE_ACT: u64 = 104;
+const H_RECEIVE_BYTES: u64 = 112;
+/// The frame that comes: how much of its data is still to come, its mask and where in that it is, its first byte.
+const H_LEFT: u64 = 120;
+const H_MASK: u64 = 128;
+const H_TURN: u64 = 136;
+const H_FRAME: u64 = 144;
+/// The message that comes, 1 text and 2 binary, or 0, and the one that goes.
+const H_COMING: u64 = 152;
+const H_GOING: u64 = 160;
+/// UTF-8 so far: how many bytes the character still needs, and between what the next has to be.
+const H_NEED: u64 = 168;
+const H_LOW: u64 = 176;
+const H_HIGH: u64 = 184;
+/// The handshake: what the client's key must be answered with, the names that it offers, and the headers in guest memory.
+const H_ACCEPT: u64 = 192;
+const H_PROTOCOLS: u64 = 200;
+const H_EXTENSIONS: u64 = 208;
+const H_HEADERS: u64 = 216;
+const H_ERROR: u64 = 224;
+const H_SIZE: u64 = 232;
+
+const SERVER: u64 = 1;
+const NO_MASK: u64 = 2;
+const ANY_BYTES: u64 = 4;
+/// The handshake is over.
+const OPEN: u64 = 8;
+const CLOSE_SENT: u64 = 16;
+const CLOSE_CAME: u64 = 32;
+const ABORTED: u64 = 64;
+/// In a frame whose data comes, and one whose data goes in several parts.
+const IN_FRAME: u64 = 128;
+/// The receive that is asked for ends with nothing.
+const CUT: u64 = 256;
+const BEGUN: u64 = 512;
+
+// An operation that waits.
+const O_NEXT: u64 = 0;
+const O_TYPE: u64 = 8;
+const O_CONTEXT: u64 = 16;
+const O_AT: u64 = 24;
+const O_LENGTH: u64 = 32;
+const O_STATUS: u64 = 40;
+/// How far it is, whether its header went, the mask, and whether all of it did.
+const O_DONE: u64 = 48;
+const O_BEGUN: u64 = 56;
+const O_MASK: u64 = 64;
+const O_OVER: u64 = 72;
+const O_SIZE: u64 = 80;
+
+fn get<S: Sys>(_s: &S, h: u64) -> Option<u64> { if h >> 32 != 0 && h & 7 == 0 && peek(h + H_MAGIC) == MAGIC { Some(h) } else { None } }
+fn has(h: u64, flag: u64) -> bool { peek(h + H_FLAGS) & flag != 0 }
+fn mark(h: u64, flag: u64, on: bool) { poke(h + H_FLAGS, if on { peek(h + H_FLAGS) | flag } else { peek(h + H_FLAGS) & !flag }); }
+
+fn create<S: Sys>(s: &S, properties: u64, count: u64, to: u64, server: bool) -> Answer {
+    if to == 0 { return Ok(E_INVALIDARG); }
+    s.wp(to, 0)?;
+    let count = count & 0xFFFFFFFF;
+    if (properties == 0) != (count == 0) { return Ok(E_INVALIDARG); }
+    let (mut coming, mut going, mut flags) = (4096u64, if server { 16u64 } else { 4096 }, if server { SERVER } else { 0 });
+    let (mut block, mut room) = (0u64, 0u64);
+    let word = if s.narrow() { 4 } else { 8 };
+    let mut i = 0u64;
+    while i < count {
+        let p = properties + 3 * word * i;
+        let (at, size) = (s.rp(p + word)?, s.r32(p + 2 * word)?);
+        if at == 0 { return Ok(E_INVALIDARG); }
+        match s.r32(p)? {
+            0 => { if size < 4 { return Ok(E_INVALIDARG); } coming = s.r32(at)?; if coming < 256 { return Ok(E_INVALIDARG); } }
+            // The default of a server is less than the least that the page gives, so that is taken too.
+            1 => { if size < 4 { return Ok(E_INVALIDARG); } going = s.r32(at)?; if going < 256 && !(server && going >= 16) { return Ok(E_INVALIDARG); } }
+            2 => { if size < 4 { return Ok(E_INVALIDARG); } if s.r32(at)? != 0 { flags |= NO_MASK; } }
+            3 => { block = at; room = size; }
+            4 => { if size < 4 { return Ok(E_INVALIDARG); } if s.r32(at)? != 0 { flags |= ANY_BYTES; } }
+            _ => return Ok(E_INVALIDARG),
+        }
+        i += 1;
+    }
+    if coming > 0x10000000 || going > 0x10000000 { return Ok(E_INVALIDARG); }
+    if block != 0 && (block & 7 != 0 || room < coming + going) { return Ok(E_INVALIDARG); }
+    let owned = if block == 0 { guest_keep(s, round_up(coming, 8) + going) } else { 0 };
+    if block == 0 { block = owned; if block == 0 { return Ok(E_OUTOFMEMORY); } }
+    let h = keep(H_SIZE);
+    poke(h + H_MAGIC, MAGIC);
+    poke(h + H_FLAGS, flags);
+    poke(h + H_IN, block);
+    poke(h + H_IN_SIZE, coming);
+    poke(h + H_OUT, block + if owned != 0 { round_up(coming, 8) } else { coming });
+    poke(h + H_OUT_SIZE, going);
+    poke(h + H_OWNED, owned);
+    poke(h + H_FROM, 8);
+    poke(h + H_TO, 8);
+    crate::layout::set_handle(s, to, h)?;
+    Ok(S_OK)
+}
+pub fn WebSocketCreateClientHandle<S: Sys>(s: &S, properties: u64, count: u64, to: u64) -> Answer { create(s, properties, count, to, false) }
+pub fn WebSocketCreateServerHandle<S: Sys>(s: &S, properties: u64, count: u64, to: u64) -> Answer { create(s, properties, count, to, true) }
+
+fn forget_operations(h: u64, queue: u64) { while peek(h + queue) != 0 { drop_first(h, queue); } }
+fn drop_first(h: u64, queue: u64) { let o = peek(h + queue); if o != 0 { poke(h + queue, peek(o + O_NEXT)); give_back(o); } }
+/// What the handshake needed goes.
+fn forget_handshake<S: Sys>(s: &S, h: u64) {
+    if peek(h + H_HEADERS) != 0 { free_guest(s, peek(h + H_HEADERS)); poke(h + H_HEADERS, 0); }
+    for field in [H_ACCEPT, H_PROTOCOLS, H_EXTENSIONS].iter() { if peek(h + *field) != 0 { give_back(peek(h + *field)); poke(h + *field, 0); } }
+}
+pub fn WebSocketDeleteHandle<S: Sys>(s: &S, h: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(0); };
+    forget_operations(h, H_SENDS);
+    forget_operations(h, H_RECEIVES);
+    forget_handshake(s, h);
+    if peek(h + H_OWNED) != 0 { free_guest(s, peek(h + H_OWNED)); }
+    poke(h + H_MAGIC, 0);
+    give_back(h);
+    Ok(0)
+}
+/// WebSocketAbortHandle: what waits ends with the next actions, and nothing more begins. Before the handshake is over it does nothing.
+pub fn WebSocketAbortHandle<S: Sys>(s: &S, h: u64) -> Answer {
+    if let Some(h) = get(s, h) { if has(h, OPEN) { mark(h, ABORTED, true); } }
+    Ok(0)
+}
+
+// The handshake.
+
+/// Text in the guest's memory, seen by the runtime.
+#[derive(Clone, Copy)]
+pub struct Part { pub at: u64, pub size: u64 }
+impl Part {
+    pub fn get(self, i: u64) -> u64 { if i < self.size { peek8(self.at + i) } else { 0 } }
+    pub fn is(self, text: &[u8]) -> bool {
+        if self.size != text.len() as u64 { return false; }
+        for i in 0..text.len() { if lower(self.get(i as u64)) != lower(text[i] as u64) { return false; } }
+        true
+    }
+    /// Without the spaces around it.
+    pub fn bare(self) -> Part {
+        let (mut from, mut to) = (0u64, self.size);
+        while from < to && blank(self.get(from)) { from += 1; }
+        while to > from && blank(self.get(to - 1)) { to -= 1; }
+        Part { at: self.at + from, size: to - from }
+    }
+    /// The next of a list with commas, and what follows it.
+    pub fn next(self) -> (Part, Part) {
+        let mut n = 0u64;
+        while n < self.size && self.get(n) != 44 { n += 1; }
+        let rest = least(n + 1, self.size);
+        (Part { at: self.at, size: n }.bare(), Part { at: self.at + rest, size: self.size - rest })
+    }
+    pub fn equals(self, o: Part) -> bool { self.size == o.size && same(self.at, o.at, self.size) }
+}
+fn blank(c: u64) -> bool { c == 32 || c == 9 }
+
+/// The value of a header among those that the program gives, or none.
+fn header<S: Sys>(s: &S, list: u64, count: u64, name: &[u8]) -> Result<Option<Part>, Fault> {
+    let word = if s.narrow() { 4 } else { 8 };
+    let mut i = 0u64;
+    while i < count & 0xFFFFFFFF {
+        let p = list + 4 * word * i;
+        let (n, v) = (s.r32(p + word)?, s.r32(p + 3 * word)?);
+        let n = Part { at: s.span(s.rp(p)?, n, READ)?, size: n };
+        if n.bare().is(name) { return Ok(Some(Part { at: s.span(s.rp(p + 2 * word)?, v, READ)?, size: v }.bare())); }
+        i += 1;
+    }
+    Ok(None)
+}
+/// Whether a header is there and has this among its values.
+fn says<S: Sys>(s: &S, list: u64, count: u64, name: &[u8], value: &[u8]) -> Result<bool, Fault> {
+    let Some(mut rest) = header(s, list, count, name)? else { return Ok(false); };
+    while rest.size != 0 { let (one, more) = rest.next(); if one.is(value) { return Ok(true); } rest = more; }
+    Ok(false)
+}
+
+const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub fn base64<S: Sys>(b: &mut Buffer<S>, at: u64, size: u64) {
+    let mut i = 0u64;
+    while i < size {
+        let n = least(size - i, 3);
+        let v = peek8(at + i) << 16 | if n > 1 { peek8(at + i + 1) << 8 } else { 0 } | if n > 2 { peek8(at + i + 2) } else { 0 };
+        b.byte(DIGITS[(v >> 18) as usize] as u64);
+        b.byte(DIGITS[(v >> 12 & 63) as usize] as u64);
+        b.byte(if n > 1 { DIGITS[(v >> 6 & 63) as usize] as u64 } else { 61 });
+        b.byte(if n > 2 { DIGITS[(v & 63) as usize] as u64 } else { 61 });
+        i += 3;
+    }
+}
+/// What a key must be answered with: the SHA-1 of it and the RFC's own identifier, in base 64.
+fn answer_of<S: Sys>(s: &S, key: Part) -> Part {
+    let mut b = Buffer::new(s);
+    b.bytes(key.at, key.size);
+    b.text(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    let d = scratch(s, 64);
+    s.digest(2, 0, 0, b.at, b.size, d);
+    let mut out = Buffer::new(s);
+    base64(&mut out, d, 20);
+    Part { at: out.at, size: out.size }
+}
+
+/// Headers that the program gets: an array of them in guest memory, with their texts after it.
+struct Headers<'a, S> { s: &'a S, texts: Buffer<'a, S>, ends: Buffer<'a, S>, count: u64 }
+impl<'a, S: Sys> Headers<'a, S> {
+    fn new(s: &'a S) -> Headers<'a, S> { Headers { s, texts: Buffer::new(s), ends: Buffer::new(s), count: 0 } }
+    fn end(&mut self) { self.ends.u64(self.texts.size); self.texts.byte(0); }
+    fn add(&mut self, name: &[u8], value: Part) {
+        self.texts.text(name);
+        self.end();
+        self.texts.bytes(value.at, value.size);
+        self.end();
+        self.count += 1;
+    }
+    fn give(&mut self, h: u64, to: u64, count_to: u64) -> Answer {
+        let s = self.s;
+        let word = if s.narrow() { 4u64 } else { 8 };
+        let block = guest_keep(s, 4 * word * self.count + self.texts.size);
+        if block == 0 { return Ok(E_OUTOFMEMORY); }
+        let texts = block + 4 * word * self.count;
+        s.give(texts, self.texts.at, self.texts.size)?;
+        let (mut from, mut i) = (0u64, 0u64);
+        while i < 2 * self.count {
+            let end = peek(self.ends.at + 8 * i);
+            s.wp(block + 2 * word * i, texts + from)?;
+            s.w32(block + 2 * word * i + word, end - from)?;
+            from = end + 1;
+            i += 1;
+        }
+        poke(h + H_HEADERS, block);
+        s.wp(to, block)?;
+        s.w32(count_to, self.count)?;
+        Ok(S_OK)
+    }
+}
+fn part<S: Sys>(text: &[u8], s: &S) -> Part { let mut b = Buffer::new(s); b.text(text); Part { at: b.at, size: b.size } }
+
+/// An array of C strings, with commas between them, kept with a size before it.
+fn joined<S: Sys>(s: &S, list: u64, count: u64) -> Result<Option<Part>, Fault> {
+    let mut b = Buffer::new(s);
+    let mut i = 0u64;
+    while i < count {
+        let p = crate::layout::word_of(s, list, i)?;
+        if p == 0 { return Ok(None); }
+        let n = s.length(p, 1)?;
+        if n == 0 { return Ok(None); }
+        if i != 0 { b.text(b", "); }
+        b.bytes(s.span(p, n, READ)?, n);
+        i += 1;
+    }
+    Ok(Some(Part { at: b.at, size: b.size }))
+}
+fn kept(p: Part) -> u64 { let k = keep(p.size + 8); poke(k, p.size); copy(k + 8, p.at, p.size); k }
+fn of_kept(k: u64) -> Part { if k == 0 { Part { at: 0, size: 0 } } else { Part { at: k + 8, size: peek(k) } } }
+/// The place of `one` in a list with commas, or none. An extension is its name alone, without its parameters.
+fn place_in(one: Part, list: Part) -> Option<u64> {
+    let mut rest = list;
+    let mut i = 0u64;
+    while rest.size != 0 { let (a, more) = rest.next(); if name_of(a).equals(name_of(one)) { return Some(i); } rest = more; i += 1; }
+    None
+}
+fn name_of(p: Part) -> Part { let mut n = 0u64; while n < p.size && p.get(n) != 59 { n += 1; } Part { at: p.at, size: n }.bare() }
+
+pub fn WebSocketBeginClientHandshake<S: Sys>(s: &S, h: u64, protocols: u64, protocol_count: u64, extensions: u64, extension_count: u64, initial: u64, initial_count: u64, to: u64, count_to: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    let (np, ne) = (protocol_count & 0xFFFFFFFF, extension_count & 0xFFFFFFFF);
+    if to == 0 || count_to == 0 || (protocols == 0) != (np == 0) || (extensions == 0) != (ne == 0) || (initial == 0) != (initial_count & 0xFFFFFFFF == 0) { return Ok(E_INVALIDARG); }
+    if has(h, SERVER) || has(h, BEGUN) { return Ok(BAD_OPERATION); }
+    let Some(offered) = joined(s, protocols, np)? else { return Ok(E_INVALIDARG); };
+    let Some(wanted) = joined(s, extensions, ne)? else { return Ok(E_INVALIDARG); };
+    let nonce = scratch(s, 16);
+    s.random(nonce, 16);
+    let mut key = Buffer::new(s);
+    base64(&mut key, nonce, 16);
+    let key = Part { at: key.at, size: key.size };
+    let mut list = Headers::new(s);
+    list.add(b"Connection", part(b"Upgrade", s));
+    list.add(b"Upgrade", part(b"websocket", s));
+    list.add(b"Sec-WebSocket-Version", part(b"13", s));
+    list.add(b"Sec-WebSocket-Key", key);
+    if np != 0 { list.add(b"Sec-WebSocket-Protocol", offered); }
+    if ne != 0 { list.add(b"Sec-WebSocket-Extensions", wanted); }
+    let r = list.give(h, to, count_to)?;
+    if r != S_OK { return Ok(r); }
+    poke(h + H_ACCEPT, kept(answer_of(s, key)));
+    poke(h + H_PROTOCOLS, kept(offered));
+    poke(h + H_EXTENSIONS, kept(wanted));
+    mark(h, BEGUN, true);
+    Ok(S_OK)
+}
+
+/// WebSocketEndClientHandshake: whether the server's headers answer the client's. Of a server that chose no protocol the number stays as it was,
+/// as the page has none for that.
+pub fn WebSocketEndClientHandshake<S: Sys>(s: &S, h: u64, headers: u64, count: u64, chosen: u64, chosen_count: u64, protocol: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    if headers == 0 || count & 0xFFFFFFFF == 0 { return Ok(E_INVALIDARG); }
+    if has(h, SERVER) || !has(h, BEGUN) || has(h, OPEN) { return Ok(BAD_OPERATION); }
+    if !says(s, headers, count, b"Upgrade", b"websocket")? || !says(s, headers, count, b"Connection", b"Upgrade")? { return Ok(BAD_FORMAT); }
+    match header(s, headers, count, b"Sec-WebSocket-Accept")? { Some(a) if a.equals(of_kept(peek(h + H_ACCEPT))) => {} _ => return Ok(BAD_FORMAT) }
+    if let Some(p) = header(s, headers, count, b"Sec-WebSocket-Protocol")? {
+        match place_in(p, of_kept(peek(h + H_PROTOCOLS))) { Some(i) => s.want32(protocol, i)?, None => return Ok(BAD_PROTOCOL) }
+    }
+    let mut n = 0u64;
+    if let Some(mut rest) = header(s, headers, count, b"Sec-WebSocket-Extensions")? {
+        let room = if chosen != 0 && chosen_count != 0 { s.r32(chosen_count)? } else { 0 };
+        while rest.size != 0 {
+            let (one, more) = rest.next();
+            let Some(i) = place_in(one, of_kept(peek(h + H_EXTENSIONS))) else { return Ok(BAD_EXTENSION); };
+            if chosen != 0 { if n >= room { return Ok(E_MORE); } s.w32(chosen + 4 * n, i)?; }
+            n += 1;
+            rest = more;
+        }
+    }
+    s.want32(chosen_count, n)?;
+    forget_handshake(s, h);
+    mark(h, OPEN, true);
+    Ok(S_OK)
+}
+
+pub fn WebSocketBeginServerHandshake<S: Sys>(s: &S, h: u64, protocol: u64, extensions: u64, extension_count: u64, headers: u64, count: u64, to: u64, count_to: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    let ne = extension_count & 0xFFFFFFFF;
+    if to == 0 || count_to == 0 || headers == 0 || count & 0xFFFFFFFF == 0 || (extensions == 0) != (ne == 0) { return Ok(E_INVALIDARG); }
+    if !has(h, SERVER) || has(h, BEGUN) { return Ok(BAD_OPERATION); }
+    if !says(s, headers, count, b"Upgrade", b"websocket")? || !says(s, headers, count, b"Connection", b"Upgrade")? { return Ok(BAD_FORMAT); }
+    if !says(s, headers, count, b"Sec-WebSocket-Version", b"13")? { return Ok(BAD_FORMAT); }
+    // The key is 16 bytes in base 64, which are 24 letters with two = at the end.
+    let Some(key) = header(s, headers, count, b"Sec-WebSocket-Key")? else { return Ok(BAD_FORMAT); };
+    if key.size != 24 || key.get(22) != 61 || key.get(23) != 61 { return Ok(BAD_FORMAT); }
+    let mut list = Headers::new(s);
+    list.add(b"Connection", part(b"Upgrade", s));
+    list.add(b"Upgrade", part(b"websocket", s));
+    list.add(b"Sec-WebSocket-Accept", answer_of(s, key));
+    if protocol != 0 {
+        let n = s.length(protocol, 1)?;
+        let mine = Part { at: s.span(protocol, n, READ)?, size: n };
+        let asked = header(s, headers, count, b"Sec-WebSocket-Protocol")?.unwrap_or(Part { at: 0, size: 0 });
+        if place_in(mine, asked).is_none() { return Ok(BAD_PROTOCOL); }
+        list.add(b"Sec-WebSocket-Protocol", mine);
+    }
+    if ne != 0 {
+        let Some(mine) = joined(s, extensions, ne)? else { return Ok(E_INVALIDARG); };
+        let asked = header(s, headers, count, b"Sec-WebSocket-Extensions")?.unwrap_or(Part { at: 0, size: 0 });
+        let mut rest = mine;
+        while rest.size != 0 { let (one, more) = rest.next(); if place_in(one, asked).is_none() { return Ok(BAD_EXTENSION); } rest = more; }
+        list.add(b"Sec-WebSocket-Extensions", mine);
+    }
+    let r = list.give(h, to, count_to)?;
+    if r == S_OK { mark(h, BEGUN, true); }
+    Ok(r)
+}
+pub fn WebSocketEndServerHandshake<S: Sys>(s: &S, h: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    Ok(if has(h, SERVER) && ready(s, h) { S_OK } else { BAD_OPERATION })
+}
+/// Whether the handshake is over. A server's ends with the first function of the session at the latest.
+fn ready<S: Sys>(s: &S, h: u64) -> bool {
+    if !has(h, OPEN) && has(h, SERVER) && has(h, BEGUN) { forget_handshake(s, h); mark(h, OPEN, true); }
+    has(h, OPEN)
+}
+
+// The session.
+
+fn add(h: u64, queue: u64, o: u64) { let mut at = h + queue; while peek(at) != 0 { at = peek(at) + O_NEXT; } poke(at, o); }
+
+pub fn WebSocketSend<S: Sys>(s: &S, h: u64, kind: u64, buffer: u64, context: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    let kind = kind & 0xFFFFFFFF;
+    if !(TEXT..=PONG).contains(&kind) { return Ok(E_INVALIDARG); }
+    if !ready(s, h) || has(h, ABORTED) { return Ok(BAD_OPERATION); }
+    // After a close only pings and pongs go.
+    if kind < PING_PONG && has(h, CLOSE_SENT) { return Ok(BAD_OPERATION); }
+    let (mut at, mut length, mut status) = (0u64, 0u64, 0u64);
+    if buffer != 0 {
+        if kind >= PING_PONG { return Ok(E_INVALIDARG); }
+        let word = s.word(buffer);
+        at = s.rp(buffer)?;
+        length = s.r32(buffer + word)?;
+        if at == 0 && length != 0 { return Ok(E_INVALIDARG); }
+        if kind == CLOSE {
+            status = s.r16(buffer + word + 4)?;
+            // 1005, 1006 and 1015 never go over the wire. 1005 says that there is no status, and then there is no reason either.
+            if length > 123 || (length == 0) != (at == 0) || status == 1006 || status == 1015 || (status == 1005 && length != 0) || (status != 1005 && !(1000..=4999).contains(&status)) { return Ok(E_INVALIDARG); }
+        }
+        if length != 0 && s.span(at, length, READ).is_err() { return Ok(E_INVALIDARG); }
+    }
+    // A message can't change its type on the way.
+    if kind < CLOSE {
+        let mine = if kind < BINARY { 1u64 } else { 2 };
+        if peek(h + H_GOING) != 0 && peek(h + H_GOING) & 3 != mine { return Ok(BAD_OPERATION); }
+    }
+    let o = keep(O_SIZE);
+    poke(o + O_TYPE, kind);
+    poke(o + O_CONTEXT, context);
+    poke(o + O_AT, at);
+    poke(o + O_LENGTH, length);
+    poke(o + O_STATUS, status);
+    // The frame's first byte: whether it is the last of its message, and what it has; a message's later frames say 0.
+    let first = match kind {
+        CLOSE => { mark(h, CLOSE_SENT, true); 0x88 }
+        PING_PONG => 0x89,
+        PONG => 0x8A,
+        _ => {
+            let (what, last) = (if kind < BINARY { 1u64 } else { 2 }, kind & 1 == 0);
+            let b = if peek(h + H_GOING) != 0 { 0 } else { what } | if last { 0x80 } else { 0 };
+            poke(h + H_GOING, if last { 0 } else { what });
+            b
+        }
+    };
+    poke(o + O_BEGUN, first << 8);
+    add(h, H_SENDS, o);
+    Ok(S_OK)
+}
+pub fn WebSocketReceive<S: Sys>(s: &S, h: u64, buffer: u64, context: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    if !ready(s, h) || has(h, ABORTED | CLOSE_CAME) { return Ok(BAD_OPERATION); }
+    let o = keep(O_SIZE);
+    if buffer != 0 {
+        poke(o + O_AT, s.rp(buffer)?);
+        poke(o + O_LENGTH, s.r32(buffer + s.word(buffer))?);
+        if peek(o + O_AT) == 0 || peek(o + O_LENGTH) == 0 { give_back(o); return Ok(E_INVALIDARG); }
+    }
+    poke(o + O_CONTEXT, context);
+    add(h, H_RECEIVES, o);
+    Ok(S_OK)
+}
+
+/// Where the program's answers go.
+struct Out { buffers: u64, room: u64, count: u64, action: u64, kind: u64, context: u64, own: u64 }
+impl Out {
+    fn buffer<S: Sys>(&self, s: &S, i: u64, at: u64, length: u64) -> Result<(), Fault> {
+        let word = if s.narrow() { 4u64 } else { 8 };
+        let p = self.buffers + i * if word == 4 { 12 } else { 16 };
+        s.wp(p, at)?;
+        s.w32(p + word, length)
+    }
+    fn say<S: Sys>(&self, s: &S, action: u64, kind: u64, count: u64, own: u64) -> Answer {
+        s.w32(self.action, action)?;
+        s.w32(self.kind, kind)?;
+        s.w32(self.count, count)?;
+        s.wp(self.own, own)?;
+        Ok(S_OK)
+    }
+    fn context<S: Sys>(&self, s: &S, o: u64) -> Result<(), Fault> { if self.context != 0 { s.wp(self.context, peek(o + O_CONTEXT)) } else { Ok(()) } }
+}
+
+/// Puts a frame's header at `to`, in the runtime's memory: how long it is.
+fn put_header(to: u64, first: u64, length: u64, mask: Option<u64>) -> u64 {
+    let m = if mask.is_some() { 0x80 } else { 0 };
+    poke8(to, first);
+    let mut n = 2u64;
+    if length < 126 { poke8(to + 1, m | length); }
+    else {
+        let bytes = if length < 65536 { 2u64 } else { 8 };
+        poke8(to + 1, m | if bytes == 2 { 126 } else { 127 });
+        let mut i = 0u64;
+        while i < bytes { poke8(to + 2 + i, length >> ((8 * (bytes - 1 - i)) as u32)); i += 1; }
+        n += bytes;
+    }
+    if let Some(mask) = mask { poke32(to + n, mask); n += 4; }
+    n
+}
+fn masked(to: u64, from: u64, size: u64, mask: u64, turn: u64) {
+    let mut i = 0u64;
+    while i < size { poke8(to + i, peek8(from + i) ^ (mask >> ((8 * ((turn + i) & 3)) as u32)) & 0xFF); i += 1; }
+}
+
+/// The next part of what is sent, or that it was.
+fn next_send<S: Sys>(s: &S, h: u64, out: &Out) -> Result<Option<u64>, Fault> {
+    if peek(h + H_SEND_ACT) != 0 { return Ok(None); }
+    let o = peek(h + H_SENDS);
+    if o == 0 { return Ok(None); }
+    if has(h, ABORTED) || peek(o + O_OVER) != 0 {
+        out.context(s, o)?;
+        poke(h + H_SEND_ACT, SENT);
+        return Ok(Some(out.say(s, SENT, peek(o + O_TYPE), 0, OF_SEND)?));
+    }
+    let (at, room) = (peek(h + H_OUT), peek(h + H_OUT_SIZE));
+    let to = s.span(at, room, WRITE)?;
+    let close = peek(o + O_TYPE) == CLOSE;
+    let status = if close && peek(o + O_STATUS) != 0 && peek(o + O_STATUS) != 1005 { 2u64 } else { 0 };
+    let (length, done) = (peek(o + O_LENGTH), peek(o + O_DONE));
+    let mut n = 0u64;
+    let client = !has(h, SERVER);
+    if peek(o + O_BEGUN) & 0xFF == 0 {
+        let mask = if client {
+            let m = scratch(s, 8);
+            if has(h, NO_MASK) { poke32(m, 0); } else { s.random(m, 4); }
+            poke(o + O_MASK, peek32(m));
+            Some(peek32(m))
+        } else { None };
+        n = put_header(to, peek(o + O_BEGUN) >> 8, length + status, mask);
+        if status != 0 {
+            poke8(to + n, peek(o + O_STATUS) >> 8);
+            poke8(to + n + 1, peek(o + O_STATUS));
+            masked(to + n, to + n, 2, peek(o + O_MASK), 0);
+            n += 2;
+        }
+    }
+    let mut count = 1u64;
+    let part;
+    if client {
+        part = least(length - done, room - n);
+        if part != 0 { masked(to + n, s.span(peek(o + O_AT) + done, part, READ)?, part, peek(o + O_MASK), status + done); }
+        out.buffer(s, 0, at, n + part)?;
+    } else if n != 0 {
+        // The data goes with its header if there is room for a second buffer, and by itself after it if not.
+        part = if out.room > 1 { length } else { 0 };
+        out.buffer(s, 0, at, n)?;
+        if part != 0 { out.buffer(s, 1, peek(o + O_AT), part)?; count = 2; }
+    } else { part = length - done; out.buffer(s, 0, peek(o + O_AT) + done, part)?; }
+    poke(h + H_SEND_BYTES, n + part);
+    poke(h + H_SEND_ACT, SEND_IT);
+    poke(o + O_DONE, done + part);
+    poke(o + O_BEGUN, peek(o + O_BEGUN) | 1);
+    out.context(s, o)?;
+    Ok(Some(out.say(s, SEND_IT, peek(o + O_TYPE), count, OF_SEND)?))
+}
+/// Whether a frame of the program's went only in part so far, between whose parts no other may go.
+fn halfway(h: u64) -> bool { let o = peek(h + H_SENDS); o != 0 && peek(o + O_BEGUN) & 1 != 0 && peek(o + O_OVER) == 0 && peek(o + O_DONE) < peek(o + O_LENGTH) }
+
+/// Goes on with UTF-8 by these bytes: whether it can be so far. `last` if the text ends here.
+fn text_goes_on(h: u64, at: u64, size: u64, last: bool) -> bool {
+    let (mut need, mut low, mut high) = (peek(h + H_NEED), peek(h + H_LOW), peek(h + H_HIGH));
+    let mut i = 0u64;
+    while i < size {
+        let c = peek8(at + i);
+        if need == 0 {
+            low = 0x80;
+            high = 0xBF;
+            if c < 0x80 {}
+            else if c >= 0xC2 && c <= 0xDF { need = 1; }
+            else if c >= 0xE0 && c <= 0xEF { need = 2; if c == 0xE0 { low = 0xA0; } if c == 0xED { high = 0x9F; } }
+            else if c >= 0xF0 && c <= 0xF4 { need = 3; if c == 0xF0 { low = 0x90; } if c == 0xF4 { high = 0x8F; } }
+            else { return false; }
+        } else {
+            if c < low || c > high { return false; }
+            low = 0x80;
+            high = 0xBF;
+            need -= 1;
+        }
+        i += 1;
+    }
+    poke(h + H_NEED, if last { 0 } else { need });
+    poke(h + H_LOW, low);
+    poke(h + H_HIGH, high);
+    !(last && need != 0)
+}
+
+/// The receive ends: how many buffers it has, and of what type.
+fn received<S: Sys>(s: &S, h: u64, out: &Out, kind: u64, count: u64, bytes: u64) -> Answer {
+    out.context(s, peek(h + H_RECEIVES))?;
+    poke(h + H_RECEIVE_ACT, RECEIVED);
+    poke(h + H_RECEIVE_BYTES, bytes);
+    out.say(s, RECEIVED, kind, count, OF_RECEIVE)
+}
+/// What came breaks the protocol, which every later call says too.
+fn broken<S: Sys>(s: &S, h: u64, out: &Out, error: u64) -> Result<Option<u64>, Fault> {
+    poke(h + H_ERROR, error);
+    out.say(s, NOTHING, 0, 0, 0)?;
+    Ok(Some(error))
+}
+
+/// The next step of what is received: more from the network, a pong to a ping, or something for the program.
+fn next_receive<S: Sys>(s: &S, h: u64, out: &Out) -> Result<Option<u64>, Fault> {
+    if peek(h + H_RECEIVE_ACT) != 0 { return Ok(None); }
+    let o = peek(h + H_RECEIVES);
+    if o == 0 { return Ok(None); }
+    if has(h, ABORTED) || has(h, CUT) { mark(h, CUT, false); return Ok(Some(received(s, h, out, 0, 0, 0)?)); }
+    if peek(h + H_ERROR) != 0 { return broken(s, h, out, peek(h + H_ERROR)); }
+    let (at, size) = (peek(h + H_IN), peek(h + H_IN_SIZE));
+    let p = s.span(at, size, WRITE)?;
+    let (from, to) = (peek(h + H_FROM), peek(h + H_TO));
+    if !has(h, IN_FRAME) {
+        // The header: 2 bytes, 2 or 8 more of a longer length, and 4 of a mask.
+        let have = to - from;
+        let q = p + from;
+        let b = if have > 1 { peek8(q + 1) } else { 0 };
+        let (long, mask) = (match b & 127 { 126 => 2u64, 127 => 8, _ => 0 }, b & 128 != 0);
+        let n = 2 + long + if mask { 4 } else { 0 };
+        if have < 2 || have < n { return ask_more(s, h, out, p); }
+        let first = peek8(q);
+        let what = first & 15;
+        let mut length = b & 127;
+        if long != 0 { length = 0; let mut i = 0u64; while i < long { length = length << 8 | peek8(q + 2 + i); i += 1; } }
+        // No bits of extensions, the right side masks, the length is the shortest form, and frames for control are short and whole.
+        if first & 0x70 != 0 || length >> 63 != 0 || (long == 2 && length < 126) || (long == 8 && length < 65536) { return broken(s, h, out, BAD_FORMAT); }
+        if mask != has(h, SERVER) && !(has(h, SERVER) && has(h, NO_MASK)) { return broken(s, h, out, BAD_FORMAT); }
+        let key = if mask { peek32(q + n - 4) } else { 0 };
+        if what >= 8 {
+            if first & 128 == 0 || length > 125 || what > 10 { return broken(s, h, out, BAD_FORMAT); }
+            if have < n + length { return ask_more(s, h, out, p); }
+            let data = q + n;
+            if key != 0 { masked(data, data, length, key, 0); poke32(q + n - 4, 0); }
+            if what == 9 {
+                // The pong goes when no frame of the program's is halfway. Until then the ping stays, unless the buffer is needed.
+                if halfway(h) { poke(h + H_FROM, from + n + length); return next_receive(s, h, out); }
+                let client = !has(h, SERVER);
+                let head = if client { 6u64 } else { 2 };
+                let m = scratch(s, 8);
+                if client { if has(h, NO_MASK) { poke32(m, 0); } else { s.random(m, 4); } masked(data, data, length, peek32(m), 0); }
+                put_header(data - head, 0x8A, length, if client { Some(peek32(m)) } else { None });
+                poke(h + H_RECEIVE_ACT, SEND_IT);
+                poke(h + H_RECEIVE_BYTES, n + length);
+                out.buffer(s, 0, at + (data - head - p), head + length)?;
+                return Ok(Some(out.say(s, SEND_IT, PING_PONG, 1, OF_PONG)?));
+            }
+            let count;
+            let kind;
+            if what == 8 {
+                kind = CLOSE;
+                count = 1u64;
+                let status = if length >= 2 { peek8(data) << 8 | peek8(data + 1) } else { 1005 };
+                if length == 1 || status < 1000 || status > 4999 || (length >= 2 && (status == 1004 || status == 1005 || status == 1006 || status == 1015 || (status >= 1016 && status < 3000))) { return broken(s, h, out, BAD_FORMAT); }
+                let n_reason = if length > 2 { length - 2 } else { 0 };
+                let word = if s.narrow() { 4u64 } else { 8 };
+                let place = if n_reason == 0 { 0 } else { at + (data + 2 - p) };
+                poke(h + H_NEED, 0);
+                if n_reason != 0 && !has(h, ANY_BYTES) && !text_goes_on(h, data + 2, n_reason, true) { return broken(s, h, out, BAD_FORMAT); }
+                if peek(o + O_AT) != 0 && n_reason != 0 {
+                    let part = least(n_reason, peek(o + O_LENGTH));
+                    s.give(peek(o + O_AT), data + 2, part)?;
+                    out.buffer(s, 0, peek(o + O_AT), part)?;
+                } else { out.buffer(s, 0, place, n_reason)?; }
+                s.w16(out.buffers + word + 4, status)?;
+                mark(h, CLOSE_CAME, true);
+            } else { kind = PING_PONG; count = 0; }
+            return Ok(Some(received(s, h, out, kind, count, n + length)?));
+        }
+        // A message begins with its type and goes on with 0.
+        let coming = peek(h + H_COMING);
+        if what > 2 || (what == 0) != (coming != 0) { return broken(s, h, out, BAD_FORMAT); }
+        if what != 0 { poke(h + H_COMING, what); poke(h + H_NEED, 0); }
+        poke(h + H_LEFT, length);
+        poke(h + H_MASK, key);
+        poke(h + H_TURN, 0);
+        poke(h + H_FRAME, first);
+        poke(h + H_FROM, from + n);
+        mark(h, IN_FRAME, true);
+    }
+    let (from, left) = (peek(h + H_FROM), peek(h + H_LEFT));
+    let mut part = least(to - from, left);
+    if part == 0 && left != 0 { return ask_more(s, h, out, p); }
+    if peek(o + O_AT) != 0 { part = least(part, peek(o + O_LENGTH)); }
+    let last_of_frame = part == left;
+    let last = last_of_frame && peek(h + H_FRAME) & 128 != 0;
+    // A frame in the middle that has nothing says nothing.
+    if part == 0 && !last { mark(h, IN_FRAME, false); return next_receive(s, h, out); }
+    let data = p + from;
+    if peek(h + H_MASK) != 0 { masked(data, data, part, peek(h + H_MASK), peek(h + H_TURN)); }
+    let text = peek(h + H_COMING) == 1;
+    if text && !has(h, ANY_BYTES) && !text_goes_on(h, data, part, last) { return broken(s, h, out, BAD_FORMAT); }
+    if peek(o + O_AT) != 0 { s.give(peek(o + O_AT), data, part)?; out.buffer(s, 0, peek(o + O_AT), part)?; } else { out.buffer(s, 0, at + from, part)?; }
+    poke(h + H_LEFT, left - part);
+    poke(h + H_TURN, peek(h + H_TURN) + part);
+    if last_of_frame { mark(h, IN_FRAME, false); }
+    if last { poke(h + H_COMING, 0); }
+    Ok(Some(received(s, h, out, if text { TEXT } else { BINARY } | if last { 0 } else { 1 }, 1, part)?))
+}
+/// The program should receive more: into what is free after moving the rest to the front.
+fn ask_more<S: Sys>(s: &S, h: u64, out: &Out, p: u64) -> Result<Option<u64>, Fault> {
+    let (from, to) = (peek(h + H_FROM), peek(h + H_TO));
+    if from != 8 { copy(p + 8, p + from, to - from); poke(h + H_FROM, 8); poke(h + H_TO, 8 + to - from); }
+    let to = peek(h + H_TO);
+    let room = peek(h + H_IN_SIZE) - to;
+    out.buffer(s, 0, peek(h + H_IN) + to, room)?;
+    out.context(s, peek(h + H_RECEIVES))?;
+    poke(h + H_RECEIVE_ACT, RECEIVE_IT);
+    poke(h + H_RECEIVE_BYTES, room);
+    Ok(Some(out.say(s, RECEIVE_IT, 0, 1, OF_RECEIVE)?))
+}
+
+pub fn WebSocketGetAction<S: Sys>(s: &S, h: u64, queue: u64, buffers: u64, count: u64, action: u64, kind: u64, context: u64, own: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(E_HANDLE); };
+    let queue = queue & 0xFFFFFFFF;
+    if queue == 0 || queue > 3 || buffers == 0 || count == 0 || action == 0 || kind == 0 || own == 0 { return Ok(E_INVALIDARG); }
+    let room = s.r32(count)?;
+    if room == 0 { return Ok(E_INVALIDARG); }
+    if !ready(s, h) { return Ok(BAD_OPERATION); }
+    let out = Out { buffers, room, count, action, kind, context, own };
+    if queue & 1 != 0 { if let Some(r) = next_send(s, h, &out)? { return Ok(r); } }
+    if queue & 2 != 0 { if let Some(r) = next_receive(s, h, &out)? { return Ok(r); } }
+    out.say(s, NOTHING, 0, 0, 0)
+}
+
+pub fn WebSocketCompleteAction<S: Sys>(s: &S, h: u64, own: u64, bytes: u64) -> Answer {
+    let Some(h) = get(s, h) else { return Ok(0); };
+    let bytes = bytes & 0xFFFFFFFF;
+    if own == OF_SEND {
+        let act = peek(h + H_SEND_ACT);
+        poke(h + H_SEND_ACT, 0);
+        let o = peek(h + H_SENDS);
+        if o == 0 { return Ok(0); }
+        if act == SENT { drop_first(h, H_SENDS); }
+        // Less than all of it went, so this send is over.
+        else if act == SEND_IT && (bytes != peek(h + H_SEND_BYTES) || peek(o + O_DONE) == peek(o + O_LENGTH)) { poke(o + O_OVER, 1); }
+        return Ok(0);
+    }
+    let act = peek(h + H_RECEIVE_ACT);
+    if (own == OF_PONG) != (act == SEND_IT) || act == 0 || (own != OF_PONG && own != OF_RECEIVE) { return Ok(0); }
+    poke(h + H_RECEIVE_ACT, 0);
+    match act {
+        RECEIVE_IT => { if bytes == 0 { mark(h, CUT, true); } else { poke(h + H_TO, peek(h + H_TO) + least(bytes, peek(h + H_RECEIVE_BYTES))); } }
+        // What the program had a pointer to, or a ping, is done with.
+        _ => { poke(h + H_FROM, peek(h + H_FROM) + peek(h + H_RECEIVE_BYTES)); if act == RECEIVED { drop_first(h, H_RECEIVES); } }
+    }
+    Ok(0)
+}
+
+fn in_registry<S: Sys>(s: &S) -> Option<u64> {
+    let k = crate::k_reg::node(s, 0x80000002, ascii(s, b"SOFTWARE\\Microsoft\\WebSocket"), 0).ok()?;
+    let v = crate::registry::get(k, ascii(s, b"KeepaliveInterval")).ok()?;
+    if peek(v + crate::registry::SIZE) == 4 { Some(peek32(peek(v + crate::registry::DATA))) } else { None }
+}
+/// WebSocketGetGlobalProperty: how often a connection should say that it lives, 30 seconds or what the registry says, 15 at the least, and the
+/// versions of the protocol, which is one.
+pub fn WebSocketGetGlobalProperty<S: Sys>(s: &S, kind: u64, to: u64, size: u64) -> Answer {
+    if to == 0 || size == 0 { return Ok(E_INVALIDARG); }
+    let value = match kind & 0xFFFFFFFF {
+        5 => {
+            let said = in_registry(s).unwrap_or(30000);
+            most(said, 15000)
+        }
+        6 => 13,
+        _ => return Ok(E_INVALIDARG),
+    };
+    if s.r32(size)? < 4 { s.w32(size, 4)?; return Ok(E_MORE); }
+    s.w32(size, 4)?;
+    s.w32(to, value)?;
+    Ok(S_OK)
+}

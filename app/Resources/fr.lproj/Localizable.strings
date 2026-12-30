@@ -36,6 +36,8 @@
 "run.ended" = "{0} s’est terminé avec le code {1}.";
 "run.failed" = "{0} n’a pas pu être lancé.";
 "run.early" = "{0} s’est arrêté juste après son démarrage (code {1}). Un autre moteur aide souvent.";
+"run.refused" = "macOS ne laisse pas Mast utiliser le dossier « {1} », où se trouve {0}. Activez-le pour Mast dans Réglages Système, sous Confidentialité et sécurité, Fichiers et dossiers.";
+"run.allow" = "Ouvrir Réglages Système";
 
 "start.games" = "Trouvez vos jeux";
 "start.games.text" = "Mast cherche les bibliothèques de Steam sur ce Mac et sur ses disques. Si la vôtre n’est pas trouvée, indiquez où elle est.";

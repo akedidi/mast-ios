@@ -347,6 +347,12 @@ typedef struct mbi_host {
     // The window's CAMetalLayer, which Mast makes at the first call, sizes with the window and shows above what the
     // program draws with GDI. It stays until the window goes, and is retained for the caller. NULL if there is no
     // such window.
+    //
+    // A layer has three drawables at most, and one that was taken is held until its frame has been replaced on the display. So
+    // give the GPU a frame's work first, then take the drawable, and commit what draws on it before the next one is taken,
+    // also when frames come in pairs. The GPU's queues wait for each other, so nobody has to wait for the work before that. A
+    // bridge that takes a drawable and only then starts long work gets 96 frames a second at 144 Hz and 40 at 60 Hz, or
+    // fewer, and one that takes two at once after the work gets 30 to 40 at 60 Hz.
     void *(*window_layer)(mbi_hwnd window);
     mbi_status (*layer_configure)(mbi_hwnd window, const mbi_layer_config *config);
     mbi_status (*window_events)(mbi_hwnd window, mbi_window_callback callback, void *context);

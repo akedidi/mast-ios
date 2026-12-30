@@ -99,7 +99,7 @@ static uint32_t thing_more(Thing *a) { return ++a->count; }
 static uint32_t thing_less(Thing *a) { return --a->count; }
 static const void *const thing_table[] = { thing_query, thing_more, thing_less };
 static const mbi_function thing_methods[] = { { "QueryInterface", "ipqQ", 0 }, { "AddRef", "Ip", 0 }, { "Release", "Ip", 0 } };
-static const mbi_interface interfaces[5];
+static const mbi_interface interfaces[7];
 #define thing interfaces[0]
 #define context interfaces[1]
 #define lock interfaces[2]
@@ -125,6 +125,28 @@ static int32_t set_volume(void *self, int32_t to) { (void)self; return to + 1; }
 static const void *const sound_table[] = { thing_query, thing_more, thing_less, set_volume };
 static Thing sound_object = { sound_table, 1 };
 static Thing *TheSound(void) { return &sound_object; }
+
+// A command list of Direct3D 12, whose calls Mast makes in a shorter way as they call nothing of the program's, until the program asked for
+// messages. This one has a message for each draw then, whose function comes without types, as Mast sees a call of such a one only by
+// the switch that the shorter way does without.
+static uint32_t listed;
+static void (*message)(uint32_t);
+static void list_draw(void *self, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { (void)self; listed = listed * 31 + a + 2 * b + 3 * c + 4 * d; if (message) message(listed); }
+static void list_state(void *self, Thing *state) { (void)self; listed = listed * 31 + (uint32_t)(state - things); }
+static void list_ports(void *self, uint32_t count, const float *all) { (void)self; for (uint32_t i = 0; i < count * 6; i++) listed = listed * 31 + (uint32_t)all[i]; }
+static uint32_t Listed(void *self) { (void)self; uint32_t n = listed; listed = 0; return n; }
+static const void *const list_table[] = { thing_query, thing_more, thing_less, list_draw, list_state, list_ports, Listed };
+static Thing list_object = { list_table, 1 };
+static const mbi_function list_methods[] = { { "QueryInterface", "ipqQ", 0 }, { "AddRef", "Ip", 0 }, { "Release", "Ip", 0 }, { "DrawInstanced", "vpIIII", 0 },
+    { "SetPipelineState", "vpO", to_thing }, { "RSSetViewports", "vpIp", 0 }, { "Listed", "Ip", 0 } };
+static const void *const to_list[] = { &interfaces[5] };
+static Thing *TheList(void) { return &list_object; }
+static int32_t RegisterMessageCallback(void *self, void (*f)(uint32_t)) { (void)self; message = f; return 0; }
+static const void *const queue_table[] = { thing_query, thing_more, thing_less, RegisterMessageCallback };
+static Thing queue_object = { queue_table, 1 };
+static const mbi_function queue_methods[] = { { "QueryInterface", "ipqQ", 0 }, { "AddRef", "Ip", 0 }, { "Release", "Ip", 0 }, { "RegisterMessageCallback", "ipp", 0 } };
+static const void *const to_queue[] = { &interfaces[6] };
+static Thing *TheQueue(void) { return &queue_object; }
 
 // Its device, which only says that several threads may use it.
 static uint32_t GetCreationFlags(void *self) { (void)self; return 0; }
@@ -154,15 +176,18 @@ static const mbi_export exports[] = {
     { "TheContext", (void *)TheContext, "OI", to_context, 0 }, { "TheThing", (void *)TheThing, "OI", to_thing, 0 }, { "TheLock", (void *)TheLock, "O", to_lock, 0 },
     { "Refuse", (void *)Refuse, "vO", to_thing, 0 }, { "Between", (void *)Between, "vc", callback, 0 }, { "Nothing", (void *)Nothing, "i", 0, 0 }, { "Arrived", (void *)Arrived, "i", 0, 0 },
     { "Drawn", (void *)Drawn, "I", 0, 0 }, { "Counter", (void *)Counter, "L", 0, 0 }, { "TheSound", (void *)TheSound, "O", to_sound, 0 },
+    { "TheList", (void *)TheList, "O", to_list, 0 }, { "TheQueue", (void *)TheQueue, "O", to_queue, 0 },
 };
 static const mbi_module modules[] = { { "mbicontext.dll", exports, sizeof exports / sizeof *exports, 0 } };
-static const mbi_interface interfaces[5] = {
+static const mbi_interface interfaces[7] = {
     { { 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "ID3D11Buffer", thing_methods, 3 },
     { { 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "ID3D11DeviceContext", methods, sizeof methods / sizeof *methods },
     { { 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "ID3D11Multithread", lock_methods, 4 },
     { { 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "ID3D11Device", device_methods, 4 },
     { { 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "IAudioTest", sound_methods, 4 },
+    { { 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "ID3D12GraphicsCommandList", list_methods, 7 },
+    { { 7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x72 }, "ID3D12InfoQueue1", queue_methods, 4 },
 };
 static mbi_status attach(const mbi_host *host) { (void)host; return MBI_OK; }
-static const mbi_bridge bridge = { MBI_ABI_VERSION, sizeof(mbi_bridge), "context", "1", "AGPL-3.0-only", modules, 1, interfaces, 5, attach, 0 };
+static const mbi_bridge bridge = { MBI_ABI_VERSION, sizeof(mbi_bridge), "context", "1", "AGPL-3.0-only", modules, 1, interfaces, 7, attach, 0 };
 __attribute__((visibility("default"))) const mbi_bridge *mbi_bridge_entry(void) { return &bridge; }

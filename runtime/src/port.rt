@@ -5,11 +5,15 @@
 //! joined to a port posts a packet there when an overlapped operation of it ends, see `k_files`, and threads take
 //! them in the order they came. A port's SIGNAL counts its packets, so a wait for it ends while it has one; the
 //! thread then takes the packet itself, with the runtime's lock still held.
+//!
+//! A wait completion packet posts one packet once an object is signalled. Until then its wait block is in the object's list, as a
+//! waiting thread's is, and the port has a list of its wait completion packets: who waits for the port sleeps no longer than until the
+//! soonest of their timers is due.
 
 use crate::effects::*;
 use crate::k_base::{fail, refuse};
 use crate::nt;
-use crate::object::{self, COUNT, PORT, SIGNAL};
+use crate::object::{self, COUNT, PORT, SIGNAL, WAIT_PACKET};
 use crate::own::{give_back, keep};
 use crate::state::*;
 use crate::status::*;
@@ -20,13 +24,30 @@ const FIRST: u64 = 96;
 const LAST: u64 = 104;
 /// How many handles it has: files and waits hold references too, but once no handle is left nobody may wait for it.
 const OPEN: u64 = 112;
+/// The first of the wait completion packets that wait for an object for it.
+const WAITING: u64 = 120;
 // A packet's fields.
 const NEXT: u64 = 0;
 const KEY: u64 = 8;
 const OVERLAPPED: u64 = 16;
 const STATUS: u64 = 24;
 const INFORMATION: u64 = 32;
-const PACKET: u64 = 40;
+/// The wait completion packet that it is of, or 0.
+const OF: u64 = 40;
+const PACKET: u64 = 48;
+
+// A wait completion packet's fields: its wait block, as `sync` has them, with 0 for the thread, and the place of an event's
+// `times_set`; the object that it waits for and holds a reference to, or 0; the port; the port's next; what it posts, as a packet has
+// it; and that packet, while it is in the port's queue. It is free for use if it has neither object nor packet.
+const W_BLOCK: u64 = 96;
+const W_OBJECT: u64 = 120;
+const W_PORT: u64 = 128;
+const W_NEXT: u64 = 136;
+const W_KEY: u64 = 144;
+const W_OVERLAPPED: u64 = 152;
+const W_STATUS: u64 = 160;
+const W_INFORMATION: u64 = 168;
+const W_POSTED: u64 = 176;
 
 // A file's fields, after those of `file`: its port, which it holds a reference to, its key, and its modes.
 const FILE_PORT: u64 = 192;
@@ -43,7 +64,12 @@ pub fn create<S: Sys>(s: &S) -> Result<u64, u64> { nt::open_handle(s, object::ne
 pub fn post<S: Sys>(s: &S, o: u64, key: u64, overlapped: u64, status: u64, information: u64) {
     // A file of a thread pool's has the pool's record in the place of a port.
     if peek(o + object::TYPE) == object::HELD { crate::pool::io_ended(s, o, overlapped, status, information); return; }
+    post_of(s, o, key, overlapped, status, information, 0);
+}
+fn post_of<S: Sys>(s: &S, o: u64, key: u64, overlapped: u64, status: u64, information: u64, of: u64) {
     let p = keep(PACKET);
+    poke(p + OF, of);
+    if of != 0 { poke(of + W_POSTED, p); }
     poke(p + NEXT, 0);
     poke(p + KEY, key);
     poke(p + OVERLAPPED, overlapped);
@@ -63,6 +89,7 @@ fn take(o: u64) -> Option<(u64, u64, u64, u64)> {
     if peek(o + FIRST) == 0 { poke(o + LAST, 0); }
     poke(o + SIGNAL, peek(o + SIGNAL) - 1);
     let r = (peek(p + KEY), peek(p + OVERLAPPED), peek(p + STATUS), peek(p + INFORMATION));
+    if peek(p + OF) != 0 { poke(peek(p + OF) + W_POSTED, 0); }
     give_back(p);
     Some(r)
 }
@@ -71,6 +98,8 @@ fn take(o: u64) -> Option<(u64, u64, u64, u64)> {
 /// may only be there still because the caller has it: `object::release` comes once it took what it wants.
 fn await_packet<S: Sys>(s: &S, o: u64, limit: u64, alertable: bool) -> Result<u64, Fault> {
     poke(o + COUNT, peek(o + COUNT) + 1);
+    // A port that always has a packet never gets to the wait, which looks after these.
+    if peek(o + WAITING) != 0 { crate::timer::fire(s); refresh(s, o); }
     if peek(o + SIGNAL) != 0 { return Ok(0); }
     let r = sync::wait_packet(s, o, limit, alertable);
     if r.is_err() { object::release(s, o); }
@@ -82,7 +111,10 @@ fn await_packet<S: Sys>(s: &S, o: u64, limit: u64, alertable: bool) -> Result<u6
 pub fn opened(o: u64) { poke(o + OPEN, peek(o + OPEN) + 1); }
 pub fn handle_closed<S: Sys>(s: &S, o: u64) {
     poke(o + OPEN, peek(o + OPEN) - 1);
-    if gone(o) { sync::look_again(s, o); }
+    if gone(o) {
+        while peek(o + WAITING) != 0 { let_go(s, peek(o + WAITING)); }
+        sync::look_again(s, o);
+    }
 }
 pub fn gone(o: u64) -> bool { peek(o + OPEN) == 0 }
 
@@ -113,6 +145,70 @@ pub fn completed<S: Sys>(s: &S, file: u64, overlapped: u64, status: u64, count: 
     let port = peek(file + FILE_PORT);
     if port != 0 && event & 1 == 0 { post(s, port, peek(file + FILE_KEY), overlapped, status, count); }
     object::file_done(s, file);
+}
+
+// Wait completion packets.
+
+/// The port of the wait completion packet with this wait block.
+pub fn port_of(block: u64) -> u64 { peek(block - W_BLOCK + W_PORT) }
+/// The packet waits for its object no longer.
+fn let_go<S: Sys>(s: &S, w: u64) {
+    let o = peek(w + W_OBJECT);
+    if object::listed(o) { sync::enlist_packet(o, w + W_BLOCK, false); }
+    crate::cell::unpin(s, o);
+    let mut at = peek(w + W_PORT) + WAITING;
+    while peek(at) != w { at = peek(at) + W_NEXT; }
+    poke(at, peek(w + W_NEXT));
+    poke(w + W_OBJECT, 0);
+    object::release(s, o);
+}
+/// The object of the packet with this wait block was signalled: the port gets what the packet has, unless another took the signal.
+pub fn signalled<S: Sys>(s: &S, o: u64, block: u64) {
+    if !sync::met(s, o, block) { return; }
+    let w = block - W_BLOCK;
+    let_go(s, w);
+    post_of(s, peek(w + W_PORT), peek(w + W_KEY), peek(w + W_OVERLAPPED), peek(w + W_STATUS), peek(w + W_INFORMATION), w);
+}
+/// When the soonest timer is due that a packet of the port waits for, or FOREVER.
+pub fn due(o: u64) -> u64 {
+    let (mut first, mut w) = (sync::FOREVER, peek(o + WAITING));
+    while w != 0 {
+        let due = crate::timer::due(peek(w + W_OBJECT));
+        if due < first { first = due; }
+        w = peek(w + W_NEXT);
+    }
+    first
+}
+/// Whether a packet of the port waits for what another process may change.
+pub fn any_shared(o: u64) -> bool {
+    let mut w = peek(o + WAITING);
+    while w != 0 { if crate::shared_object::any_shared(w + W_OBJECT, 1) { return true; } w = peek(w + W_NEXT); }
+    false
+}
+/// Looks at what other processes may have changed since. The runtime's lock may be let go meanwhile, and the list be another then, so
+/// it goes by how many are before one.
+pub fn refresh<S: Sys>(s: &S, o: u64) {
+    if !any_shared(o) { return; }
+    let mut before = 0u64;
+    loop {
+        let (mut w, mut i) = (peek(o + WAITING), 0u64);
+        while w != 0 && i < before { w = peek(w + W_NEXT); i += 1; }
+        if w == 0 { return; }
+        let target = peek(w + W_OBJECT);
+        poke(w + COUNT, peek(w + COUNT) + 1);
+        poke(target + COUNT, peek(target + COUNT) + 1);
+        if peek(target + object::TYPE) == object::THREAD_OBJECT { crate::far::refresh(s, target); }
+        if peek(target + object::TYPE) == object::PROCESS_OBJECT { crate::peers::refresh(s, target); }
+        if peek(w + W_OBJECT) == target { signalled(s, target, w + W_BLOCK); }
+        if peek(w + W_OBJECT) != 0 { before += 1; }
+        object::release(s, target);
+        object::release(s, w);
+    }
+}
+/// The last reference to a wait completion packet went. What it posted stays in the port.
+pub fn packet_closed<S: Sys>(s: &S, w: u64) {
+    if peek(w + W_OBJECT) != 0 { let_go(s, w); }
+    if peek(w + W_POSTED) != 0 { poke(peek(w + W_POSTED) + OF, 0); }
 }
 
 // What kernelbase exports.
@@ -236,9 +332,22 @@ pub fn PostQueuedCompletionStatus<S: Sys>(s: &S, h: u64, count: u64, key: u64, o
     }
 }
 
+/// FILE_IO_COMPLETION_NOTIFICATION_INFORMATION's flags, which SetFileCompletionNotificationModes has as well.
+pub fn modes(file: u64) -> u64 { peek(file + FILE_MODES) }
+pub fn set_modes(file: u64, modes: u64) { poke(file + FILE_MODES, modes); }
+/// FILE_COMPLETION_INFORMATION: the port that a file joins, or with `anew` the one that it has from now on instead, 0 for none.
+pub fn set_port<S: Sys>(s: &S, file: u64, port: u64, key: u64, anew: bool) -> Result<(), u64> {
+    let o = if port == 0 && anew { 0 } else { object::get(s, port, PORT)? };
+    if peek(file + FILE_PORT) != 0 && !anew { return Err(INVALID_PARAMETER); }
+    if o != 0 { poke(o + COUNT, peek(o + COUNT) + 1); }
+    file_closed(s, file);
+    poke(file + FILE_PORT, o);
+    poke(file + FILE_KEY, key);
+    Ok(())
+}
 pub fn SetFileCompletionNotificationModes<S: Sys>(s: &S, h: u64, modes: u64) -> Answer {
     match object::get(s, h, object::FILE) {
-        Ok(f) => { poke(f + FILE_MODES, modes & 0xFF); Ok(1) }
+        Ok(f) => { set_modes(f, modes & 0xFF); Ok(1) }
         Err(e) => refuse(s, e),
     }
 }
@@ -284,5 +393,61 @@ pub fn NtRemoveIoCompletionEx<S: Sys>(s: &S, h: u64, entries: u64, most: u64, re
     }
     object::release(s, o);
     s.w32(removed, n)?;
+    Ok(SUCCESS)
+}
+/// NtCreateWaitCompletionPacket. Partial: a name is taken and not kept.
+pub fn NtCreateWaitCompletionPacket<S: Sys>(s: &S, out: u64, _access: u64, attributes: u64) -> Answer {
+    s.span(out, s.word(out), WRITE)?;
+    match nt::open_handle(s, object::new(WAIT_PACKET)) { Ok(h) => { crate::layout::set_handle(s, out, nt::passed_on(s, attributes, h)?)?; Ok(SUCCESS) } Err(e) => Ok(e) }
+}
+/// NtAssociateWaitCompletionPacket: one packet for the port once the object is signalled, at once if it is already. Partial: mutants,
+/// which a wait gives to a thread, ports, and debug objects can't be waited for.
+pub fn NtAssociateWaitCompletionPacket<S: Sys>(s: &S, h: u64, port: u64, target: u64, key: u64, context: u64, status: u64, information: u64, already: u64) -> Answer {
+    if already != 0 { s.span(already, 1, WRITE)?; }
+    let w = match object::get(s, h, WAIT_PACKET) { Ok(w) => w, Err(e) => return Ok(e) };
+    let o = match object::get(s, port, PORT) { Ok(o) => o, Err(e) => return Ok(e) };
+    let target = match object::awaited(s, target) { Ok(t) => t, Err(e) => return Ok(e) };
+    let kind = peek(target + object::TYPE);
+    if kind != object::EVENT && kind != object::SEMAPHORE && kind != object::TIMER && kind != object::THREAD_OBJECT && kind != object::PROCESS_OBJECT && kind != object::FILE {
+        return Ok(OBJECT_TYPE_MISMATCH);
+    }
+    if peek(w + W_OBJECT) != 0 || peek(w + W_POSTED) != 0 { return Ok(INVALID_PARAMETER_1); }
+    poke(target + COUNT, peek(target + COUNT) + 1);
+    crate::cell::pin(s, target);
+    poke(w + W_OBJECT, target);
+    poke(w + W_PORT, o);
+    poke(w + W_KEY, key);
+    poke(w + W_OVERLAPPED, context);
+    poke(w + W_STATUS, status & 0xFFFFFFFF);
+    poke(w + W_INFORMATION, information);
+    poke(w + W_BLOCK + 16, crate::shared_object::times_set(target));
+    poke(w + W_NEXT, peek(o + WAITING));
+    poke(o + WAITING, w);
+    if object::listed(target) { sync::enlist_packet(target, w + W_BLOCK, true); }
+    crate::timer::fire(s);
+    if peek(w + W_OBJECT) != 0 { signalled(s, target, w + W_BLOCK); }
+    let at_once = peek(w + W_OBJECT) == 0;
+    // Who waits for the port already sleeps no longer than until it is due, or looks after it from now on.
+    if !at_once && (crate::timer::due(target) != sync::FOREVER || crate::shared_object::any_shared(w + W_OBJECT, 1)) { sync::look_again(s, o); }
+    if already != 0 { s.w8(already, if at_once { 1 } else { 0 })?; }
+    Ok(SUCCESS)
+}
+/// NtCancelWaitCompletionPacket: PENDING for one that is in the port's queue, unless `remove` takes it out, and CANCELLED for one that
+/// was taken from there or never waited.
+pub fn NtCancelWaitCompletionPacket<S: Sys>(s: &S, h: u64, remove: u64) -> Answer {
+    let w = match object::get(s, h, WAIT_PACKET) { Ok(w) => w, Err(e) => return Ok(e) };
+    crate::timer::fire(s);
+    if peek(w + W_OBJECT) != 0 { let_go(s, w); return Ok(SUCCESS); }
+    let p = peek(w + W_POSTED);
+    if p == 0 { return Ok(CANCELLED); }
+    if remove & 0xFF == 0 { return Ok(PENDING); }
+    let o = peek(w + W_PORT);
+    let (mut at, mut last) = (o + FIRST, 0u64);
+    while peek(at) != p { last = peek(at); at = last + NEXT; }
+    poke(at, peek(p + NEXT));
+    if peek(o + LAST) == p { poke(o + LAST, last); }
+    poke(o + SIGNAL, peek(o + SIGNAL) - 1);
+    poke(w + W_POSTED, 0);
+    give_back(p);
     Ok(SUCCESS)
 }

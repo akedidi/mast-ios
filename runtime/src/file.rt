@@ -40,6 +40,8 @@ pub const FULL: u64 = 136; // a kept Wide
 pub const PATTERN: u64 = 160; // a kept Wide
 pub const DRIVE: u64 = 176;
 
+/// Which of the host's streams 0 to 2 go with it, a bit for each.
+pub const STREAMS: u64 = 304;
 // The bits of STATE.
 pub const IS_FOLDER: u64 = 1;
 pub const DELETE_LATER: u64 = 2;
@@ -54,6 +56,8 @@ pub const OVERLAPPED: u64 = 32;
 pub const IS_LINK: u64 = 128;
 /// SetNamedPipeHandleState asked a pipe of the host's not to wait for something to read.
 pub const NOWAIT: u64 = 64;
+/// Its last handle closed while a thread still works with it, which waits for nothing any more.
+pub const LEFT: u64 = 256;
 
 pub const READ_DATA: u64 = 1;
 pub const WRITE_DATA: u64 = 2;
@@ -354,6 +358,8 @@ fn copy_up<S: Sys>(s: &S, found: Found, given: u64) -> Result<Found, u64> {
         s.set_times(file, found.stat.accessed, found.stat.written);
         s.close(from);
         s.close(file);
+        // Another thread may have done the same meanwhile, and may have written to its copy already: that one stays.
+        if let Ok(theirs) = look(s, root, to) { s.remove(root, part, false); return Ok(theirs); }
         if result.is_ok() { result = s.rename(root, part, root, to); }
         match result { Ok(_) => {}, Err(e) => { s.remove(root, part, false); return Err(from_host(e)); } }
     }
@@ -362,6 +368,7 @@ fn copy_up<S: Sys>(s: &S, found: Found, given: u64) -> Result<Found, u64> {
 
 /// The host writes less than it was given when the volume is full.
 const NO_SPACE: u64 = 28;
+/// Other threads run meanwhile, as with a program's own reads and writes of that size.
 pub fn copy_all<S: Sys>(s: &S, from: u64, to: u64) -> Done {
     let room = 0x40000u64;
     let b = keep(room);
@@ -369,7 +376,7 @@ pub fn copy_all<S: Sys>(s: &S, from: u64, to: u64) -> Done {
     let result = loop {
         match s.read(from, b, room, Some(at)) {
             Ok(0) => break Ok(at),
-            Ok(n) => match s.write(to, b, n, Some(at)) { Ok(m) if m == n => at += n, Ok(_) => break Err(NO_SPACE), Err(e) => break Err(e) },
+            Ok(n) => match s.write_apart(to, b, n, at) { Ok(m) if m == n => at += n, Ok(_) => break Err(NO_SPACE), Err(e) => break Err(e) },
             Err(e) => break Err(e),
         }
     };
@@ -492,8 +499,11 @@ pub fn create<S: Sys>(s: &S, spot: Spot, wanted: u64, attributes: u64, share: u6
 
 /// What happens when the last handle of a file closes.
 pub fn closed<S: Sys>(s: &S, o: u64) {
+    // Who reads the program's output hears of its end when the program closes it. A terminal stays, for what Mast itself says.
+    if peek(o + DEVICE) != CONSOLE_IN && peek(o + DEVICE) != CONSOLE_OUT { for i in 0..3u64 { if peek(o + STREAMS) >> i & 1 != 0 { s.close_stream(i); } } }
     if peek(o + DEVICE) == crate::path::PIPE_DEVICE { crate::named_pipe::closed(s, o); return; }
     if peek(o + DEVICE) == crate::path::SOCKET_DEVICE { crate::winsock::closed(s, o); return; }
+    if peek(o + DEVICE) == crate::path::HTTP_DEVICE { crate::httpapi::closed(s, o); return; }
     if peek(o + DEVICE) == 0 { opens::left(s, o); }
     if peek(o + STATE) & DELETE_LATER != 0 { remove_open(s, o); }
     if peek(o + DEVICE) == 0 && peek(o + STATE) & STANDARD_STREAM == 0 { s.close(peek(o + FD)); }
@@ -810,14 +820,12 @@ pub fn read<S: Sys>(s: &S, o: u64, to: u64, count: u64, offset: Option<u64>) -> 
         CONSOLE_OUT => return Err(INVALID_HANDLE),
         crate::path::PIPE_DEVICE => return crate::named_pipe::read(s, o, to, count),
         crate::path::SOCKET_DEVICE => return crate::winsock::read(s, o, to, count),
+        crate::path::HTTP_DEVICE => return Err(INVALID_DEVICE_REQUEST),
         _ => {}
     }
     if peek(o + STATE) & SEEKS == 0 {
-        if !s.readable(peek(o + FD), 0) {
-            if peek(o + STATE) & NOWAIT != 0 { return Err(PIPE_EMPTY); }
-            if crate::named_pipe::is_stream(s, o) && !crate::named_pipe::await_data(s, peek(o + FD)) { return Err(CANCELLED); }
-        }
-        if count == 0 && crate::named_pipe::is_stream(s, o) { crate::named_pipe::arrives(s, peek(o + FD))?; return Ok(0); }
+        if peek(o + STATE) & NOWAIT != 0 && crate::named_pipe::state_of(s, peek(o + FD)) == 0 { return Err(PIPE_EMPTY); }
+        if crate::named_pipe::is_stream(s, o) { return crate::named_pipe::get(s, o, to, count).map(|(n, _)| n); }
         let n = s.read(peek(o + FD), to, count, None).map_err(from_host)?;
         return if n == 0 && count != 0 { Err(PIPE_BROKEN) } else { Ok(n) };
     }
@@ -853,14 +861,19 @@ pub fn write<S: Sys>(s: &S, o: u64, from: u64, count: u64, offset: Option<u64>) 
         CONSOLE_IN => return Err(INVALID_HANDLE),
         crate::path::PIPE_DEVICE => return crate::named_pipe::write(s, o, from, count),
         crate::path::SOCKET_DEVICE => return crate::winsock::write(s, o, from, count),
+        crate::path::HTTP_DEVICE => return Err(INVALID_DEVICE_REQUEST),
         _ => {}
     }
     // A stream that the process was started with is written where the host has it: at the end each time if it was opened to add to
     // a file, as a shell's `>>` does, also when another process adds to it meanwhile.
     let here = match offset { None => true, Some(x) => x == HERE };
+    if peek(o + STATE) & NOWAIT != 0 { if let Some(r) = crate::named_pipe::write_now(s, o, from, count) { return r; } }
     let hosts = here && access & WRITE_DATA != 0 && peek(o + STATE) & STANDARD_STREAM != 0;
     if hosts || peek(o + STATE) & SEEKS == 0 {
-        let n = s.write(peek(o + FD), from, count, None).map_err(from_host)?;
+        if !hosts && crate::named_pipe::is_pair(s, o) { return crate::named_pipe::put(s, o, from, count, false).map(|_| count); }
+        // Microsoft's page says ERROR_BROKEN_PIPE of a pipe that no one reads any more. Programs are told ERROR_NO_DATA, as of a pipe with
+        // a name: Go's tests expect it.
+        let n = s.write(peek(o + FD), from, count, None).map_err(|e| if e == 32 { PIPE_CLOSING } else { from_host(e) })?;
         return if hosts && n < count { Err(DISK_FULL) } else { Ok(n) };
     }
     let at = match offset { Some(x) => if x == HERE { position(s, o) } else { x }, None => position(s, o) };
@@ -1046,5 +1059,6 @@ pub fn standard<S: Sys>(s: &S, file: u64) -> Answer {
     poke(o + SHARE, 7);
     let seeks = match s.stat_open(file) { Ok(stat) => stat.kind == PLAIN, Err(_) => return Ok(0) };
     poke(o + STATE, STANDARD_STREAM | if seeks { SEEKS } else { 0 });
+    poke(o + STREAMS, 1 << file);
     object::open(s, o)
 }

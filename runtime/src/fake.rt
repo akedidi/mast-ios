@@ -170,16 +170,24 @@ impl Vm for Fake {
     fn commit(&self, _at: u64, _size: u64) -> bool { false }
     fn decommit(&self, _at: u64, _size: u64) {}
     fn touched(&self, _at: u64, size: u64, to: u64) { fill(to, 1, size / 4096); }
-    fn renew(&self, _at: u64, _size: u64) {}
+    fn renew(&self, _at: u64, _size: u64) -> bool { false }
     fn map_file(&self, _at: u64, _size: u64, _file: u64, _offset: u64, _how: u64) -> bool { false }
     fn flush_view(&self, _at: u64, _size: u64) -> bool { false }
     fn forget_code(&self, _at: u64, _size: u64) {}
     fn rights(&self, _at: u64, _size: u64, _value: u64) -> bool { false }
     fn guard(&self, _at: u64, _size: u64, _value: u64) {}
+    fn table_changed(&self, _at: u64, _size: u64) {}
+    fn memory_lock(&self, _at: u64) {}
+    fn memory_unlock(&self, _at: u64) {}
+    fn pause(&self) {}
+    fn count_change(&self, word: u64) { poke(word, peek(word) + 1); }
+    fn seen(&self, word: u64) -> u64 { peek(word) }
+    fn still(&self, word: u64, before: u64) -> bool { peek(word) == before }
     fn make_code(&self, _at: u64, _size: u64) -> bool { false }
     fn ec_start(&self, _maps: u64) -> u64 { 0 }
     fn ec_helper(&self, _which: u64) -> u64 { 0 }
     fn ec_thunk(&self, _at: u64) -> u64 { 0 }
+    fn ec_library(&self, _base: u64) {}
     fn ec_code(&self, _at: u64, _size: u64) -> bool { false }
     fn ec_data(&self, _at: u64, _size: u64) -> bool { false }
     fn show_clocks(&self) {}
@@ -215,6 +223,7 @@ impl Fs for Fake {
         Ok(self.new_file(node, flags & O_APPEND != 0))
     }
     fn close(&self, file: u64) { poke(self.slot(file), 0); }
+    fn close_stream(&self, stream: u64) { self.close(stream); }
     fn read(&self, file: u64, to: u64, size: u64, offset: Option<u64>) -> Done {
         self.turn()?;
         let f = self.slot(file);
@@ -397,6 +406,7 @@ impl Children for Fake {
     fn peek_stream(&self, _file: u64, _to: u64, _size: u64) -> Done { Err(9) }
     fn readable(&self, _file: u64, _units: u64) -> bool { true }
     fn either_readable(&self, _one: u64, _other: u64) {}
+    fn room_for(&self, _file: u64, _size: u64, _other: u64) {}
     fn session(&self) -> Done { Err(2) }
     fn serve(&self, _name: u64, _message: bool) -> Result<(u64, u64), u64> { Err(2) }
     fn unserve(&self, _name: u64, _socket: u64, _lock: u64) {}

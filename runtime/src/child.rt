@@ -741,6 +741,7 @@ pub fn give_handles<S: Sys>(s: &S, p: u64) {
         let given = peek(b + B_STANDARD + 8 * k);
         let none = given == 0 && peek(b + B_START_FLAGS) & STARTF_USESTDHANDLES != 0;
         let h = if none || (given != 0 && object::any(s, given).is_ok()) { given } else { match file::standard(s, k) { Ok(h) => h, Err(_) => 0 } };
+        if let Ok(o) = object::get(s, h, FILE) { poke(o + file::STREAMS, peek(o + file::STREAMS) | 1 << k); }
         poke(p + 0x20 + 8 * k, h);
         s.set_p(STANDARD + 8 * k, h);
     }
@@ -946,7 +947,7 @@ pub fn peek_pipe<S: Sys>(s: &S, o: u64, to: u64, size: u64) -> Result<(u64, u64)
     let got = if n == 0 { match s.peek_stream(fd, b, 1) {
         Ok(0) => return Err(PIPE_BROKEN),
         // The Mac's own pipes, as a shell gives, can't be looked into, but tell that nothing is to come.
-        Err(38) if s.readable(fd, 0) && s.waiting(fd).unwrap_or(0) == 0 => return Err(PIPE_BROKEN),
+        Err(38) if crate::named_pipe::state_of(s, fd) & crate::named_pipe::ENDS != 0 && s.waiting(fd).unwrap_or(0) == 0 => return Err(PIPE_BROKEN),
         _ => 0,
     } }
         else if room != 0 { s.peek_stream(fd, b, least(room, n)).map_err(from_host)? } else { 0 };

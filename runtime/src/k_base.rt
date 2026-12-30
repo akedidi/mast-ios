@@ -249,6 +249,7 @@ pub fn GetExitCodeThread<S: Sys>(s: &S, h: u64, to: u64) -> Answer { match objec
 /// CreateThread. Partial: security attributes are taken and not kept.
 pub fn CreateThread<S: Sys>(s: &S, _security: u64, size: u64, start: u64, parameter: u64, flags: u64, id: u64) -> Answer {
     if start == 0 { return fail(s, ERROR_BAD_PARAMETER); }
+    s.will_want(id, 4)?;
     match threads::create(s, size, flags & 0xFFFFFFFF, start, parameter, threads::PLAIN) {
         Ok((h, number)) => { s.want32(id, number)?; Ok(h) }
         Err(e) => refuse(s, e),
@@ -259,6 +260,7 @@ pub fn CreateRemoteThread<S: Sys>(s: &S, process: u64, security: u64, size: u64,
     match object::get(s, process, object::PROCESS_OBJECT) {
         Ok(o) => if o != peek(s.p(HANDLES)) {
             if start == 0 { return fail(s, ERROR_BAD_PARAMETER); }
+            s.will_want(id, 4)?;
             return match crate::far::create(s, o, size, flags & 0xFFFFFFFF, start, parameter) { Ok((h, number)) => { s.want32(id, number)?; Ok(h) } Err(e) => refuse(s, e) };
         },
         Err(e) => return refuse(s, e),
@@ -445,6 +447,7 @@ pub fn SetProcessAffinityMask<S: Sys>(s: &S, h: u64, mask: u64) -> Answer {
     let o = match object::get(s, h, object::PROCESS_OBJECT) { Ok(o) => o, Err(e) => return refuse(s, e) };
     if mask == 0 || mask & !processors_mask(s) != 0 { return fail(s, ERROR_BAD_PARAMETER); }
     poke(o + object::AFFINITY, mask);
+    s.set_p(BINDS, 1);
     Ok(1)
 }
 pub fn SetThreadAffinityMask<S: Sys>(s: &S, h: u64, mask: u64) -> Answer {
@@ -453,6 +456,7 @@ pub fn SetThreadAffinityMask<S: Sys>(s: &S, h: u64, mask: u64) -> Answer {
     if mask == 0 || mask & !may != 0 { return fail(s, ERROR_BAD_PARAMETER); }
     let before = bound(s, o);
     poke(o + object::AFFINITY, mask);
+    s.set_p(BINDS, 1);
     // What another thread binds is told by GetCurrentProcessorNumber alone.
     if let Ok(own) = object::get(s, object::THIS_THREAD, object::THREAD_OBJECT) { if own == o { s.set_t(crate::state::BOUND, mask); } }
     Ok(before)
@@ -826,8 +830,60 @@ pub fn SizeofResource<S: Sys>(s: &S, _base: u64, resource: u64) -> Answer { if r
 
 // Memory.
 
+// The program's calls for memory of its own process. An x86-64 program's come to `quick` without the runtime's lock. Those of others, and by
+// way of NT's services, have it, and let it go meanwhile. The runtime's own calls go by `vm` itself and keep it.
+
+/// Whether this thread may let the runtime's lock go: a tape has all that happens in one order.
+fn may_go_alone<S: Sys>(s: &S) -> bool { s.t(LOCKS) != 0 && !s.taped() }
+pub fn allocate<S: Sys>(s: &S, at: u64, size: u64, kind: u64, protect: u64, below: u64) -> Result<(u64, u64), u64> {
+    if may_go_alone(s) {
+        s.let_lock_go();
+        let made = vm::allocate_alone(s, at, size, kind, protect, below);
+        s.take_lock();
+        if let Some(r) = made { return Ok(r); }
+    }
+    vm::allocate(s, at, size, kind, protect, below)
+}
+pub fn release<S: Sys>(s: &S, at: u64, size: u64, kind: u64) -> Result<(u64, u64), u64> {
+    if may_go_alone(s) {
+        s.let_lock_go();
+        let made = vm::release_alone(s, at, size, kind);
+        s.take_lock();
+        if let Some(r) = made { return Ok(r); }
+    }
+    vm::release(s, at, size, kind)
+}
+// The numbers in tools/signatures.py.
+const Q_ALLOCATE: u64 = 12;
+const Q_FREE: u64 = 13;
+const Q_PROTECT: u64 = 14;
+const Q_QUERY: u64 = 15;
+/// What no call of these has for a result.
+const NOT_DONE: u64 = 2;
+/// VirtualAlloc, VirtualFree, VirtualProtect and VirtualQuery of a 64-bit program without the runtime's lock, as `heap::quick` has the heap's
+/// functions: the result, or NOT_DONE if the lock is needed or it fails. Then nothing has changed, and it is called again with the lock.
+pub fn quick<S: Sys>(s: &S, which: u64) -> u64 {
+    let (a, b, c, d) = (s.t(R10), s.t(RDX), s.t(R8), s.t(R9));
+    if which == Q_ALLOCATE { return match vm::allocate_alone(s, a, b, c & 0xFFFFFFFF, d & 0xFFFFFFFF, 0) { Some((at, _)) => at, None => NOT_DONE }; }
+    if which == Q_FREE {
+        let kind = c & 0xFFFFFFFF;
+        if kind == vm::MEM_RELEASE && b != 0 { return NOT_DONE; }
+        return if vm::release_alone(s, a, b, kind).is_some() { 1 } else { NOT_DONE };
+    }
+    if which == Q_PROTECT {
+        if !vm::plain(s.t(PAGES), d, 4) { return NOT_DONE; }
+        return match vm::protect_alone(s, a, b, c & 0xFFFFFFFF) { Some((_, _, was)) => { poke32(d, was); 1 } None => NOT_DONE };
+    }
+    if which != Q_QUERY || c < 48 || !vm::plain(s.t(PAGES), b, 48) { return NOT_DONE; }
+    let Some((base, region, first, length, state, protect, kind)) = vm::query(s, a) else { return NOT_DONE; };
+    // It may be a bridge's, see `bridge::query`.
+    if state == vm::MEM_RESERVE && s.p(BRIDGED) != 0 { return NOT_DONE; }
+    nt::put_information(b, base, region, first, length, state, protect, kind);
+    48
+}
+
 pub fn VirtualAlloc<S: Sys>(s: &S, at: u64, size: u64, kind: u64, protect: u64) -> Answer {
-    match vm::allocate(s, at, size, kind, protect, 0) {
+    match allocate(s, at, size, kind, protect, 0) {
         Ok((at, _)) => Ok(at),
         Err(e) => refuse(s, e),
     }
@@ -841,7 +897,7 @@ pub fn VirtualAllocEx<S: Sys>(s: &S, h: u64, at: u64, size: u64, kind: u64, prot
 }
 pub fn VirtualFree<S: Sys>(s: &S, at: u64, size: u64, kind: u64) -> Answer {
     if kind == vm::MEM_RELEASE && size != 0 { return fail(s, ERROR_BAD_PARAMETER); }
-    match vm::release(s, at, size, kind) { Ok(_) => Ok(1), Err(e) => refuse(s, e) }
+    match release(s, at, size, kind) { Ok(_) => Ok(1), Err(e) => refuse(s, e) }
 }
 pub fn VirtualFreeEx<S: Sys>(s: &S, h: u64, at: u64, size: u64, kind: u64) -> Answer {
     match crate::door::process(s, h) {
@@ -1154,16 +1210,23 @@ pub fn TlsSetValue<S: Sys>(s: &S, i: u64, value: u64) -> Answer { if i >= TLS_CO
 // fibers share their thread's values.
 const FLS_COUNT: u64 = 4080;
 fn fls<S: Sys>(s: &S) -> u64 { if s.p(FLS_TABLE) == 0 { s.set_p(FLS_TABLE, crate::own::keep(24 * FLS_COUNT)); } s.p(FLS_TABLE) }
-fn fls_values_of(t: u64) -> u64 { if peek(t + FLS_VALUES) == 0 { poke(t + FLS_VALUES, crate::own::keep(8 * FLS_COUNT)); } peek(t + FLS_VALUES) }
-fn fls_value<S: Sys>(s: &S, i: u64) -> u64 { fls_values_of(s.thread()) + 8 * i }
+/// The calling thread's values, or its fiber's. They are in the program's memory: it reads them by itself, see `reads`.
+fn fls_value<S: Sys>(s: &S, i: u64) -> Option<u64> {
+    if s.t(FLS_VALUES) == 0 { set_fls(s, process::guest_keep(s, 8 * FLS_COUNT)); }
+    if s.t(FLS_VALUES) == 0 { None } else { Some(s.t(FLS_VALUES) + 8 * i) }
+}
+/// The thread has another fiber's values from now on, or none.
+pub fn set_fls<S: Sys>(s: &S, values: u64) { s.set_t(FLS_VALUES, values); crate::reads::values_at(s, s.thread(), values); }
+pub fn give_fls<S: Sys>(s: &S, values: u64) { if values != 0 { heap::free(s, s.p(HEAP), values); } }
 /// At a thread's end: the callbacks of its values that aren't null.
 pub fn fls_end<S: Sys>(s: &S) -> Result<(), Fault> {
     if s.t(FLS_VALUES) == 0 { return Ok(()); }
     let t = fls(s);
     let mut i = 1u64;
     while i < FLS_COUNT {
-        let (value, callback) = (peek(fls_value(s, i)), peek(t + 24 * i + 8));
-        if peek(t + 24 * i) != 0 && value != 0 && callback != 0 { poke(fls_value(s, i), 0); s.call(callback, &[value])?; }
+        let Some(at) = fls_value(s, i) else { return Ok(()); };
+        let (value, callback) = (peek(at), peek(t + 24 * i + 8));
+        if peek(t + 24 * i) != 0 && value != 0 && callback != 0 { poke(at, 0); s.call(callback, &[value])?; }
         i += 1;
     }
     Ok(())
@@ -1179,7 +1242,7 @@ pub fn FlsAlloc<S: Sys>(s: &S, callback: u64) -> Answer {
             poke(e + 8, callback);
             let mut th = s.p(THREADS);
             while th != 0 { if peek(th + FLS_VALUES) != 0 { poke(peek(th + FLS_VALUES) + 8 * i, 0); } th = peek(th + NEXT_THREAD); }
-            if s.p(THREADS) == 0 { poke(fls_value(s, i), 0); }
+            if s.p(THREADS) == 0 { if let Some(at) = fls_value(s, i) { poke(at, 0); } }
             return Ok(i);
         }
         i += 1;
@@ -1206,8 +1269,8 @@ pub fn FlsFree<S: Sys>(s: &S, i: u64) -> Answer {
     }
     Ok(1)
 }
-pub fn FlsGetValue<S: Sys>(s: &S, i: u64) -> Answer { if i == 0 || i >= FLS_COUNT { return fail(s, ERROR_BAD_PARAMETER); } set_last_error(s, 0); Ok(peek(fls_value(s, i))) }
-pub fn FlsSetValue<S: Sys>(s: &S, i: u64, value: u64) -> Answer { if i == 0 || i >= FLS_COUNT || peek(fls(s) + 24 * i) == 0 { return fail(s, ERROR_BAD_PARAMETER); } poke(fls_value(s, i), value); Ok(1) }
+pub fn FlsGetValue<S: Sys>(s: &S, i: u64) -> Answer { if i == 0 || i >= FLS_COUNT { return fail(s, ERROR_BAD_PARAMETER); } set_last_error(s, 0); Ok(match fls_value(s, i) { Some(at) => peek(at), None => 0 }) }
+pub fn FlsSetValue<S: Sys>(s: &S, i: u64, value: u64) -> Answer { if i == 0 || i >= FLS_COUNT || peek(fls(s) + 24 * i) == 0 { return fail(s, ERROR_BAD_PARAMETER); } match fls_value(s, i) { Some(at) => { poke(at, if s.narrow() { value & 0xFFFFFFFF } else { value }); Ok(1) } None => fail(s, ERROR_NOT_ENOUGH_MEMORY) } }
 
 // File mappings. A section is a file, or memory, and a size. Each view of it is a region of its own whose pages are
 // the file's through the Mac's mmap: shared with the file when the view may write, and the process's own copy when

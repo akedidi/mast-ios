@@ -879,6 +879,566 @@ QUICK \name
 9:
 .endr
 
+// What a program reads all the time, from where the runtime keeps it for this, see `runtime/src/reads.rt`, which has the places: in the
+// PEB from 0xF18 on, in the TEB from 0x1880 on. These are reached by the TEB's own address: under Rosetta gs has only the TEB's first words,
+// and behind them the Mac's own thread.
+.irp name, FlsGetValue, FlsGetValue2
+QUICK \name
+    lea eax, [rcx - 1]
+    cmp eax, 4079
+    jae 9f
+    mov rdx, gs:[0x30]
+    mov rdx, [rdx + 0x1880]
+    test rdx, rdx
+    jz 9f
+    .ifc \name, FlsGetValue
+    mov dword ptr gs:[0x68], 0
+    .endif
+    mov eax, ecx
+    mov rax, [rdx + rax * 8]
+    ret
+9:
+.endr
+// A value that isn't null says that the index is somebody's: whoever gives it back sets it to null.
+QUICK FlsSetValue
+    lea eax, [rcx - 1]
+    cmp eax, 4079
+    jae 9f
+    mov r8, gs:[0x30]
+    mov r8, [r8 + 0x1880]
+    test r8, r8
+    jz 9f
+    mov eax, ecx
+    cmp qword ptr [r8 + rax * 8], 0
+    je 9f
+    mov [r8 + rax * 8], rdx
+    mov eax, 1
+    ret
+9:
+QUICK _errno
+    mov rax, gs:[0x30]
+    mov rax, [rax + 0x1890]
+    test rax, rax
+    jz 9f
+    ret
+9:
+QUICK IsDebuggerPresent
+    mov rax, gs:[0x60]
+    cmp byte ptr [rax + 2], 0
+    setne al
+    movzx eax, al
+    ret
+QUICK GetACP
+    mov eax, 1252
+    ret
+QUICK GetOEMCP
+    mov eax, 437
+    ret
+// The program itself, for no name.
+.irp name, GetModuleHandleW, GetModuleHandleA
+QUICK \name
+    test rcx, rcx
+    jnz 9f
+    mov rax, gs:[0x60]
+    mov rax, [rax + 0x10]
+    test rax, rax
+    jz 9f
+    ret
+9:
+.endr
+QUICK GetActiveProcessorCount
+    movzx edx, cx
+    test edx, edx
+    jz 1f
+    cmp edx, 0xFFFF
+    jne 9f
+1:  mov rax, gs:[0x60]
+    mov eax, [rax + 0xB8]
+    ret
+9:
+QUICK IsProcessorFeaturePresent
+    cmp ecx, 64
+    jae 9f
+    mov rax, gs:[0x60]
+    mov rax, [rax + 0xF48]
+    test rax, rax
+    jz 9f
+    shr rax, cl
+    and eax, 1
+    ret
+9:
+QUICK RtlEncodePointer
+    mov r8, gs:[0x60]
+    mov r8, [r8 + 0xF40]
+    test r8, r8
+    jz 9f
+    mov rax, rcx
+    mov ecx, r8d
+    xor rax, rcx
+    ror rax, cl
+    ret
+9:
+QUICK RtlDecodePointer
+    mov r8, gs:[0x60]
+    mov r8, [r8 + 0xF40]
+    test r8, r8
+    jz 9f
+    mov rax, rcx
+    mov ecx, r8d
+    rol rax, cl
+    xor rax, rcx
+    ret
+9:
+// The counter's time and what the clock is ahead of it, which holds for a millisecond. The number before them is odd while the runtime
+// changes them, and another one afterwards. So one time may be before the last that was given: that one stands behind them.
+.irp name, GetSystemTimeAsFileTime, GetSystemTimePreciseAsFileTime
+QUICK \name
+    mov r9, gs:[0x60]
+    mov r8, [r9 + 0xF20]
+    test r8b, 1
+    jnz 9f
+    mov r10, [r9 + 0xF28]
+    mov r11, [r9 + 0xF30]
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mul qword ptr [r9 + 0xF00]
+    cmp rdx, [r9 + 0xF38]
+    jae 9f
+    cmp [r9 + 0xF20], r8
+    jne 9f
+    add rdx, r10
+    cmp rdx, r11
+    cmovb rdx, r11
+    mov [rcx], rdx
+    ret
+9:
+.endr
+// The value is another already. Like the other waits it keeps the program's reads behind its writes.
+.irp name, WaitOnAddress, RtlWaitOnAddress
+QUICK \name
+    mfence
+    cmp r8, 4
+    jne 1f
+    mov eax, [rcx]
+    cmp eax, [rdx]
+    jmp 4f
+1:  cmp r8, 8
+    jne 2f
+    mov rax, [rcx]
+    cmp rax, [rdx]
+    jmp 4f
+2:  cmp r8, 1
+    jne 3f
+    mov al, [rcx]
+    cmp al, [rdx]
+    jmp 4f
+3:  cmp r8, 2
+    jne 9f
+    mov ax, [rcx]
+    cmp ax, [rdx]
+4:  je 9f
+    .ifc \name, WaitOnAddress
+    mov eax, 1
+    .else
+    xor eax, eax
+    .endif
+    ret
+9:
+.endr
+
+// GetEnvironmentVariable: rcx the name, rdx where to, r8d how much room is there. The block has texts `NAME=value`, each with a zero, and
+// one more. The thread says in its TEB which block it reads, and looks again whether that is still the process's: from then on the block
+// stays, whatever other threads do, see `reads::new_block`. What isn't plain is the runtime's: a letter past ASCII in a name, a `=`.
+//
+// r9: the entry, r11: the name, r10d: its first letter; r8, edx: the 32 bytes that were looked at last and a bit for each zero in
+// them that is still ahead. rdx and r8 wait in the caller's room for arguments.
+.macro ZEROS
+    movdqa xmm1, [r8]
+    movdqa xmm2, [r8 + 16]
+    pcmpeqw xmm1, xmm0
+    pcmpeqw xmm2, xmm0
+    packsswb xmm1, xmm2
+    pmovmskb edx, xmm1
+.endm
+.macro NEXT_ZERO
+1:  test edx, edx
+    jnz 2f
+    add r8, 32
+    ZEROS
+    jmp 1b
+2:  bsf eax, edx
+.endm
+.macro VARIABLE size, unit
+    cmp rcx, 0x10000
+    jb 9f
+    mov r11, gs:[0x60]
+    cmp qword ptr [r11 + 0xF18], 0
+    je 9f
+    movzx r10d, \size ptr [rcx]
+    lea eax, [r10 - 1]
+    cmp eax, 127
+    jae 9f
+    cmp r10d, 61
+    je 9f
+    mov [rsp + 16], rdx
+    mov [rsp + 24], r8
+    mov rdx, [r11 + 0x20]
+    mov r11, rcx
+    or r10d, 32
+    mov r8, gs:[0x30]
+3:  mov r9, [rdx + 0x80]
+    mov rax, r9
+    xchg [r8 + 0x1888], rax
+    cmp [rdx + 0x80], r9
+    jne 3b
+    test r9, r9
+    jz 8f
+    test r9b, 1
+    jnz 8f
+    pxor xmm0, xmm0
+    mov r8, r9
+    and r8, -32
+    ZEROS
+    mov ecx, r9d
+    and ecx, 31
+    shr ecx, 1
+    shr edx, cl
+    shl edx, cl
+4:  movzx eax, word ptr [r9]
+    test eax, eax
+    jz 7f
+    cmp eax, 127
+    ja 8f
+    or eax, 32
+    cmp eax, r10d
+    je 6f
+5:  NEXT_ZERO
+    lea r9, [r8 + rax * 2 + 2]
+    lea eax, [rdx - 1]
+    and edx, eax
+    jmp 4b
+
+    // The first letters are alike.
+6:  xor ecx, ecx
+1:  movzx eax, \size ptr [r11 + rcx * \unit]
+    movzx r10d, word ptr [r9 + rcx * 2]
+    test eax, eax
+    jz 3f
+    cmp eax, 61
+    je 8f
+    cmp eax, 127
+    ja 8f
+    cmp eax, r10d
+    jne 2f
+    inc rcx
+    jmp 1b
+2:  cmp r10d, 127
+    ja 8f
+    xor eax, r10d
+    cmp eax, 32
+    jne 4f
+    or r10d, 32
+    sub r10d, 97
+    cmp r10d, 26
+    jae 4f
+    inc rcx
+    jmp 1b
+3:  cmp r10d, 61
+    je 3f
+    test r10d, r10d
+    jz 8f
+4:  movzx r10d, \size ptr [r11]
+    or r10d, 32
+    jmp 5b
+    // rcx: how long the value is. The zero may be gone from where it was, if the program writes there itself.
+3:  lea r9, [r9 + rcx * 2 + 2]
+    NEXT_ZERO
+    lea rcx, [r8 + rax * 2]
+    sub rcx, r9
+    jb 8f
+    shr rcx, 1
+    mov r8d, [rsp + 24]
+    mov r10, [rsp + 16]
+.endm
+.macro VARIABLE_END
+7:  mov dword ptr gs:[0x68], 203
+    mov rcx, gs:[0x30]
+    xor eax, eax
+    mov [rcx + 0x1888], rax
+    ret
+8:  mov rcx, gs:[0x30]
+    mov qword ptr [rcx + 0x1888], 0
+    mov rcx, r11
+    mov rdx, [rsp + 16]
+    mov r8, [rsp + 24]
+9:
+.endm
+QUICK GetEnvironmentVariableW
+    VARIABLE word, 2
+    test r10, r10
+    jz 5f
+    cmp r8, rcx
+    jbe 5f
+    xor edx, edx
+1:  lea rax, [rdx + 8]
+    cmp rax, rcx
+    ja 2f
+    movdqu xmm1, [r9 + rdx * 2]
+    movdqu [r10 + rdx * 2], xmm1
+    mov rdx, rax
+    jmp 1b
+2:  cmp rdx, rcx
+    je 3f
+    movzx eax, word ptr [r9 + rdx * 2]
+    mov [r10 + rdx * 2], ax
+    inc rdx
+    jmp 2b
+3:  mov word ptr [r10 + rcx * 2], 0
+    mov eax, ecx
+    jmp 6f
+5:  lea eax, [rcx + 1]
+6:  xor ecx, ecx
+    mov rdx, gs:[0x30]
+    mov gs:[0x68], ecx
+    mov [rdx + 0x1888], rcx
+    ret
+    VARIABLE_END
+QUICK GetEnvironmentVariableA
+    VARIABLE byte, 1
+    pcmpeqw xmm3, xmm3
+    psllw xmm3, 7
+    test r10, r10
+    jz 5f
+    cmp r8, rcx
+    jbe 5f
+    // What was written is written again if the runtime has to do it.
+    xor edx, edx
+1:  lea r8, [rdx + 8]
+    cmp r8, rcx
+    ja 2f
+    movdqu xmm1, [r9 + rdx * 2]
+    movdqa xmm2, xmm1
+    pand xmm2, xmm3
+    pcmpeqw xmm2, xmm0
+    pmovmskb eax, xmm2
+    cmp eax, 0xFFFF
+    jne 8f
+    packuswb xmm1, xmm1
+    movq qword ptr [r10 + rdx], xmm1
+    mov rdx, r8
+    jmp 1b
+2:  cmp rdx, rcx
+    je 3f
+    movzx eax, word ptr [r9 + rdx * 2]
+    cmp eax, 127
+    ja 8f
+    mov [r10 + rdx], al
+    inc rdx
+    jmp 2b
+3:  mov byte ptr [r10 + rcx], 0
+    mov eax, ecx
+    jmp 6f
+    // How long it is as bytes, which is only known of ASCII.
+5:  xor edx, edx
+1:  cmp rdx, rcx
+    je 4f
+    cmp word ptr [r9 + rdx * 2], 127
+    ja 8f
+    inc rdx
+    jmp 1b
+4:  lea eax, [rcx + 1]
+6:  xor ecx, ecx
+    mov rdx, gs:[0x30]
+    mov gs:[0x68], ecx
+    mov [rdx + 0x1888], rcx
+    ret
+    VARIABLE_END
+
+// ASCII in the pages that have it as it is. What else there is in the text sends the call to the runtime, which begins again: so the two
+// texts may not lie over each other. r8 the text, r9d its length or -1, r10 where to, r11d the room. rcx is kept in xmm4.
+.macro PAGES
+    test edx, edx
+    jnz 9f
+    test ecx, ecx
+    jz 1f
+    cmp ecx, 65001
+    je 1f
+    cmp ecx, 1252
+    jne 9f
+1:  test r8, r8
+    jz 9f
+    mov r10, [rsp + 0x28]
+    mov r11d, [rsp + 0x30]
+    test r11d, r11d
+    js 9f
+    movq xmm4, rcx
+    pxor xmm0, xmm0
+.endm
+.macro PAGES_END
+8:  movq rcx, xmm4
+    xor edx, edx
+9:
+.endm
+// eax = how many bytes or units there are, with the zero.
+.macro COUNTED equal, unit
+    mov eax, r9d
+    test eax, eax
+    jg 4f
+    cmp eax, -1
+    jne 8f
+    mov rax, r8
+    and rax, -16
+    movdqa xmm1, [rax]
+    \equal xmm1, xmm0
+    pmovmskb edx, xmm1
+    mov ecx, r8d
+    and ecx, 15
+    shr edx, cl
+    shl edx, cl
+    test edx, edx
+    jnz 3f
+2:  add rax, 16
+    movdqa xmm1, [rax]
+    \equal xmm1, xmm0
+    pmovmskb edx, xmm1
+    test edx, edx
+    jz 2b
+3:  bsf edx, edx
+    add rax, rdx
+    sub rax, r8
+    .if \unit == 2
+    shr rax, 1
+    .endif
+    inc rax
+    // Longer than any text may be.
+    test eax, 0x80000000
+    jnz 8f
+4:
+.endm
+QUICK MultiByteToWideChar
+    PAGES
+    COUNTED pcmpeqb, 1
+    test r11d, r11d
+    jz 5f
+    cmp r11d, eax
+    jb 8f
+    mov rcx, r10
+    sub rcx, r8
+    cmp rcx, rax
+    jb 8f
+    neg rcx
+    lea rdx, [rax + rax]
+    cmp rcx, rdx
+    jb 8f
+    xor ecx, ecx
+1:  lea r11, [rcx + 16]
+    cmp r11, rax
+    ja 2f
+    movdqu xmm1, [r8 + rcx]
+    pmovmskb edx, xmm1
+    test edx, edx
+    jnz 8f
+    movdqa xmm2, xmm1
+    punpcklbw xmm1, xmm0
+    punpckhbw xmm2, xmm0
+    movdqu [r10 + rcx * 2], xmm1
+    movdqu [r10 + rcx * 2 + 16], xmm2
+    mov rcx, r11
+    jmp 1b
+2:  cmp rcx, rax
+    je 3f
+    movzx edx, byte ptr [r8 + rcx]
+    cmp edx, 127
+    ja 8f
+    mov [r10 + rcx * 2], dx
+    inc rcx
+    jmp 2b
+3:  ret
+    // Only how many.
+5:  xor ecx, ecx
+1:  lea r11, [rcx + 16]
+    cmp r11, rax
+    ja 2f
+    movdqu xmm1, [r8 + rcx]
+    pmovmskb edx, xmm1
+    test edx, edx
+    jnz 8f
+    mov rcx, r11
+    jmp 1b
+2:  cmp rcx, rax
+    je 3b
+    cmp byte ptr [r8 + rcx], 127
+    ja 8f
+    inc rcx
+    jmp 2b
+    PAGES_END
+QUICK WideCharToMultiByte
+    mov rax, [rsp + 0x38]
+    or rax, [rsp + 0x40]
+    jnz 9f
+    test r8b, 1
+    jnz 9f
+    PAGES
+    COUNTED pcmpeqw, 2
+    pcmpeqw xmm3, xmm3
+    psllw xmm3, 7
+    test r11d, r11d
+    jz 5f
+    cmp r11d, eax
+    jb 8f
+    mov rcx, r10
+    sub rcx, r8
+    lea rdx, [rax + rax]
+    cmp rcx, rdx
+    jb 8f
+    neg rcx
+    cmp rcx, rax
+    jb 8f
+    xor ecx, ecx
+1:  lea r11, [rcx + 8]
+    cmp r11, rax
+    ja 2f
+    movdqu xmm1, [r8 + rcx * 2]
+    movdqa xmm2, xmm1
+    pand xmm2, xmm3
+    pcmpeqw xmm2, xmm0
+    pmovmskb edx, xmm2
+    cmp edx, 0xFFFF
+    jne 8f
+    packuswb xmm1, xmm1
+    movq qword ptr [r10 + rcx], xmm1
+    mov rcx, r11
+    jmp 1b
+2:  cmp rcx, rax
+    je 3f
+    movzx edx, word ptr [r8 + rcx * 2]
+    cmp edx, 127
+    ja 8f
+    mov [r10 + rcx], dl
+    inc rcx
+    jmp 2b
+3:  ret
+5:  xor ecx, ecx
+1:  lea r11, [rcx + 8]
+    cmp r11, rax
+    ja 2f
+    movdqu xmm2, [r8 + rcx * 2]
+    pand xmm2, xmm3
+    pcmpeqw xmm2, xmm0
+    pmovmskb edx, xmm2
+    cmp edx, 0xFFFF
+    jne 8f
+    mov rcx, r11
+    jmp 1b
+2:  cmp rcx, rax
+    je 3b
+    cmp word ptr [r8 + rcx * 2], 127
+    ja 8f
+    inc rcx
+    jmp 2b
+    PAGES_END
+
 // Text, memory and numbers, as runtime/src/crt_text.rt and crt_math.rt have them. What these read is read by the program, so
 // a pointer to nothing is the program's own fault here too. The 16 bytes that a look at text takes are never in two pages.
 QUICK strlen
@@ -1185,6 +1745,10 @@ QUICK \name
     lea r9, [rcx + r8 - 16]
     cmp r8, 96
     jb 3f
+    // A count that no memory has would wrap around. The runtime refuses it.
+    mov r10, r8
+    shr r10, 47
+    jnz 8f
     lea r10, [rcx + r8 - 80]
 6:  movdqu [rcx], xmm0
     movdqu [rcx + 16], xmm0
@@ -1199,6 +1763,7 @@ QUICK \name
     jb 3b
     movdqu [r9], xmm0
     ret
+8:
 .endm
 QUICK memset
     FILL
@@ -1207,10 +1772,14 @@ QUICK RtlFillMemory
     mov edx, r8d
     mov r8, r9
     FILL
+    mov r9, rdx
+    mov rdx, r8
+    mov r8, r9
 QUICK RtlZeroMemory
     mov r8, rdx
     xor edx, edx
     FILL
+    mov rdx, r8
 .irp name, strchr, wcschr
 QUICK \name
     .ifc \name, strchr

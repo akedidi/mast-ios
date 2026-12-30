@@ -81,7 +81,7 @@ fn extension(w: Wide) -> Wide {
 
 // The command line.
 
-/// CommandLineToArgvW: the arguments, by the rules that programs' own startup code uses, in one block of
+/// CommandLineToArgvW: the arguments, in one block of
 /// LocalAlloc's that LocalFree frees: the pointers, a null, then the texts.
 pub fn CommandLineToArgvW<S: Sys>(s: &S, line: u64, count: u64) -> Answer {
     if count == 0 { return crate::k_base::fail(s, 87); }
@@ -97,7 +97,7 @@ pub fn CommandLineToArgvW<S: Sys>(s: &S, line: u64, count: u64) -> Answer {
         b.u64(p);
         b.u64(got);
         (b.at, 1u64)
-    } else { crate::crt::split(s, w) };
+    } else { crate::crt::split(s, w, true) };
     let word = if s.narrow() { 4 } else { 8 };
     let mut size = word * (n + 1);
     let mut i = 0u64;

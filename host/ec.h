@@ -37,6 +37,20 @@
 // thread goes on with one. And where it is to go on after such a one, which runs somewhere else.
 #define E_ONE 0x11D8
 #define E_BACK 0x11E0
+// Where a function of ec-quick.h, or a helper, returns to in truth, while the thread is to stop once it does.
+#define E_LATER 0x11F0
+
+// The table of exports with ARM64 versions has 1 << this many places of 32 bytes, and some more behind them.
+#define EC_QUICK_BITS 13
+
+// What mast_ec_crosses and mast_ec_next give when the program's code goes on behind a thunk's call. No stop has this number.
+#define EC_CROSSED 0x100
+
+// The marks of real numbers' arithmetic, as FPSR has them, that FPSR is known to have still from when the thread left such code, or
+// EC_UNSURE once other code may have run.
+#define E_HAS 0x11E8
+#define EC_UNSURE (-1)
+#define EC_MARKS 0x9F
 
 // The x87 registers, which carry the registers that x86-64 hasn't got.
 #define X87_AT(n) (0x220 + 16 * (n))

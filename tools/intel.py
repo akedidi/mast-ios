@@ -20,8 +20,9 @@ CHANGES = [
     ('runtime/src/vm.rt', 'const LIBRARIES_END: u64 = 0x7FF7DE000000;', 'const LIBRARIES_END: u64 = 0x7FF6E0000000;'),
     # Memory has the protection that the program gave it.
     ('runtime/src/vm.rt', 'if !s.arm() && !s.mixed() || may & WRITE != 0 { poke(at, value); return; }', 'if may & WRITE != 0 { poke(at, value); return; }'),
-    ('runtime/src/mac.rt', '        // Translated code looks at a table of its own first.\n        if !self.arm() { host::x86_plain(self.thread, at, size); }\n        // The Mac\'s own rights are for code that nothing translates.\n        if !self.arm() && !self.mixed() { return; }\n        // PROT_READ and PROT_WRITE. What may run is made to when it does.\n', '        // PROT_READ, PROT_WRITE and PROT_EXEC.\n'),
+    ('runtime/src/mac.rt', '        self.table_changed(at, size);\n        // The Mac\'s own rights are for code that nothing translates.\n        if !self.arm() && !self.mixed() { return; }\n        // PROT_READ and PROT_WRITE. What may run is made to when it does.\n', '        // PROT_READ, PROT_WRITE and PROT_EXEC.\n'),
     ('runtime/src/mac.rt', 'else if value & WRITE != 0 { READ_WRITE } else { 1 };', 'else { 1 | if value & WRITE != 0 { 2 } else { 0 } | if value & vm::EXECUTE != 0 { 4 } else { 0 } };'),
+    ('runtime/src/vm.rt', 'fn by_table<S: Place>(s: &S) -> bool { !s.arm() && !s.mixed() }', 'fn by_table<S: Place>(_s: &S) -> bool { false }'),
     # A bridge writes its stubs without asking.
     ('runtime/src/bridge.rt', 'if s.arm() || s.mixed() { 0x40 } else { 0x20 }', '0x40'),
     # The shared page is read as it is, and the runtime has a view of its own.
@@ -90,11 +91,13 @@ pub fn put32<S: Vm>(s: &S, at: u64, value: u64) {
     ('host/bundles.m', '@"LSMinimumSystemVersion": @"27.0"', '@"LSMinimumSystemVersion": @"15.0"'),
     # The array of a thread's blocks is also in the Mac's slots, if the thread runs with those.
     ('runtime/src/module.rt', 'else { poke(peek(t + TEB) + 0x58, at); } }', 'else { crate::host::mast_intel_array(t, at); } }'),
-    ('runtime/src/host.rt', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_array(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_slot(a: u64, b: u64, c: u64) -> u64 { 0 }'),
-    ('runtime/imports', 'mast_arm_apart runtime::host::mast_arm_apart ii>i', 'mast_arm_apart runtime::host::mast_arm_apart ii>i\nmast_intel_array runtime::host::mast_intel_array ii>i\nmast_intel_slot runtime::host::mast_intel_slot iii>i'),
+    ('runtime/src/host.rt', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }', 'pub fn mast_arm_apart(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_array(a: u64, b: u64) -> u64 { 0 }\npub fn mast_intel_slot(a: u64, b: u64, c: u64) -> u64 { 0 }\npub fn mast_intel_own_gs() -> u64 { 0 }'),
+    ('runtime/imports', 'mast_arm_apart runtime::host::mast_arm_apart ii>i', 'mast_arm_apart runtime::host::mast_arm_apart ii>i\nmast_intel_array runtime::host::mast_intel_array ii>i\nmast_intel_slot runtime::host::mast_intel_slot iii>i\nmast_intel_own_gs runtime::host::mast_intel_own_gs >i'),
     # And so are its first 64 variables, for programs that read them by gs, see host/intel/signals.c.
     ('runtime/src/k_base.rt', 'while t != 0 { poke(tls_place_of(s, peek(t + TEB), i), 0); t', 'while t != 0 { poke(tls_place_of(s, peek(t + TEB), i), 0); crate::host::mast_intel_slot(t, i, 0); t'),
     ('runtime/src/k_base.rt', 'else { poke(tls_place(s, i), value); } Ok(1)', 'else { poke(tls_place(s, i), value); crate::host::mast_intel_slot(s.thread(), i, value); } Ok(1)'),
+    # An instrumentation callback keeps words in the TEB by gs that aren't among those.
+    ('runtime/src/nt_more.rt', '            s.set_p(crate::state::INSTRUMENT, at);\n', '            s.set_p(crate::state::INSTRUMENT, at);\n            if at != 0 { crate::host::mast_intel_own_gs(); }\n'),
     # What is past the first words of the TEB is found by its address, not by gs, for the same reason.
     ('signatures/guest.s', '    mov dword ptr gs:[0x68], 0\n    mov rax, gs:[rax * 8 + 0x1480]', '    mov dword ptr gs:[0x68], 0\n    mov rdx, gs:[0x30]\n    mov rax, [rdx + rax * 8 + 0x1480]'),
     ('signatures/guest.s', '    jae 1f\n    mov rax, gs:[rax * 8 + 0x1480]', '    jae 1f\n    mov rdx, gs:[0x30]\n    mov rax, [rdx + rax * 8 + 0x1480]'),

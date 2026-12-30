@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //
 // MFCreateVideoSampleAllocatorEx: a pool of samples for pictures, each with its buffers, which come back as the program lets go of
-// them. From Microsoft's pages of IMFVideoSampleAllocatorEx, IMFVideoSampleAllocatorCallback and the attributes MF_SA_*.
+// them. From Microsoft's pages of IMFVideoSampleAllocatorEx, IMFVideoSampleAllocatorCallback and the attributes MF_SA_*. And evr.dll's
+// MFCreateVideoSampleFromSurface, from its page, "Video Samples" and those of IMFTrackedSample and IMFDesiredSample, whose identifiers
+// and order of methods are those of Microsoft.Windows.SDK.Win32Metadata.
 #include "media.hpp"
+#include <optional>
 
 // The samples of one initialization. Those that are out keep it, also after the allocator has forgotten it.
 struct Samples {
@@ -20,18 +23,13 @@ struct Samples {
     }
 };
 
-// A sample of mfplat's that tells the pool as its last reference goes. Its buffers go back, whatever the program did with the list.
-class PooledSample final : public Attributed<IMFSample> {
-    std::shared_ptr<Samples> pool;
-    Samples::Buffers own;
-    Ref<IMFSample> is = new_sample();
+// A sample of mfplat's that is more.
+template <class... More> class MoreSample : public Attributed<IMFSample, More...> {
+protected:
+    Ref<IMFSample> is;
+    void take(Ref<IMFSample> s) { is = std::move(s); this->store = query<IMFAttributes>(is); }
 public:
-    PooledSample(std::shared_ptr<Samples> p, Samples::Buffers b) : pool(std::move(p)), own(std::move(b)) {
-        if (!is) return;
-        store = query<IMFAttributes>(is);
-        for (auto &x : own) is->AddBuffer(x.get());
-    }
-    ~PooledSample() override { is = {}; store = {}; pool->back(std::move(own)); }
+    MoreSample() { take(new_sample()); }
     bool there() const { return static_cast<bool>(is); }
     HRESULT GetSampleFlags(Out<DWORD> f) override { return is->GetSampleFlags(f); }
     HRESULT SetSampleFlags(DWORD f) override { return is->SetSampleFlags(f); }
@@ -47,6 +45,84 @@ public:
     HRESULT RemoveAllBuffers() override { return is->RemoveAllBuffers(); }
     HRESULT GetTotalLength(Out<DWORD> n) override { return is->GetTotalLength(n); }
     HRESULT CopyToBuffer(IMFMediaBuffer *to) override { return is->CopyToBuffer(to); }
+};
+
+// One that tells the pool as its last reference goes. Its buffers go back, whatever the program did with the list.
+class PooledSample final : public MoreSample<> {
+    std::shared_ptr<Samples> pool;
+    Samples::Buffers own;
+public:
+    PooledSample(std::shared_ptr<Samples> p, Samples::Buffers b) : pool(std::move(p)), own(std::move(b)) { if (is) for (auto &x : own) is->AddBuffer(x.get()); }
+    ~PooledSample() override { is = {}; store = {}; pool->back(std::move(own)); }
+};
+
+// The buffer around a surface of Direct3D's. It can't be locked, and its lengths, of which the pages say nothing, are 0.
+class SurfaceOnly final : public Object<IMFMediaBuffer, IMFGetService> {
+    Ref<IUnknown> surface;
+public:
+    SurfaceOnly(IUnknown *s) : surface(Ref<IUnknown>::share(s)) {}
+    HRESULT Lock(Out<BYTE *>, Out<DWORD>, Out<DWORD>) override { return E_NOTIMPL; }
+    HRESULT Unlock() override { return E_NOTIMPL; }
+    HRESULT GetCurrentLength(Out<DWORD> n) override { if (!n) return E_POINTER; *n = 0; return S_OK; }
+    HRESULT SetCurrentLength(DWORD n) override { return n ? E_INVALIDARG : S_OK; }
+    HRESULT GetMaxLength(Out<DWORD> n) override { return GetCurrentLength(n); }
+    HRESULT GetService(const GUID &service, const GUID &iid, mbi::any out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        return service == MR_BUFFER_SERVICE ? surface->QueryInterface(iid, out) : MF_E_UNSUPPORTED_SERVICE;
+    }
+};
+
+// MFCreateVideoSampleFromSurface's sample. The result that its owner will get holds it, once or, as the state too, twice. When no
+// other reference is left, the owner gets the result. How many the result has is above the count, so that both change as one.
+class VideoSample final : public MoreSample<IMFDesiredSample, IMFTrackedSample> {
+    static constexpr ULONG HELD = 1u << 24, COUNT = HELD - 1;
+    std::mutex lock;
+    Ref<IMFAsyncResult> owner;
+    std::optional<std::pair<int64_t, int64_t>> desired;
+public:
+    static constexpr GUID MINE = mbi::guid_of("9C1E5B0A-6D3F-4E0C-9B4F-3A5D1C6E7F20");
+    void *other(const GUID &iid) override { return iid == MINE ? this : nullptr; }
+    ULONG AddRef() override { return (references.fetch_add(1) + 1) & COUNT; }
+    ULONG Release() override {
+        ULONG left = references.fetch_sub(1) - 1, count = left & COUNT;
+        if (!left) delete this;
+        else if (count == left / HELD) {
+            references.fetch_sub(count * HELD);
+            auto result = std::move(owner);
+            complete(result.get(), S_OK);
+        }
+        return count;
+    }
+    HRESULT SetAllocator(IMFAsyncCallback *callback, IUnknown *state) override {
+        if (!callback) return E_POINTER;
+        std::lock_guard hold(lock);
+        if (owner) return MF_E_NOTACCEPTING;
+        owner = new_result(static_cast<IMFSample *>(this), callback, state);
+        references.fetch_add(mine<VideoSample>(state).get() == this ? 2 * HELD : HELD);
+        return S_OK;
+    }
+    HRESULT GetDesiredSampleTimeAndDuration(Out<int64_t> time, Out<int64_t> duration) override {
+        if (!time || !duration) return E_POINTER;
+        std::lock_guard hold(lock);
+        if (!desired) return MF_E_NOT_AVAILABLE;
+        *time = desired->first;
+        *duration = desired->second;
+        return S_OK;
+    }
+    void SetDesiredSampleTimeAndDuration(int64_t time, int64_t duration) override { std::lock_guard hold(lock); desired = { time, duration }; }
+    // The sample's own time and attributes go too, so it has a new one of mfplat's with the same buffers and flags.
+    void Clear() override {
+        std::lock_guard hold(lock);
+        desired.reset();
+        auto fresh = new_sample();
+        if (!fresh) return;
+        DWORD n = 0, flags = 0;
+        if (!failed(is->GetSampleFlags({ &flags }))) fresh->SetSampleFlags(flags);
+        is->GetBufferCount({ &n });
+        for (DWORD i = 0; i < n; i++) { IMFMediaBuffer *b = nullptr; if (!failed(is->GetBufferByIndex(i, &b))) fresh->AddBuffer(Ref<IMFMediaBuffer>(b).get()); }
+        take(std::move(fresh));
+    }
 };
 
 class SampleAllocator final : public Object<IMFVideoSampleAllocatorEx, IMFVideoSampleAllocatorCallback> {
@@ -156,3 +232,14 @@ public:
 static HRESULT MFCreateVideoSampleAllocatorEx(const GUID &iid, mbi::any out) { return out ? answer(new SampleAllocator, iid, out) : E_POINTER; }
 
 extern const std::vector<mbi_export> allocator_exports = { MBI_EXPORT(MFCreateVideoSampleAllocatorEx, MFCreateVideoSampleAllocatorEx) };
+
+static HRESULT MFCreateVideoSampleFromSurface(IUnknown *surface, IMFSample **out) {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    Ref<VideoSample> sample(new VideoSample);
+    if (!sample->there()) return E_OUTOFMEMORY;
+    if (surface) if (HRESULT r = sample->AddBuffer(Ref<IMFMediaBuffer>(shown(static_cast<IMFMediaBuffer *>(new SurfaceOnly(surface)))).get()); failed(r)) return r;
+    *out = sample.give();
+    return S_OK;
+}
+extern const std::vector<mbi_export> evr_exports = { MBI_EXPORT(MFCreateVideoSampleFromSurface, MFCreateVideoSampleFromSurface) };

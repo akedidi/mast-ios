@@ -117,6 +117,7 @@ _configthreadlocale i32(i32) partial
 ___lc_codepage_func u32() implemented
 ___lc_collate_cp_func u32() implemented
 ___mb_cur_max_func i32() implemented
+___mb_cur_max_l_func i32(ptr) implemented
 __pctype_func ptr() implemented
 ___lc_locale_name_func ptr() implemented
 _control87 u32(u32,u32) partial

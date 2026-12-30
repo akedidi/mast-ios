@@ -25,6 +25,16 @@ __declspec(dllimport) uint32_t WINAPI Drawn(void);
 __declspec(dllimport) uint64_t WINAPI Counter(void);
 __declspec(dllimport) void WINAPI Refuse(Thing *a), WINAPI Between(void (WINAPI *f)(void));
 
+typedef struct List List;
+struct List { struct { int32_t (WINAPI *QueryInterface)(List *, const void *, void **); uint32_t (WINAPI *AddRef)(List *), (WINAPI *Release)(List *);
+    void (WINAPI *DrawInstanced)(List *, uint32_t, uint32_t, uint32_t, uint32_t), (WINAPI *SetPipelineState)(List *, Thing *), (WINAPI *RSSetViewports)(List *, uint32_t, const float *);
+    uint32_t (WINAPI *Listed)(List *); } *v; };
+typedef struct Queue Queue;
+struct Queue { struct { int32_t (WINAPI *QueryInterface)(Queue *, const void *, void **); uint32_t (WINAPI *AddRef)(Queue *), (WINAPI *Release)(Queue *);
+    int32_t (WINAPI *RegisterMessageCallback)(Queue *, void (WINAPI *)(uint32_t)); } *v; };
+__declspec(dllimport) List *WINAPI TheList(void);
+__declspec(dllimport) Queue *WINAPI TheQueue(void);
+
 static Context *c;
 static Thing *t[8];
 static int wrong, all, each;
@@ -177,6 +187,38 @@ static void draws(void) {
 }
 
 static DWORD WINAPI goes_on(void *none) { wake(0); for (int i = 0; i < 4; i++) set(c, 0, 0); return (DWORD)(ULONG_PTR)none; }
+// Direct3D 12's lists, whose calls go to the engine by a shorter way. It ends with the first call of RegisterMessageCallback, whose function gets
+// a TEB and may call what it likes.
+static uint32_t told, told_last;
+static NT_TIB *block;
+static NT_TIB *my_block(void) { return ((NT_TIB *)NtCurrentTeb())->Self; }
+static void WINAPI hears(uint32_t n) { if (my_block() == block && GetCurrentThreadId() && TlsGetValue(0) == NULL && Nothing() == 0) told++; SetLastError(n); told_last = GetLastError(); }
+static uint32_t record(List *l) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < 2000; i++) {
+        l->v->DrawInstanced(l, i, 2, 3, 4); n = n * 31 + i + 4 + 9 + 16;
+        l->v->SetPipelineState(l, t[i & 7]); n = n * 31 + (i & 7);
+        l->v->RSSetViewports(l, 2, ports); for (int k = 0; k < 12; k++) n = n * 31 + (uint32_t)ports[k];
+    }
+    return n;
+}
+static void lists(void) {
+    List *l = TheList();
+    uint32_t n = record(l);
+    check(l->v->Listed(l) == n, "a command list", 0, 0);
+    // A 32-bit program's function has to have types.
+    if (sizeof(void *) == 4) return;
+    Queue *q = TheQueue();
+    block = my_block();
+    q->v->RegisterMessageCallback(q, hears);
+    n = 0;
+    for (uint32_t i = 0; i < 200; i++) { l->v->DrawInstanced(l, i, 2, 3, 4); n = n * 31 + i + 4 + 9 + 16; }
+    check(l->v->Listed(l) == n && told == 200, "a command list with messages", (int)told, 200);
+    l->v->DrawInstanced(l, 1, 0, 0, 0);
+    check(told_last == l->v->Listed(l), "the last message", (int)told_last, 1);
+    q->v->RegisterMessageCallback(q, NULL);
+}
+
 int main(int count, char **given) {
     all = count > 1 && !strcmp(given[1], "all");
     each = count > 1;
@@ -304,6 +346,7 @@ int main(int count, char **given) {
     // Counts and places that no context has go to it as they are, and none of them is read here.
     c->v->PSSetShaderResources(c, 0, 0, NULL);
     c->v->PSSetShaderResources(c, 5, 0, NULL);
+    lists();
     printf("calls: %d wrong\n", wrong);
     fflush(stdout);
     return wrong != 0;

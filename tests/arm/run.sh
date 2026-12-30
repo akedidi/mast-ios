@@ -6,6 +6,9 @@
 # them, with every Visual C++ runtime that Mast has, and gcc.cpp has exceptions as Clang makes them for MinGW.
 # ec/ is about ARM64EC, ARM64 code of x86-64 programs: a program and a DLL, each built as such code and as x86-64 code, in all four
 # pairs. Those C++ programs are built as such code too.
+# quick is about the functions of signatures/guest.s that have quick versions: ec/quick.c and ec/side.c, a program and a DLL of the two kinds
+# of code, each way round, which have to say the same. QUICK_PARTS names the parts of it to run: hooks answers shared faults stops callbacks rounding code
+# hooked.
 # ARM_TOOLS names the bin folder of an llvm-mingw, whose clang makes ARM64 programs. Without it only the refusal of damaged ARM64EC files is tested.
 # With Mast's build for Rosetta 2, which runs none of all this, it is tested that it says so.
 # MAST names the command to test, OUT the folder to work in, ONLY the tests to run. The exit code is the number that failed.
@@ -77,7 +80,19 @@ if wanted ec; then
     "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/hello.c -o "$out/ec/hello.exe" && try "ARM64EC hello" "$out/ec/hello.exe" || failed=$((failed + 1))
     "$tools/arm64ec-w64-mingw32-clang++" -O1 -static tests/arm/gcc.cpp -o "$out/ec/gcc.exe" && try "ARM64EC gcc" "$out/ec/gcc.exe" || failed=$((failed + 1))
     "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/code.c -o "$out/ec/code.exe" && try "ARM64EC: code that is made and changed" "$out/ec/code.exe" || failed=$((failed + 1))
+    "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/leaves.c -o "$out/ec/leaves.exe" && try "ARM64EC: functions without x86-64 code" "$out/ec/leaves.exe" || failed=$((failed + 1))
     flags=(-O1 -Wall -fms-extensions)
+    # Each with the other kind of DLL: what both do with the same locks, and the program's own checks with x86-64 code to compare.
+    for pair in "arm64ec x86_64" "x86_64 arm64ec"; do
+        set -- $pair; at="$out/ec/small-$1"; mkdir -p "$at"
+        "$tools/$2-w64-mingw32-clang" "${flags[@]}" -shared -DDLL tests/arm/ec/small.c -o "$at/small.dll" && "$tools/$1-w64-mingw32-clang" "${flags[@]}" tests/arm/ec/small.c -o "$at/small.exe" \
+            && try "ARM64EC: small functions of Windows, a program of $1, a library of $2" "$at/small.exe" || failed=$((failed + 1))
+    done
+    for pair in "arm64ec x86_64" "x86_64 arm64ec"; do
+        set -- $pair; at="$out/ec/cheap-$1"; mkdir -p "$at"
+        "$tools/$2-w64-mingw32-clang" "${flags[@]}" -fno-builtin -shared -DDLL tests/arm/ec/cheap.c -o "$at/cheap.dll" && "$tools/$1-w64-mingw32-clang" "${flags[@]}" -fno-builtin tests/arm/ec/cheap.c -o "$at/cheap.exe" \
+            && try "ARM64EC: the heap and the C runtime, a program of $1, a library of $2" "$at/cheap.exe" || failed=$((failed + 1))
+    done
     for kind in arm64ec x86_64; do
         mkdir -p "$out/ec/$kind"
         "$tools/$kind-w64-mingw32-clang" "${flags[@]}" -shared tests/arm/ec/library.c -o "$out/ec/$kind/library.dll" -Wl,--out-implib,"$out/ec/$kind.a" || failed=$((failed + 1))
@@ -89,12 +104,58 @@ if wanted ec; then
         "$tools/$program-w64-mingw32-clang++" -O1 -static tests/arm/ec/objects.cpp "$out/ec/objects-$program.a" -o "$at/objects.exe" && try "ARM64EC: objects, a program of $program, a library of $library" "$at/objects.exe" || failed=$((failed + 1))
     done; done
     "$mast" run "$out/ec/arm64ec-with-x86_64/program.exe" speed
+    # A trace has each call, also those that Mast answers without its lock.
+    rm -rf "$out/ec/trace"; timeout 60 "$mast" trace "$out/ec/trace" "$out/ec/arm64ec-with-x86_64/program.exe" > /dev/null 2>&1
+    found=$(cat "$out/ec/trace"/* | grep -c 'VirtualQuery\|NtQueryVirtualMemory') || true
+    [ "$found" -ge 100 ] && echo "a trace has the calls of an ARM64EC program" || { echo "FAILED: $found calls of VirtualQuery in the trace of an ARM64EC program"; failed=$((failed + 1)); }
     # What goes between such a program and a bridge: functions and objects of either, also on the Mac's threads.
     KIND=arm64ec SUITES=bridge ARM_TOOLS="$tools" OUT="$out/bridge" bash tests/arm/suites.sh || failed=$((failed + 1))
     mkdir -p "$out/ec/late" && "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall -shared -DDLL tests/arm/ec/late.c -o "$out/ec/late/late.dll" \
         && "$tools/llvm-dlltool" -m i386:x86-64 -d "$out/bridge/mbiecho.def" -l "$out/ec/late/bridge.a" \
         && "$tools/x86_64-w64-mingw32-clang" -O1 -Wall tests/arm/ec/late.c "$out/ec/late/bridge.a" -o "$out/ec/late/late.exe" \
         && MAST_BRIDGE_FOLDER="$out/bridge/bridges" try "ARM64EC: a DLL that comes late" "$out/ec/late/late.exe" || failed=$((failed + 1))
+    mkdir -p "$out/ec/freed" && "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall -shared -DDLL tests/arm/ec/freed.c -o "$out/ec/freed/freed.dll" \
+        && "$tools/x86_64-w64-mingw32-clang" -O1 -Wall tests/arm/ec/freed.c -o "$out/ec/freed/freed.exe" && try "ARM64EC: memory that was freed before such code came" "$out/ec/freed/freed.exe" || failed=$((failed + 1))
+fi
+
+if wanted quick; then
+    at=$out/quick; rm -rf "$at"; mkdir -p "$at"
+    # What the test asks for, and what there is.
+    awk '/^#define NAMES/ { on = 1 } on { print } on && !/\\$/ { exit }' tests/arm/ec/side.c | grep -o 'X([A-Za-z_0-9]*)' | sed 's/X(//; s/)//' | sort > "$at/names"
+    awk '/^\.irp name, / { gsub(/^\.irp name, |,/, ""); list = $0 } /^QUICK / { n = split($2 == "\\name" ? list : $2, one, " "); for (i = 1; i <= n; i++) if (one[i] != "KiUserExceptionDispatcher") print one[i] }' \
+        signatures/guest.s signatures/numbers.inc | sort > "$at/there"
+    diff "$at/there" "$at/names" || { echo "FAILED: quick, ec/side.c has no test of a function, or one too many"; failed=$((failed + 1)); }
+    # Each function by its import from the DLL that programs have it from.
+    waits="QueryInterruptTimePrecise WaitOnAddress WakeByAddressSingle WakeByAddressAll FlsGetValue2"
+    system="GetCurrentThreadId GetCurrentProcessId GetCurrentProcess GetCurrentThread GetProcessHeap GetLastError SetLastError TlsGetValue TlsGetValue2 TlsSetValue QueryPerformanceCounter
+        QueryPerformanceFrequency GetTickCount GetTickCount64 SetEvent ResetEvent ReleaseSemaphore WaitForSingleObject ReleaseMutex InitOnceExecuteOnce
+        FlsGetValue FlsSetValue IsDebuggerPresent GetACP GetOEMCP GetModuleHandleW GetModuleHandleA GetActiveProcessorCount IsProcessorFeaturePresent GetSystemTimeAsFileTime GetSystemTimePreciseAsFileTime
+        GetEnvironmentVariableW GetEnvironmentVariableA MultiByteToWideChar WideCharToMultiByte"
+    exports() { echo "LIBRARY $1"; echo EXPORTS; cat; }
+    grep '^Rtl' "$at/names" | exports ntdll.dll > "$at/ntdll.def"
+    printf '%s\n' $system | exports kernel32.dll > "$at/kernel32.def"
+    printf '%s\n' $waits | exports kernelbase.dll > "$at/kernelbase.def"
+    grep -v '^Rtl' "$at/names" | grep -vxF "$(printf '%s\n' $system $waits)" | exports ucrtbase.dll > "$at/ucrtbase.def"
+    echo side | exports quickly.dll > "$at/quickly.def"
+    good=1
+    for kind in arm64ec x86_64; do
+        compile=("$tools/$kind-w64-mingw32-clang" -O1 -Wall -fms-extensions -fno-builtin); machine=$kind; [ $kind = x86_64 ] && machine=i386:x86-64
+        for dll in ntdll kernel32 kernelbase ucrtbase quickly; do "$tools/llvm-dlltool" -m $machine -d "$at/$dll.def" -l "$at/$kind-$dll.a" || good=0; done
+        "${compile[@]}" -c tests/arm/ec/side.c -o "$at/$kind-side.o" && "${compile[@]}" -DLIBRARY -c tests/arm/ec/side.c -o "$at/$kind-library.o" && "${compile[@]}" -c tests/arm/ec/quick.c -o "$at/$kind-quick.o" \
+            && "$tools/$kind-w64-mingw32-clang++" -O1 -Wall -fno-builtin -c tests/arm/ec/side.cpp -o "$at/$kind-cpp.o" || good=0
+    done
+    for kind in arm64ec x86_64; do
+        [ $good = 1 ] || break
+        other=x86_64; [ $kind = x86_64 ] && other=arm64ec
+        mkdir -p "$at/$kind"
+        "$tools/$other-w64-mingw32-clang++" -static -shared "$at/$other-library.o" "$at/$other-cpp.o" "$at/$other-"{ucrtbase,ntdll,kernel32,kernelbase}.a -o "$at/$kind/quickly.dll" \
+            && "$tools/$kind-w64-mingw32-clang++" -static "$at/$kind-quick.o" "$at/$kind-side.o" "$at/$kind-cpp.o" "$at/$kind-"{quickly,ucrtbase,ntdll,kernel32,kernelbase}.a -o "$at/$kind/quick.exe" || { good=0; break; }
+        echo "== quick functions, a program of $kind"
+        timeout 120 "$mast" run ${QUICK_NO_SET:+--env QUICK_NO_SET=1} "$at/$kind/quick.exe" ${QUICK_PARTS:-} > "$at/$kind.txt" 2> "$at/$kind.err"; code=$?
+        [ $code = 0 ] || { cat "$at/$kind.txt" "$at/$kind.err"; echo "FAILED: quick functions, a program of $kind, status $code"; failed=$((failed + 1)); }
+    done
+    if [ $good = 1 ]; then diff "$at/arm64ec.txt" "$at/x86_64.txt" && cat "$at/x86_64.txt" || { echo "FAILED: the two programs don't say the same"; failed=$((failed + 1)); }
+    else echo "FAILED: quick, it can't be built"; failed=$((failed + 1)); fi
 fi
 
 library() { # name, then the functions

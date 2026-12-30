@@ -173,6 +173,29 @@ uint8_t calls_sight(const char *module, const char *name) {
     return begins(module, "ID3D11Device") && (begins(name, "Create") || begins(name, "Check")) ? SIGHT_NONE : SIGHT_ALL;
 }
 
+// What a Direct3D 12 program calls thousands of times for each frame, and what only writes down numbers and addresses: the recording of a
+// command list, and views and their handles. Nothing of the program's is called from there. An object of the program's own as an argument is
+// another matter, see call_direct in bridge.c, and so the types have to say where one could be. Direct3D 12's lists hold no references, so
+// nothing goes away in these either, as in Direct3D 11's setters, whose last reference may be to something that tells the program of its end.
+// What a debug layer has to say could go to the program from anywhere, once it asked for that: QUIET_ENDS.
+static const char *const quiet_lists[] = {
+    "DrawInstanced", "DrawIndexedInstanced", "Dispatch", "IASetPrimitiveTopology", "IASetIndexBuffer", "IASetVertexBuffers", "RSSetViewports", "RSSetScissorRects",
+    "OMSetBlendFactor", "OMSetStencilRef", "OMSetRenderTargets", "SetComputeRootDescriptorTable", "SetGraphicsRootDescriptorTable",
+    "SetComputeRoot32BitConstant", "SetGraphicsRoot32BitConstant", "SetComputeRoot32BitConstants", "SetGraphicsRoot32BitConstants",
+    "SetComputeRootConstantBufferView", "SetGraphicsRootConstantBufferView", "SetComputeRootShaderResourceView", "SetGraphicsRootShaderResourceView",
+    "SetComputeRootUnorderedAccessView", "SetGraphicsRootUnorderedAccessView", NULL };
+static const char *const quiet_lists_objects[] = { "SetPipelineState", "SetComputeRootSignature", "SetGraphicsRootSignature", NULL };
+static const char *const quiet_devices[] = { "CreateConstantBufferView", "CreateSampler", "CopyDescriptors", "CopyDescriptorsSimple", "GetDescriptorHandleIncrementSize", NULL };
+static const char *const quiet_devices_objects[] = { "CreateShaderResourceView", "CreateUnorderedAccessView", "CreateRenderTargetView", "CreateDepthStencilView", NULL };
+uint8_t calls_quiet(const char *module, const char *name, const Types *types) {
+    if (!module || !name) return QUIET_NOT;
+    if (!strcmp(name, "RegisterMessageCallback")) return QUIET_ENDS;
+    int object = types->count > 1 && types->a[1].kind == 'O';
+    if (begins(module, "ID3D12GraphicsCommandList")) return among(name, quiet_lists) || (object && among(name, quiet_lists_objects)) ? QUIET : QUIET_NOT;
+    if (begins(module, "ID3D12Device")) return among(name, quiet_devices) || (object && among(name, quiet_devices_objects)) ? QUIET : QUIET_NOT;
+    return begins(module, "ID3D12Resource") && !strcmp(name, "GetGPUVirtualAddress") ? QUIET : QUIET_NOT;
+}
+
 // The code before the stubs.
 
 static const Setter *setter_of(const Native *n) {

@@ -81,6 +81,8 @@ static uint64_t mine(void) { uint64_t *p = pthread_getspecific(key); return p ? 
 // Whether a 64-bit program runs with the Mac's gs, whose first words are the TEB's while it does. That saves two calls of the kernel for
 // each call of the API, but a program that reads other places of the TEB by gs itself finds the Mac's there.
 int mast_intel_shares;
+// Whether it did so from the start: threads may still be on their way out of that when it has a gs of its own, see `mast_intel_own_gs`.
+int mast_intel_shared;
 
 // A thread's first 64 variables of TlsAlloc, which Mono's code reads by gs itself, are in the TEB where the Mac has the values of some keys
 // of pthread_key_create. With these keys taken nobody else writes there, and each thread has its variables in both places.
@@ -103,7 +105,7 @@ static int take_slots(void) {
 }
 // Sets such a variable of a thread, whichever runs: the runtime's lock is held, and a thread leaves the list before it ends.
 uint64_t mast_intel_slot(uint64_t t, uint64_t i, uint64_t value) {
-    if (mast_intel_shares && i < SLOT_COUNT && F(t, I_READY)) __atomic_store_n((uint64_t *)(F(t, I_BASE) + SLOTS + 8 * i), value, __ATOMIC_SEQ_CST);
+    if (mast_intel_shared && i < SLOT_COUNT && F(t, I_READY)) __atomic_store_n((uint64_t *)(F(t, I_BASE) + SLOTS + 8 * i), value, __ATOMIC_SEQ_CST);
     return 0;
 }
 
@@ -130,7 +132,7 @@ void mast_intel_ready(uint64_t t) {
         }
         if (!same) continue;
         F(t, I_BASE) = at;
-        if (mast_intel_shares) memcpy((void *)(at + SLOTS), (void *)(F(t, THREAD_TEB) + SLOTS), 8 * SLOT_COUNT);
+        if (mast_intel_shared) memcpy((void *)(at + SLOTS), (void *)(F(t, THREAD_TEB) + SLOTS), 8 * SLOT_COUNT);
         F(t, I_READY) = 1;
         return;
     }
@@ -427,7 +429,7 @@ uint32_t mast_intel_arraying;
 // A thread's array of blocks of thread variables. The thread may be running the program, or be on its way: the runtime's lock is held.
 uint64_t mast_intel_array(uint64_t t, uint64_t array) {
     __atomic_store_n((uint64_t *)(F(t, THREAD_TEB) + 0x58), array, __ATOMIC_SEQ_CST);
-    if (!mast_intel_shares || !F(t, I_READY)) return 0;
+    if (!mast_intel_shared || !F(t, I_READY)) return 0;
     __atomic_store_n(&mast_intel_arraying, 1, __ATOMIC_SEQ_CST);
     uint64_t *state = (uint64_t *)(F(t, I_IMAGE) + W_STATE), now;
     while ((now = __atomic_load_n(state, __ATOMIC_SEQ_CST)) == WORDS_ON_THE_WAY || now == WORDS_LEAVING) sched_yield();
@@ -436,11 +438,16 @@ uint64_t mast_intel_array(uint64_t t, uint64_t array) {
     return 0;
 }
 
+// From its next way in on each thread has a gs of the program's own: what a program does that isn't right with the Mac's says so, as an
+// instrumentation callback does, whose code keeps where it came from at 2D8h and 2E0h of the TEB by gs and reads it by the TEB's address.
+// A thread that is in the program with the Mac's gs goes out by its W_STATE, not by this.
+uint64_t mast_intel_own_gs(void) { __atomic_store_n(&mast_intel_shares, 0, __ATOMIC_SEQ_CST); return 0; }
+
 // Before the first thread runs the guest: the handlers, and the page that the stubs find the runtime's entries in.
 uint64_t mast_arm_start(void) {
     pthread_key_create(&key, done_with);
     const char *gs = getenv("MAST_INTEL_GS");
-    mast_intel_shares = !(gs && !strcmp(gs, "own")) && take_slots();
+    mast_intel_shared = mast_intel_shares = !(gs && !strcmp(gs, "own")) && take_slots();
     // The slots of the keys are words of what gs has the base of, which only a look at one tells.
     pthread_setspecific(key, &key);
     for (uint64_t at = 0; at < 8192 && !mast_intel_place; at += 8) { uint64_t word; __asm__ volatile("movq %%gs:(%1), %0" : "=r"(word) : "r"(at)); if (word == (uint64_t)&key) mast_intel_place = at; }
@@ -472,6 +479,8 @@ uint64_t mast_arm_apart(uint64_t own, uint64_t at) { (void)own; (void)at; return
 uint64_t mast_ec_start(uint64_t maps) { (void)maps; return 0; }
 uint64_t mast_ec_helper(uint64_t which) { (void)which; return 0; }
 uint64_t mast_ec_put_thunk(uint64_t at) { (void)at; return 0; }
+uint64_t mast_ec_library(uint64_t base) { (void)base; return 0; }
+uint64_t mast_ec_breaks(const uint64_t *list, uint64_t count) { (void)list; (void)count; return 0; }
 uint64_t mast_ec_code(uint64_t at, uint64_t size) { (void)at; (void)size; return 0; }
 uint64_t mast_ec_data(uint64_t at, uint64_t size) { (void)at; (void)size; return 0; }
 

@@ -16,6 +16,9 @@
 // see host/addons.m. If a program still can't start, an alert says what is missing: it never just doesn't open. Programs that this one's
 // program starts tell so too, by the file that MAST_CANNOT_START names. What a launcher installed is left to the launcher.
 //
+// macOS asks once whether an app may use Downloads, the desktop, Documents or another disk, and never again after a no. A program that lies
+// there can't start then, so an alert says which folder it is and leads to the place in System Settings, see `mayRead`.
+//
 // Both ask once, for an app of ~/Applications/Mast that is now in the Trash, whether its container goes there too.
 //
 // MAST_APP_LOG, for tests, names a file that gets a line for each program started, each that ended and each
@@ -155,11 +158,54 @@ static NSArray *arguments_of(NSString *command, NSString *link) {
 
 - (void)quitIfIdle { if (running == 0) [NSApp terminate:nil]; }
 
+// The folder of a program if macOS keeps it from this app, which EPERM says; EACCES is of the file's own permissions. A program that was
+// opened by itself may be read all the same, but not what lies beside it. Where macOS hasn't asked yet, it asks here.
+static NSString *refused(NSString *path) {
+    NSString *folder = [path stringByDeletingLastPathComponent];
+    for (NSString *one in @[folder, path]) {
+        int f = open([one fileSystemRepresentation], O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (f < 0 && errno == EPERM) return folder;
+        if (f >= 0) close(f);
+    }
+    return nil;
+}
+- (void)openPrivacy:(id)sender {
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders"]];
+}
+// Whether a program can be read where it lies. If macOS doesn't let it, the alert stays while the person is in System Settings, and goes by
+// itself once the folder is allowed.
+- (BOOL)mayRead:(NSString *)path {
+    NSString *folder = refused(path);
+    if (!folder) return YES;
+    note("denied", [folder fileSystemRepresentation], 0);
+    if (quiet()) return NO;
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    NSString *me = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"], *name = [[NSFileManager defaultManager] displayNameAtPath:folder];
+    NSAlert *alert = [[NSAlert alloc] init];
+    [alert setMessageText:[NSString stringWithFormat:@"macOS doesn’t let “%@” use the folder “%@”", me, name]];
+    [alert setInformativeText:[NSString stringWithFormat:@"“%@” is in there with the files that it needs, so it can’t start.\n\nmacOS asks for this only once. To allow it now, open System Settings, go to Privacy & Security, then Files & Folders, and turn the folder on for “%@”. Then open “%@” again if it doesn’t start by itself.", [path lastPathComponent], me, [path lastPathComponent]]];
+    NSButton *settings = [alert addButtonWithTitle:@"Open System Settings"];
+    [[alert addButtonWithTitle:@"Cancel"] setKeyEquivalent:@"\e"];
+    [settings setTarget:self];
+    [settings setAction:@selector(openPrivacy:)];
+    __block BOOL allowed = NO;
+    NSTimer *look = [NSTimer timerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) { if (!refused(path)) { allowed = YES; [NSApp stopModal]; } }];
+    [[NSRunLoop currentRunLoop] addTimer:look forMode:NSModalPanelRunLoopMode];
+    [NSApp activateIgnoringOtherApps:YES];
+    [alert runModal];
+    [look invalidate];
+    [[alert window] orderOut:nil];
+    [alert release];
+    return allowed;
+}
+
 
 // What a game lacks, and why it doesn't start.
 
 // Status codes that Windows ends a program with whose DLLs aren't there, or lack a function.
 enum { NO_DLL = (int)0xC0000135, NO_FUNCTION = (int)0xC0000139 };
+// CANNOT_START of runtime/src/start.rt: Mast itself couldn't begin with it.
+enum { NO_START = (int)0xE0000001 };
 
 - (void)listen {
     reasons = [[NSMutableDictionary alloc] init], started = [[NSMutableSet alloc] init], told = [[NSMutableSet alloc] init], waiting = [[NSMutableArray alloc] init];
@@ -176,8 +222,8 @@ enum { NO_DLL = (int)0xC0000135, NO_FUNCTION = (int)0xC0000139 };
 }
 - (void)applicationWillTerminate:(NSNotification *)n { if (trouble) unlink([trouble fileSystemRepresentation]); }
 
-// The new lines: `nodll DLL MACHINE FILE` or `nofunction DLL!NAME FILE`, a tab, and the program's path. One that this app started is told
-// of as it ends; one that another program started, at once.
+// The new lines: `nodll DLL MACHINE FILE`, `nofunction DLL!NAME FILE` or `nostart WHY`, a tab, and the program's path. One that this app
+// started is told of as it ends; one that another program started, at once.
 - (void)hearReasons:(BOOL)others {
     NSFileHandle *f = trouble ? [NSFileHandle fileHandleForReadingAtPath:trouble] : nil;
     if (!f || ![f seekToOffset:heard error:nil]) return;
@@ -191,7 +237,8 @@ enum { NO_DLL = (int)0xC0000135, NO_FUNCTION = (int)0xC0000139 };
         if (tab.location == NSNotFound) continue;
         NSString *path = [line substringFromIndex:tab.location + 1];
         reasons[path] = [line substringToIndex:tab.location];
-        if ([started containsObject:path] || !others || [told containsObject:line]) continue;
+        // What Mast couldn't begin with is told of this app's own program alone: another program sees for itself that its own didn't start.
+        if ([started containsObject:path] || !others || [told containsObject:line] || [line hasPrefix:@"nostart "]) continue;
         [told addObject:line];
         mast_container *c = NULL;
         if (container_id) mast.container_open([container_id UTF8String], &c);
@@ -369,6 +416,12 @@ static const char *download_of(const mast_lack *l) {
 
 // Says why a program didn't start, and what helps. `arguments` are those that it was started with, or nil if another program started it.
 - (void)explain:(NSString *)path arguments:(NSArray *)arguments container:(mast_container *)container {
+    if ([reasons[path] hasPrefix:@"nostart "]) {
+        NSString *why = [reasons[path] substringFromIndex:8];
+        note("nostart", [[NSString stringWithFormat:@"%@: %@", path, why] UTF8String], 0);
+        if (!quiet()) [self ask:[NSString stringWithFormat:@"“%@” can't start", [path lastPathComponent]] text:[NSString stringWithFormat:@"Mast says: %@.", why] buttons:@[@"Close"]];
+        return;
+    }
     NSArray *words = [reasons[path] componentsSeparatedByString:@" "];
     NSString *what = words.count > 1 ? words[1] : @"";
     BOOL dll = ![[words firstObject] isEqual:@"nofunction"];
@@ -545,7 +598,7 @@ static const char *download_of(const mast_lack *l) {
         }
         [before release];
 #endif
-        if (code == NO_DLL || code == NO_FUNCTION) {
+        if (code == NO_DLL || code == NO_FUNCTION || code == NO_START) {
             [self hearReasons:NO];
             // A program may end with such a code of its own accord. The loader says why.
             if (self->reasons[full]) {
@@ -574,6 +627,7 @@ static const char *download_of(const mast_lack *l) {
         [self quitIfIdle];
         return;
     }
+    if (![self mayRead:program]) { opened_something = YES; mast.container_free(container); [self quitIfIdle]; return; }
     NSMutableArray *arguments = [NSMutableArray arrayWithArray:info[@"MastArguments"] ?: @[]];
     for (NSURL *u in documents) {
         // A link: with the arguments that the program registered for its scheme, instead of the shortcut's.
@@ -677,7 +731,7 @@ static const char *download_of(const mast_lack *l) {
 }
 - (void)open:(NSString *)path {
     opened_something = YES;
-    if (![self mayOpen:path]) { [self quitIfIdle]; return; }
+    if (![self mayOpen:path] || ![self mayRead:path]) { [self quitIfIdle]; return; }
     int addon = mast.is_addon([path fileSystemRepresentation]);
     if (addon == 2) addon = [self mayShare:path];
     if (addon < 0) { [self quitIfIdle]; return; }

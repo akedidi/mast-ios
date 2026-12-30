@@ -21,8 +21,11 @@ use crate::vm;
 
 // How such code goes on, as host/ec.h has them.
 const BOUNDARY: u64 = 0;
+const READY: u64 = 1;
 const WHOLE: u64 = 2;
 const PART: u64 = 4;
+/// `blr x16`, by which a thunk calls x86-64 code.
+const CALLED_FROM_THUNK: u64 = 0xD63F0200;
 /// ARM and what host/arm.h calls ARM_MIXED.
 pub const MIXED: u64 = 2;
 
@@ -35,6 +38,8 @@ const F_FUNCTIONS: u64 = 16; // and their size
 /// Which fields say where an address of a helper goes, and which one of `ec_helper`.
 const HELPERS: [(u64, u64); 7] = [(5, 0), (6, 1), (7, 2), (8, 3), (9, 3), (14, 4), (15, 5)];
 const JUMP: (u64, u64) = (18, 6);
+/// Not a helper: where the functions of host/ec-quick.h are, and behind it where they end.
+const QUICK: u64 = 7;
 /// What a range of code is, in the lowest bits of where it starts.
 const EC_CODE: u64 = 1;
 const X64_CODE: u64 = 2;
@@ -60,6 +65,7 @@ fn begin<S: Sys>(s: &S) -> bool {
     vm::mark_ec(s, at, size, true);
     s.set_p(EC_THUNK, s.ec_thunk(at));
     if !vm::image_pages(s, at, size, 0x20) { return false; }
+    for i in 0..s.p(MODULE_COUNT) { let m = module::nth(s, i); if peek(m + module::STATE) & module::SYSTEM != 0 { s.ec_library(peek(m + module::BASE)); } }
     s.set_t(ARM, MIXED);
     let mut t = s.p(THREADS);
     while t != 0 { poke(t + ARM, MIXED); t = peek(t + NEXT_THREAD); }
@@ -187,6 +193,30 @@ pub fn ask<S: Sys>(s: &S, handler: u64, record: u64, frame: u64, context: u64, o
 /// The next function that `call_framed` runs may be such a part.
 pub fn begins<S: Sys>(s: &S, function: u64) { if vm::is_ec(s, function) { s.set_t(E_BEGINS, PART); } }
 
+/// Before others look at the registers of a thread that is stopped, or change them. If translated code has just called an ARM64EC function,
+/// they are still as x86-64 code leaves them, and only ARM_HOW says so: a CONTEXT can't, and whoever gives it back would have the function
+/// run without its thunk. So the thread goes on to that, as `enter` in host/ec.c would have it.
+pub fn settle<S: Sys>(s: &S, t: u64) {
+    let (how, pc, sp) = (peek(t + ARM_HOW), peek(t + RIP), peek(t + RSP));
+    if peek(t + ARM) != MIXED || how != BOUNDARY && how != PART || !vm::is_ec(s, pc) { return; }
+    // It returned to a thunk, which expects just that.
+    let Ok(before) = s.r32(pc - 4) else { return; };
+    if how == PART || before != CALLED_FROM_THUNK {
+        let Ok(back) = s.r64(sp) else { return; };
+        if how == BOUNDARY {
+            let thunk = pc.wrapping_add(signed32(before & !3));
+            if thunk == pc || !vm::is_ec(s, thunk) { return; }
+            poke(t + X87 + 0x30, pc);
+            poke(t + R10, sp + 8);
+            poke(t + RIP, thunk);
+        }
+        poke(t + X87, back);
+        poke(t + RSP, if how == PART { sp + 8 } else { (sp + 8) & !15 });
+    }
+    poke(t + X87_STATUS, peek(t + X87_STATUS) & !0x3800);
+    poke(t + ARM_HOW, READY);
+}
+
 // The frame that `Mac::call` makes has room there: a function that keeps nothing on the stack has where it returns to in a register.
 const F_LINK: u64 = 0xB0;
 pub fn leave_word<S: Sys>(s: &S, top: u64) { poke(top + F_LINK, s.t(X87)); }
@@ -245,22 +275,32 @@ pub fn unwind<S: Sys>(s: &S, kind: u64, base: u64, pc: u64, entry: u64, context:
 }
 fn note(places: u64, register: u64, at: u64) { if at != 0 { exception::note(places, register, at); } }
 
+const THUNK_ROOM: u64 = 32 + 64;
+
+fn in_quick<S: Sys>(s: &S, pc: u64) -> bool { pc >= s.ec_helper(QUICK) && pc < s.ec_helper(QUICK + 1) }
 /// One step from a context to its caller's in a process with such code, like `exception::step`.
 pub fn step<S: Sys>(s: &S, kind: u64, context: u64) -> Result<(u64, u64, u64, u64, u64), Fault> {
     let (pc, sp) = (exception::pc_of(s, context), exception::sp_of(s, context));
+    // One of Mast's functions that such code calls directly had begun to change memory, and was refused the rest. It is a leaf.
+    if in_quick(s, pc) {
+        exception::set_pc(s, context, peek(context + C_X87));
+        say_call(context, true);
+        return Ok((0, 0, 1, 0, 0));
+    }
     if !vm::is_ec(s, pc) {
         let r = exception::step_translated(s, kind, context)?;
         let next = exception::pc_of(s, context);
         // Where Mast called something the program stood at an instruction, and everywhere else it waits for a call to return.
         let mut called = vm::is_ec(s, next);
-        if pc == s.p(CALL_RETURN) { called = false; if vm::is_ec(s, next) { poke(context + C_X87, s.r64(sp + F_LINK)?); } }
+        if pc == s.p(CALL_RETURN) { called = false; if vm::is_ec(s, next) || in_quick(s, next) { poke(context + C_X87, s.r64(sp + F_LINK)?); } }
         if pc == s.p(CONSOLIDATE_RETURN) { let target = s.span(sp + 0xC0, exception::CONTEXT_SIZE, READ)?; called = to_call(target); poke(context + C_X87, peek(target + C_X87)); }
         say_call(context, called);
         return Ok(r);
     }
     if pc == s.p(EC_THUNK) {
-        // The registers of ours are x29's pair, and the frame has nothing else.
-        let frame = peek(context + exception::C_RAX + RBP);
+        // The registers of ours are x29's pair, and the frame has nothing else but the room below it, see mast_ec_thunk_begins. x29 itself is
+        // another one here if this called a handler, which let a filter run with those of the function that it belongs to.
+        let frame = sp + THUNK_ROOM;
         poke(context + exception::C_RAX + RBP, s.r64(frame)?);
         poke(context + exception::C_RAX + RSP, frame + 16);
         exception::set_pc(s, context, s.r64(frame + 8)?);
@@ -292,8 +332,7 @@ pub fn behind_thunk<S: Sys>(s: &S, context: u64) -> Result<(), Fault> {
     let pc = exception::pc_of(s, context);
     if !vm::is_ec(s, pc) { return Ok(()); }
     say_call(context, true);
-    // `blr x16`, by which a thunk calls.
-    if s.r32(pc - 4)? == 0xD63F0200 { step(s, 0, context)?; }
+    if s.r32(pc - 4)? == CALLED_FROM_THUNK { step(s, 0, context)?; }
     Ok(())
 }
 /// The same as records of a thread: rax to r15, the place, and xmm0 to xmm15 are where a thread has them.

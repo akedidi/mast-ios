@@ -38,7 +38,16 @@ const MEM_LARGE_PAGES: u64 = 0x20000000;
 /// A region's kind has this too while it is a placeholder, and WAS once a view or memory has taken a placeholder's place.
 const PLACEHOLDER: u64 = 1;
 const WAS: u64 = 2;
-const KIND: u64 = !3;
+/// A thread changes the region and has let the memory's lock go meanwhile, see `enter`. Who wants to do something with it waits.
+const HELD: u64 = 4;
+/// Memory that the program freed and that waits for the next allocation of its size, see `kept`. To the program its place is free.
+const KEPT: u64 = 8;
+/// A placeholder whose place a view is about to take.
+const TAKEN: u64 = 16;
+/// The Mac lets all of the region be read and written, also what isn't committed: to commit pages there takes nothing but the table. Only
+/// where the table is what keeps the program from memory, see `by_table`.
+const OPEN: u64 = 32;
+const KIND: u64 = !63;
 
 /// Where the guest may have memory. `start` reserves these before the guest starts. Above the fifth, up to the end of a process's
 /// addresses, is the processor's table of plain pages, see `cpu/src/memory.rt`.
@@ -73,7 +82,51 @@ const CLASSES: u64 = 128;
 const HINTS: u64 = ROOM * REGION;
 /// The same for a search from the top: above this address there isn't that much free. 0 for one that nobody searched for yet.
 const TOPS: u64 = HINTS + PLACES.len() as u64 * CLASSES * 8;
-const ALL_REGIONS: u64 = TOPS + PLACES.len() as u64 * CLASSES * 8;
+/// The memory's lock, and the count that says whether regions changed while someone looked at them without it. Each has its line of
+/// the cache for itself.
+const LOCK: u64 = TOPS + PLACES.len() as u64 * CLASSES * 8;
+const CHANGES: u64 = LOCK + 128;
+/// Of the KEPT regions how many there are, how many bytes, and each one's place and size, the oldest first.
+const KEPT_COUNT: u64 = CHANGES + 128;
+const KEPT_BYTES: u64 = KEPT_COUNT + 8;
+/// How many are about to come into the list.
+const KEPT_COMING: u64 = KEPT_COUNT + 16;
+const KEPT_LIST: u64 = KEPT_COUNT + 24;
+const KEPT_ROOM: u64 = 64;
+/// How large one may be: to write zeros over much more takes longer than to get other memory, and to ask the Mac which pages were
+/// touched takes longer still. And how many and how large all of them may be: that much more than the program uses may a process have.
+const MOST_KEPT: u64 = 0x20000;
+const MOST_KEPT_COUNT: u64 = 32;
+const MOST_KEPT_BYTES: u64 = 0x400000;
+fn too_many(list: u64) -> bool { peek(list + KEPT_BYTES) > MOST_KEPT_BYTES || peek(list + KEPT_COUNT) > MOST_KEPT_COUNT }
+const ALL_REGIONS: u64 = KEPT_LIST + 16 * KEPT_ROOM;
+
+// Who changes regions, or reads them other than `query` does, has the memory's lock. Most functions here have the runtime's as well and
+// took that first. Those with `alone` in their name go without it, from many threads at once: shader compilers and allocators do
+// little else. They have the memory's lock only to find or make their region, say with HELD that it is theirs, and let the lock go while
+// they change the table of pages and what the Mac allows. Three rules keep that sound:
+// - Who has the memory's lock, or a HELD region, never waits for the runtime's lock.
+// - What the program may use is the Mac's to use before it is in the table. What the Mac takes away has left the table before, while its
+//   thread had the runtime's lock: another that has it may have looked at the table and be copying something there.
+// - Pages change in the table only for who has their region HELD, or has the memory's lock and found it not HELD.
+fn enter<S: Vm>(s: &S) {
+    if s.p(REGIONS) == 0 { s.set_p(REGIONS, keep(ALL_REGIONS)); }
+    s.memory_lock(s.p(REGIONS) + LOCK);
+}
+fn leave<S: Vm>(s: &S) { s.memory_unlock(s.p(REGIONS) + LOCK); }
+/// The region with this address, once nobody holds it. The lock is had, and may have been let go meanwhile.
+fn own<S: Vm>(s: &S, at: u64) -> Option<u64> {
+    loop {
+        let r = find(s, at)?;
+        if peek(r + 24) & HELD == 0 { return Some(r); }
+        leave(s);
+        s.pause();
+        enter(s);
+    }
+}
+fn hold(r: u64) { poke(r + 24, peek(r + 24) | HELD); }
+/// Has the lock again, and the region that starts here, which this thread holds, is anyone's.
+fn enter_done<S: Vm>(s: &S, start: u64) { enter(s); if let Some(r) = find(s, start) { poke(r + 24, peek(r + 24) & !HELD); } }
 
 pub fn page(pages: u64, at: u64) -> u64 {
     if at >> 47 != 0 { return 0; }
@@ -208,15 +261,17 @@ fn after<S: Place>(s: &S, at: u64) -> u64 {
 }
 
 /// How much of the addresses below `end` is taken.
-pub fn taken<S: Place>(s: &S, end: u64) -> u64 {
+pub fn taken<S: Vm>(s: &S, end: u64) -> u64 {
     let (mut i, mut sum) = (0u64, 0u64);
-    while i < s.p(REGION_COUNT) && peek(region(s, i)) < end { sum += round_up(peek(region(s, i) + 8), 0x10000); i += 1; }
+    enter(s);
+    while i < s.p(REGION_COUNT) && peek(region(s, i)) < end { if peek(region(s, i) + 24) & KEPT == 0 { sum += round_up(peek(region(s, i) + 8), 0x10000); } i += 1; }
+    leave(s);
     sum
 }
 
 fn find<S: Place>(s: &S, at: u64) -> Option<u64> {
     let i = after(s, at);
-    if i < s.p(REGION_COUNT) && peek(region(s, i)) <= at { Some(region(s, i)) } else { None }
+    if i < s.p(REGION_COUNT) && peek(region(s, i)) <= at && peek(region(s, i) + 24) & KEPT == 0 { Some(region(s, i)) } else { None }
 }
 
 fn free<S: Place>(s: &S, at: u64, size: u64) -> bool {
@@ -233,23 +288,24 @@ fn inside<S: Place>(s: &S, at: u64, size: u64) -> bool {
     false
 }
 
-fn add<S: Place>(s: &S, at: u64, size: u64, protect: u64, kind: u64) -> bool {
+fn add<S: Vm>(s: &S, at: u64, size: u64, protect: u64, kind: u64) -> bool {
     let count = s.p(REGION_COUNT);
-    if s.p(REGIONS) == 0 { s.set_p(REGIONS, keep(ALL_REGIONS)); }
     if count + 1 >= ROOM { return false; }
     let i = after(s, at);
     let r = region(s, i);
+    s.count_change(s.p(REGIONS) + CHANGES);
     copy(r + REGION, r, (count - i) * REGION);
     poke(r, at);
     poke(r + 8, size);
     poke(r + 16, protect);
     poke(r + 24, kind);
     s.set_p(REGION_COUNT, count + 1);
+    s.count_change(s.p(REGIONS) + CHANGES);
     true
 }
 
 /// No program gets this: the Mac has something there.
-pub fn withhold<S: Place>(s: &S, at: u64, size: u64) { add(s, at, size, 0x01, MEM_MAPPED); }
+pub fn withhold<S: Vm>(s: &S, at: u64, size: u64) { enter(s); add(s, at, size, 0x01, MEM_MAPPED); leave(s); }
 
 /// The highest free place of this size and alignment between two addresses of one of the PLACES.
 fn look_down<S: Place>(s: &S, place: usize, size: u64, low: u64, high: u64, align: u64) -> Option<u64> {
@@ -315,19 +371,22 @@ fn no_pages(pages: u64, at: u64) -> bool { peek(pages + (at >> 32) * 8) == 0 }
 /// Where the 4 GB with this address end, or `end` if that is before.
 fn part_end(at: u64, end: u64) -> u64 { least(end, ((at >> 32) + 1) << 32) }
 
-fn set_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
-    if value != 0 { set_some_pages(s, at, size, value); return; }
+/// Whether what the Mac allows with memory that it just made usable is all that this byte of the table says.
+fn as_made(value: u64) -> bool { value & (WRITE | GUARD) == WRITE }
+/// Gives pages this byte in the table. With `done` the Mac has them so already.
+fn set_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64, done: bool) {
+    if value != 0 { set_some_pages(s, at, size, value, done); return; }
     // A browser reserves a hundred gigabytes, takes what it wants of them and gives the rest back. To say of each of those pages that
     // there is nothing took 28 MB, and as much again for the translator's table.
     let mut here = at;
     while here < at + size {
         let end = part_end(here, at + size);
-        if !no_pages(s.t(PAGES), here) { set_some_pages(s, here, end - here, 0); }
+        if !no_pages(s.t(PAGES), here) { set_some_pages(s, here, end - here, 0, done); }
         here = end;
     }
 }
-fn set_some_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
-    if !s.mixed() { set_like_pages(s, at, size, value); return; }
+fn set_some_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64, done: bool) {
+    if !s.mixed() { set_like_pages(s, at, size, value, done); return; }
     let mut here = at;
     while here < at + size {
         let ec = is_ec(s, here);
@@ -336,19 +395,24 @@ fn set_some_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
             // 64 pages at once where there are none of that code.
             end += if !ec && end & 0x3FFFF == 0 && at + size - end >= 0x40000 && peek(s.p(EC_MAP) + (end >> 15)) == 0 { 0x40000 } else { 4096 };
         }
-        if ec { set_ec_pages(s, here, end - here, value); } else { set_like_pages(s, here, end - here, value); }
+        if ec { set_ec_pages(s, here, end - here, value); } else { set_like_pages(s, here, end - here, value, done); }
         here = end;
     }
 }
-fn set_like_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
+/// Two threads that made one part each would lose what the first wrote there: who lets the memory's lock go calls this before.
+fn make_parts<S: Vm>(s: &S, at: u64, size: u64) {
     let mut here = at;
     while here < at + size { make_part(s.t(PAGES), here); here = part_end(here, at + size); }
+}
+fn set_like_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64, done: bool) {
+    make_parts(s, at, size);
+    let mut here;
     if !s.rights(at, size, value) {
         if has_code(s.t(PAGES), at, size) { s.forget_code(at, size); }
         here = at;
         while here < at + size { set_page(s.t(PAGES), here, value); here += 4096; }
     }
-    s.guard(at, size, value);
+    if done { s.table_changed(at, size); } else { s.guard(at, size, value); }
 }
 
 // Pages of ARM64EC code, see `ec`. The translator goes by the table of pages, and so none of these has EXECUTE there: the program's own
@@ -379,8 +443,11 @@ pub fn mark_ec<S: Place>(s: &S, at: u64, size: u64, on: bool) {
 }
 /// Memory that was just made is for such code.
 pub fn make_ec<S: Vm>(s: &S, at: u64, size: u64, protect: u64) {
+    enter(s);
+    let _ = own(s, at);
     mark_ec(s, at, size, true);
-    if let Some(value) = bits(protect) { if page(s.t(PAGES), at) & COMMITTED_PAGE != 0 { set_pages(s, at, size, value); } }
+    if let Some(value) = bits(protect) { if page(s.t(PAGES), at) & COMMITTED_PAGE != 0 { set_pages(s, at, size, value, false); } }
+    leave(s);
 }
 fn set_ec_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
     let (run, write) = (value & EXECUTE != 0, value & WRITE != 0);
@@ -393,7 +460,7 @@ fn set_ec_pages<S: Vm>(s: &S, at: u64, size: u64, value: u64) {
         set_ec_bit(s, MAY_WRITE, here, write);
         here += 4096;
     }
-    set_like_pages(s, at, size, value & if write { !EXECUTE } else { !(EXECUTE | ONLY_EXECUTE) });
+    set_like_pages(s, at, size, value & if write { !EXECUTE } else { !(EXECUTE | ONLY_EXECUTE) }, false);
     // One that can be written, too, is made to run when it does.
     if run && !write && value & GUARD == 0 { close_ec(s, at, size); }
 }
@@ -409,7 +476,7 @@ pub fn run_ec<S: Vm>(s: &S, at: u64) -> bool {
     if !is_ec(s, at) || !ec_bit(s, MAY_RUN, at) || page(s.t(PAGES), at) & GUARD != 0 { return false; }
     // Another thread was faster.
     if ec_bit(s, MADE, at) { return true; }
-    set_like_pages(s, at, 4096, READ | COMMITTED_PAGE);
+    set_like_pages(s, at, 4096, READ | COMMITTED_PAGE, false);
     close_ec(s, at, 4096)
 }
 /// Something writes to a page of such code that may be written, and that ran since: now it can be, until it runs again.
@@ -418,7 +485,7 @@ pub fn open_ec<S: Vm>(s: &S, at: u64) -> bool {
     if !is_ec(s, at) || !ec_bit(s, MAY_WRITE, at) || !ec_bit(s, MADE, at) { return false; }
     if !s.ec_data(at, 4096) { return false; }
     set_ec_bit(s, MADE, at, false);
-    set_like_pages(s, at, 4096, READ | WRITE | COMMITTED_PAGE);
+    set_like_pages(s, at, 4096, READ | WRITE | COMMITTED_PAGE, false);
     true
 }
 /// A page's byte as the program is to hear of it, without what only the translator wants to know.
@@ -430,6 +497,28 @@ fn told<S: Place>(s: &S, at: u64) -> u64 {
 /// The process gets its first ARM64EC code. What that may do with memory is up to the Mac and not to the table, so the pages that are
 /// there get the rights that the table has.
 pub fn guard_all<S: Vm>(s: &S) {
+    // Who began while there was no such code is done first. What is kept has the Mac's rights, which code that nothing translates would meet.
+    enter(s);
+    let mut i = 0u64;
+    while i < s.p(REGION_COUNT) {
+        if peek(region(s, i) + 24) & HELD != 0 { leave(s); s.pause(); enter(s); i = 0; } else { i += 1; }
+    }
+    drop_kept(s, 0, HIGHEST);
+    i = 0;
+    while i < s.p(REGION_COUNT) {
+        let r = region(s, i);
+        if peek(r + 24) & OPEN != 0 {
+            let (pages, mut here, end) = (s.t(PAGES), peek(r), peek(r) + peek(r + 8));
+            while here < end {
+                let to = until(pages, here, end, COMMITTED_PAGE, 0);
+                if to != here { s.decommit(here, to - here); }
+                here = until(pages, to, end, COMMITTED_PAGE, COMMITTED_PAGE);
+            }
+            poke(r + 24, peek(r + 24) & !OPEN);
+        }
+        i += 1;
+    }
+    leave(s);
     let mut part = 0u64;
     while part < 1 << 15 {
         let bytes = peek(s.t(PAGES) + 8 * part);
@@ -448,25 +537,81 @@ pub fn guard_all<S: Vm>(s: &S) {
     }
 }
 
+/// The first page from `at` to `end` whose byte in the table isn't `want` in the bits of `mask`, or `end`.
+fn until(pages: u64, at: u64, end: u64, mask: u64, want: u64) -> u64 {
+    let eight = 0x0101010101010101u64;
+    let mut here = at;
+    while here < end {
+        let part = peek(pages + (here >> 32) * 8);
+        if part == 0 { if want != 0 { return here; } here = part_end(here, end); continue; }
+        let byte = part + ((here >> 12) & 0xFFFFF);
+        if here & 0x7FFF == 0 && end - here >= 0x8000 && peek(byte) & (mask * eight) == want * eight { here += 0x8000; continue; }
+        if peek8(byte) & mask != want { return here; }
+        here += 4096;
+    }
+    end
+}
+/// How many bytes of these pages are committed.
+fn committed_in(pages: u64, at: u64, end: u64) -> u64 {
+    let (mut here, mut sum) = (at, 0u64);
+    while here < end {
+        let from = until(pages, here, end, COMMITTED_PAGE, 0);
+        here = until(pages, from, end, COMMITTED_PAGE, COMMITTED_PAGE);
+        sum += here - from;
+    }
+    sum
+}
+
 /// Commits what isn't yet, and gives all the pages this protection.
 fn commit<S: Vm>(s: &S, at: u64, size: u64, value: u64) -> bool {
-    let mut here = at;
-    while here < at + size {
-        let mut end = here;
-        while end < at + size && page(s.t(PAGES), end) & COMMITTED_PAGE == 0 { end += 4096; }
-        if end != here {
-            if !s.commit(here, end - here) { return false; }
-            crate::k_memory::entered_working_set(s, here, end);
+    let (pages, end) = (s.t(PAGES), at + size);
+    let (mut here, mut new) = (at, 0u64);
+    while here < end {
+        let to = until(pages, here, end, COMMITTED_PAGE, 0);
+        if to != here {
+            if !s.commit(here, to - here) { return false; }
+            crate::k_memory::entered_working_set(s, here, to);
+            new += to - here;
+            s.set_p(COMMITTED, s.p(COMMITTED) + (to - here));
         }
-        s.set_p(COMMITTED, s.p(COMMITTED) + (end - here));
-        here = if end == here { here + 4096 } else { end };
+        here = until(pages, to, end, COMMITTED_PAGE, COMMITTED_PAGE);
     }
-    set_pages(s, at, size, value);
+    set_pages(s, at, size, value, new == size && as_made(value));
     true
+}
+
+/// The place for a new region: at `at` if it isn't 0, or where one of this size goes. `kept` says whether memory that is kept may have to
+/// go for it, which only who has the runtime's lock can see to.
+fn room<S: Vm>(s: &S, at: u64, size: u64, kind: u64, below: u64, kept: bool) -> Result<(u64, u64), u64> {
+    if at != 0 {
+        let base = at & !0xFFFF;
+        let whole = round_up(at + size, 4096) - base;
+        if !inside(s, base, whole) { return Err(CONFLICTING_ADDRESSES); }
+        if kept { drop_kept(s, base, base + round_up(whole, 0x10000)); }
+        return if free(s, base, round_up(whole, 0x10000)) { Ok((base, whole)) } else { Err(CONFLICTING_ADDRESSES) };
+    }
+    let whole = round_up(size, 4096);
+    // A 32-bit program's memory is below its limit. What comes before its image goes to the top, since the image may
+    // want its own place and no other.
+    let narrow = s.narrow();
+    let kind = if narrow && s.p(MODULE_COUNT) == 0 { kind | MEM_TOP_DOWN } else { kind };
+    let order: [usize; 3] = if narrow { let more = if s.p(NARROW) > 0x80000000 && (below == 0 || below > 0x80000000) { 1usize } else { 0 }; [0, more, more] } else if below != 0 && below <= 0x80000000 { [0, 0, 0] } else if below != 0 && below <= 0x100000000 { [1, 0, 0] } else { [3, 1, 0] };
+    loop {
+        for place in order.iter() {
+            if let Some(base) = look(s, *place, whole, kind & MEM_TOP_DOWN != 0) { return Ok((base, whole)); }
+        }
+        if !kept || !drop_kept(s, 0, HIGHEST) { return Err(NO_MEMORY); }
+    }
 }
 
 /// NtAllocateVirtualMemory: what it made, or a status. `below` limits the address if it isn't 0.
 pub fn allocate<S: Vm>(s: &S, at: u64, size: u64, kind: u64, protect: u64, below: u64) -> Result<(u64, u64), u64> {
+    enter(s);
+    let r = allocate_in(s, at, size, kind, protect, below);
+    leave(s);
+    r
+}
+fn allocate_in<S: Vm>(s: &S, at: u64, size: u64, kind: u64, protect: u64, below: u64) -> Result<(u64, u64), u64> {
     let Some(value) = bits(protect) else { return Err(INVALID_PAGE_PROTECTION); };
     if protect & 0xFF == 0x08 || protect & 0xFF == 0x80 { return Err(INVALID_PAGE_PROTECTION); }
     if size == 0 || size >> 47 != 0 { return Err(INVALID_PARAMETER_4); }
@@ -477,42 +622,25 @@ pub fn allocate<S: Vm>(s: &S, at: u64, size: u64, kind: u64, protect: u64, below
     }
     if kind & (MEM_RESET | MEM_RESET_UNDO) != 0 {
         if kind & (MEM_COMMIT | MEM_RESERVE) != 0 { return Err(INVALID_PARAMETER_5); }
-        if find(s, at).is_none() { return Err(CONFLICTING_ADDRESSES); }
+        if own(s, at).is_none() { return Err(CONFLICTING_ADDRESSES); }
         // The contents are gone. A program that hears that it can't have them back makes them again.
         if kind & MEM_RESET_UNDO != 0 { return Err(NO_MEMORY); }
         // What is beside the range in its first and last page is still wanted.
         let (from, to) = (round_up(at, 4096), (at + size) & !0xFFF);
-        if from < to { discard(s, from, to - from); }
+        if from < to { discard_in(s, from, to - from); }
         return Ok((at & !0xFFF, round_up(at + size, 4096) - (at & !0xFFF)));
     }
     if kind & MEM_RESERVE == 0 && at != 0 {
         let base = at & !0xFFF;
         let whole = round_up(at + size, 4096) - base;
-        let Some(r) = find(s, base) else { return Err(CONFLICTING_ADDRESSES); };
+        let Some(r) = own(s, base) else { return Err(CONFLICTING_ADDRESSES); };
         if base + whole > peek(r) + peek(r + 8) { return Err(CONFLICTING_ADDRESSES); }
         // In a view of a section with SEC_RESERVE, whose pages are all there from the start: they get this protection.
-        if peek(r + 24) & KIND == MEM_MAPPED && page(s.t(PAGES), base) & COMMITTED_PAGE != 0 { set_pages(s, base, whole, value); return Ok((base, whole)); }
-        if peek(r + 24) & !WAS != MEM_PRIVATE { return Err(CONFLICTING_ADDRESSES); }
+        if peek(r + 24) & KIND == MEM_MAPPED && page(s.t(PAGES), base) & COMMITTED_PAGE != 0 { set_pages(s, base, whole, value, false); return Ok((base, whole)); }
+        if peek(r + 24) & !(WAS | OPEN) != MEM_PRIVATE { return Err(CONFLICTING_ADDRESSES); }
         return if commit(s, base, whole, value) { Ok((base, whole)) } else { Err(NO_MEMORY) };
     }
-    let (base, whole) = if at != 0 {
-        let base = at & !0xFFFF;
-        let whole = round_up(at + size, 4096) - base;
-        if !inside(s, base, whole) || !free(s, base, round_up(whole, 0x10000)) { return Err(CONFLICTING_ADDRESSES); }
-        (base, whole)
-    } else {
-        let whole = round_up(size, 4096);
-        // A 32-bit program's memory is below its limit. What comes before its image goes to the top, since the image may
-        // want its own place and no other.
-        let narrow = s.narrow();
-        let kind = if narrow && s.p(MODULE_COUNT) == 0 { kind | MEM_TOP_DOWN } else { kind };
-        let order: [usize; 3] = if narrow { let more = if s.p(NARROW) > 0x80000000 && (below == 0 || below > 0x80000000) { 1usize } else { 0 }; [0, more, more] } else if below != 0 && below <= 0x80000000 { [0, 0, 0] } else if below != 0 && below <= 0x100000000 { [1, 0, 0] } else { [3, 1, 0] };
-        let mut found = None;
-        for place in order.iter() {
-            if found == None { found = look(s, *place, whole, kind & MEM_TOP_DOWN != 0); }
-        }
-        match found { Some(base) => (base, whole), None => return Err(NO_MEMORY) }
-    };
+    let (base, whole) = room(s, at, size, kind, below, true)?;
     if !add(s, base, whole, protect, MEM_PRIVATE) { return Err(NO_MEMORY); }
     // Where memory was given back, the Mac has several mappings side by side. Metal makes a buffer only of memory in one, so
     // the region gets one of its own.
@@ -524,11 +652,17 @@ pub fn allocate<S: Vm>(s: &S, at: u64, size: u64, kind: u64, protect: u64, below
 
 /// NtFreeVirtualMemory.
 pub fn release<S: Vm>(s: &S, at: u64, size: u64, kind: u64) -> Result<(u64, u64), u64> {
+    enter(s);
+    let r = release_in(s, at, size, kind);
+    leave(s);
+    r
+}
+fn release_in<S: Vm>(s: &S, at: u64, size: u64, kind: u64) -> Result<(u64, u64), u64> {
     // MEM_COALESCE_PLACEHOLDERS 1 and MEM_PRESERVE_PLACEHOLDER 2.
     if kind == MEM_RELEASE | 1 { return join(s, at, size); }
     if kind == MEM_RELEASE | 2 { return split(s, at, size); }
     if kind != MEM_RELEASE && kind != MEM_DECOMMIT { return Err(INVALID_PARAMETER_4); }
-    let Some(r) = find(s, at) else { return Err(MEMORY_NOT_ALLOCATED); };
+    let Some(r) = own(s, at) else { return Err(MEMORY_NOT_ALLOCATED); };
     if peek(r + 24) & KIND != MEM_PRIVATE { return Err(UNABLE_TO_DELETE_SECTION); }
     let (start, whole) = (peek(r), peek(r + 8));
     let (base, length) = if size == 0 {
@@ -537,7 +671,7 @@ pub fn release<S: Vm>(s: &S, at: u64, size: u64, kind: u64) -> Result<(u64, u64)
     } else { (at & !0xFFF, round_up(at + size, 4096) - (at & !0xFFF)) };
     if base + length > start + whole { return Err(UNABLE_TO_FREE_VM); }
     if kind == MEM_DECOMMIT {
-        drop_pages(s, base, length);
+        if peek(r + 24) & OPEN != 0 { clear_pages(s, base, length); s.renew(base, length); } else { drop_pages(s, base, length); }
         return Ok((base, length));
     }
     drop_pages(s, base, length);
@@ -551,16 +685,255 @@ pub fn release<S: Vm>(s: &S, at: u64, size: u64, kind: u64) -> Result<(u64, u64)
     Ok((base, length))
 }
 
-/// Gives back what these pages hold, which the program said it doesn't want. Only memory of its own that it may read and write, and
-/// that the translator made nothing of: the rest stays as it is.
-pub fn discard<S: Vm>(s: &S, at: u64, size: u64) {
-    let Some(r) = find(s, at) else { return; };
-    if peek(r + 24) & KIND != MEM_PRIVATE || at + size > peek(r) + peek(r + 8) { return; }
+// Memory that is kept. To give freed memory back to the Mac and to get other memory for the next allocation takes over a microsecond, and
+// about half of one for each page that is touched then, and the Mac does it for one thread at a time. So where nothing but the table of
+// pages keeps the program from its memory, the last few small regions that it freed stay as they are, without a page in the table. The
+// next allocation of the same size gets one, all zero again.
+
+/// Takes one of the kept regions from their list.
+fn forget_kept(list: u64, i: u64) {
+    let e = list + KEPT_LIST + 16 * i;
+    poke(list + KEPT_BYTES, peek(list + KEPT_BYTES) - peek(e + 8));
+    poke(list + KEPT_COUNT, peek(list + KEPT_COUNT) - 1);
+    copy(e, e + 16, 16 * (peek(list + KEPT_COUNT) - i));
+}
+/// Gives kept regions that have a part from `low` to `high` back to the Mac, and tells whether there were any. The caller has both locks.
+fn drop_kept<S: Vm>(s: &S, low: u64, high: u64) -> bool {
+    let list = s.p(REGIONS);
+    // One that `drop_oldest` has begun with is done soon.
+    let mut k = after(s, low);
+    while k < s.p(REGION_COUNT) && peek(region(s, k)) < high {
+        if peek(region(s, k) + 24) & (KEPT | HELD) == KEPT | HELD { leave(s); s.pause(); enter(s); k = after(s, low); } else { k += 1; }
+    }
+    let (mut i, mut some) = (0u64, false);
+    while i < peek(list + KEPT_COUNT) {
+        let (at, size) = (peek(list + KEPT_LIST + 16 * i), peek(list + KEPT_LIST + 16 * i + 8));
+        if at >= high || at + size <= low { i += 1; continue; }
+        forget_kept(list, i);
+        s.decommit(at, size);
+        remove(s, region(s, after(s, at)));
+        some = true;
+    }
+    some
+}
+/// The kept region of this size that was freed last, which this thread holds now, or 0.
+fn from_kept<S: Vm>(s: &S, size: u64, protect: u64, below: u64) -> u64 {
+    let list = s.p(REGIONS);
+    let mut i = peek(list + KEPT_COUNT);
+    while i > 0 {
+        i -= 1;
+        let at = peek(list + KEPT_LIST + 16 * i);
+        if peek(list + KEPT_LIST + 16 * i + 8) != size || below != 0 && at + size > below { continue; }
+        forget_kept(list, i);
+        let r = region(s, after(s, at));
+        s.count_change(list + CHANGES);
+        poke(r + 16, protect);
+        poke(r + 24, MEM_PRIVATE | HELD | OPEN);
+        s.count_change(list + CHANGES);
+        return at;
+    }
+    0
+}
+/// Whether nothing but the table of pages keeps the program from memory: only then may the Mac allow more than the table does.
+fn by_table<S: Place>(s: &S) -> bool { !s.arm() && !s.mixed() }
+fn any_ec<S: Place>(s: &S, at: u64, end: u64) -> bool {
+    if !s.mixed() { return false; }
     let mut here = at;
-    while here < at + size {
-        if page(s.t(PAGES), here) != READ | WRITE | COMMITTED_PAGE { return; }
+    while here < end {
+        if here & 0x3FFFF == 0 && peek(s.p(EC_MAP) + (here >> 15)) == 0 { here += 0x40000; continue; }
+        if is_ec(s, here) { return true; }
         here += 4096;
     }
+    false
+}
+
+/// `allocate` without the runtime's lock. None if it takes that, or can't be done: nothing has changed then.
+pub fn allocate_alone<S: Vm>(s: &S, at: u64, size: u64, kind: u64, protect: u64, below: u64) -> Option<(u64, u64)> {
+    let value = bits(protect)?;
+    if protect & 0x88 != 0 || size == 0 || size >> 47 != 0 || at > HIGHEST { return None; }
+    if kind & !(MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN) != 0 || kind & (MEM_COMMIT | MEM_RESERVE) == 0 { return None; }
+    if s.p(REGIONS) == 0 || s.p(WORKING_WATCH) != 0 { return None; }
+    if kind & MEM_RESERVE == 0 && at != 0 { return commit_alone(s, at & !0xFFF, round_up(at + size, 4096), value); }
+    enter(s);
+    if at == 0 && value == READ | WRITE | COMMITTED_PAGE && kind & (MEM_COMMIT | MEM_TOP_DOWN) == MEM_COMMIT && by_table(s) {
+        let whole = round_up(size, 4096);
+        let base = from_kept(s, whole, protect, below);
+        if base != 0 {
+            s.set_p(COMMITTED, s.p(COMMITTED) + whole);
+            leave(s);
+            fill(base, 0, whole);
+            set_pages(s, base, whole, value, true);
+            enter_done(s, base);
+            leave(s);
+            return Some((base, whole));
+        }
+    }
+    let found = room(s, at, size, kind, below, false);
+    let (base, whole) = match found { Ok(f) => f, Err(_) => { leave(s); return None; } };
+    let made = add(s, base, whole, protect, MEM_PRIVATE | HELD | if kind & MEM_COMMIT != 0 && by_table(s) { OPEN } else { 0 });
+    let again = base < s.p(GIVEN_BACK);
+    if kind & MEM_COMMIT != 0 { make_parts(s, base, whole); }
+    leave(s);
+    if !made { return None; }
+    if kind & MEM_COMMIT == 0 {
+        // See `allocate_in`.
+        if again { s.decommit(base, whole); }
+        enter_done(s, base);
+        leave(s);
+        return Some((base, whole));
+    }
+    let good = if again { s.renew(base, whole) } else { s.commit(base, whole) };
+    if good { set_pages(s, base, whole, value, as_made(value)); }
+    enter_done(s, base);
+    if good { s.set_p(COMMITTED, s.p(COMMITTED) + whole); } else if let Some(r) = find(s, base) { remove(s, r); }
+    leave(s);
+    if good { Some((base, whole)) } else { None }
+}
+/// Commits a part of a region. Where the Mac's rights count, only pages of which none is there yet: another thread may be about to run the others.
+fn commit_alone<S: Vm>(s: &S, base: u64, end: u64, value: u64) -> Option<(u64, u64)> {
+    enter(s);
+    let r = match own(s, base) { Some(r) => r, None => { leave(s); return None; } };
+    let (start, whole, sort) = (peek(r), peek(r + 8), peek(r + 24));
+    if sort & !(WAS | OPEN) != MEM_PRIVATE || end > start + whole { leave(s); return None; }
+    hold(r);
+    let table = by_table(s);
+    make_parts(s, base, end - base);
+    leave(s);
+    let pages = s.t(PAGES);
+    let had = committed_in(pages, base, end);
+    let mut good = (table || had == 0) && !any_ec(s, base, end);
+    let mut here = base;
+    // What is there with a guard page among it is left to who has the runtime's lock.
+    while good && had != 0 && here < end { if page(pages, here) & GUARD != 0 { good = false; } here += 4096; }
+    // The first commit opens all of the region, so that the next needs nothing of the Mac.
+    let opens = good && table && sort == MEM_PRIVATE;
+    if opens { good = s.commit(start, whole); }
+    here = if opens || sort & OPEN != 0 { end } else { base };
+    while good && here < end {
+        let to = until(pages, here, end, COMMITTED_PAGE, 0);
+        if to != here { good = s.commit(here, to - here); }
+        here = until(pages, to, end, COMMITTED_PAGE, COMMITTED_PAGE);
+    }
+    if good { set_pages(s, base, end - base, value, had == 0 && as_made(value)); }
+    enter_done(s, start);
+    if good && opens { if let Some(r) = find(s, start) { poke(r + 24, MEM_PRIVATE | OPEN); } }
+    if good { s.set_p(COMMITTED, s.p(COMMITTED) + (end - base - had)); }
+    leave(s);
+    if good { Some((base, end - base)) } else { None }
+}
+/// `release` without the runtime's lock, which it takes itself for a moment if the Mac is to have the memory back.
+pub fn release_alone<S: Sys>(s: &S, at: u64, size: u64, kind: u64) -> Option<(u64, u64)> {
+    if kind != MEM_RELEASE && kind != MEM_DECOMMIT || size >> 47 != 0 || at > HIGHEST { return None; }
+    if s.p(REGIONS) == 0 || s.p(WRITE_WATCHES) != 0 { return None; }
+    if kind == MEM_RELEASE && size == 0 { if let Some(r) = keep_freed(s, at) { return Some(r); } }
+    let mut open = false;
+    s.take_lock();
+    enter(s);
+    let place = match own(s, at) {
+        Some(r) => {
+            let (start, whole) = (peek(r), peek(r + 8));
+            let (base, length) = if size == 0 { (at & !0xFFF, whole) } else { (at & !0xFFF, round_up(at + size, 4096) - (at & !0xFFF)) };
+            let sort = peek(r + 24) & !OPEN;
+            open = peek(r + 24) & OPEN != 0;
+            let good = (sort == MEM_PRIVATE || sort == MEM_PRIVATE | WAS && kind == MEM_DECOMMIT) && base + length <= start + whole && (kind == MEM_DECOMMIT || base == start && length == whole);
+            if good { hold(r); Some((start, base, length)) } else { None }
+        }
+        None => None,
+    };
+    leave(s);
+    let (start, base, length) = match place { Some(p) => p, None => { s.let_lock_go(); return None; } };
+    let had = committed_in(s.t(PAGES), base, base + length);
+    set_pages(s, base, length, 0, true);
+    if kind == MEM_RELEASE { mark_ec(s, base, length, false); }
+    s.let_lock_go();
+    // Pages that weren't there have nothing to give back.
+    if open && kind == MEM_DECOMMIT { if had != 0 { s.renew(base, length); } } else if open || had != 0 { s.decommit(base, length); }
+    enter_done(s, start);
+    s.set_p(COMMITTED, s.p(COMMITTED) - had);
+    if (open || had != 0) && base + length > s.p(GIVEN_BACK) { s.set_p(GIVEN_BACK, base + length); }
+    if kind == MEM_RELEASE { if let Some(r) = find(s, start) { remove(s, r); } }
+    leave(s);
+    Some((base, length))
+}
+/// The whole region that begins here is kept for the next allocation of its size, if it is of plain memory.
+fn keep_freed<S: Sys>(s: &S, at: u64) -> Option<(u64, u64)> {
+    if !by_table(s) { return None; }
+    enter(s);
+    let r = match own(s, at) { Some(r) => r, None => { leave(s); return None; } };
+    let (start, whole) = (peek(r), peek(r + 8));
+    // What is left of a region that lost its beginning may start anywhere, and no new one does.
+    if start != at & !0xFFF || start & 0xFFFF != 0 || whole > MOST_KEPT || peek(r + 24) & !OPEN != MEM_PRIVATE || !by_table(s) { leave(s); return None; }
+    let list = s.p(REGIONS);
+    if peek(list + KEPT_COUNT) + peek(list + KEPT_COMING) >= KEPT_ROOM { leave(s); return None; }
+    poke(list + KEPT_COMING, peek(list + KEPT_COMING) + 1);
+    hold(r);
+    leave(s);
+    let good = until(s.t(PAGES), start, start + whole, 0xFF, READ | WRITE | COMMITTED_PAGE) == start + whole;
+    if good { set_pages(s, start, whole, 0, true); }
+    enter_done(s, start);
+    poke(list + KEPT_COMING, peek(list + KEPT_COMING) - 1);
+    if good {
+        s.set_p(COMMITTED, s.p(COMMITTED) - whole);
+        if start + whole > s.p(GIVEN_BACK) { s.set_p(GIVEN_BACK, start + whole); }
+        if let Some(r) = find(s, start) {
+            let e = list + KEPT_LIST + 16 * peek(list + KEPT_COUNT);
+            s.count_change(list + CHANGES);
+            poke(r + 24, MEM_PRIVATE | KEPT);
+            s.count_change(list + CHANGES);
+            poke(e, start);
+            poke(e + 8, whole);
+            poke(list + KEPT_COUNT, peek(list + KEPT_COUNT) + 1);
+            poke(list + KEPT_BYTES, peek(list + KEPT_BYTES) + whole);
+        }
+    }
+    let mut over = too_many(list);
+    leave(s);
+    while over { over = drop_oldest(s); }
+    if good { Some((start, whole)) } else { None }
+}
+/// Gives the oldest kept region back to the Mac if they are too much together, and tells whether they still are.
+fn drop_oldest<S: Sys>(s: &S) -> bool {
+    // Something that had the runtime's lock may still be writing there from before it was freed.
+    s.take_lock();
+    enter(s);
+    let list = s.p(REGIONS);
+    let (at, size) = (peek(list + KEPT_LIST), peek(list + KEPT_LIST + 8));
+    let over = too_many(list);
+    if over { forget_kept(list, 0); hold(region(s, after(s, at))); }
+    leave(s);
+    s.let_lock_go();
+    if !over { return false; }
+    s.decommit(at, size);
+    enter(s);
+    remove(s, region(s, after(s, at)));
+    let still = too_many(list);
+    leave(s);
+    still
+}
+/// So much gets another protection while the memory's lock is had: that is done sooner than the lock is had again.
+const MOST_AT_ONCE: u64 = 0x40000;
+/// `protect` without the runtime's lock, where only the table of pages has to change.
+pub fn protect_alone<S: Vm>(s: &S, at: u64, size: u64, protect: u64) -> Option<(u64, u64, u64)> {
+    if s.p(REGIONS) == 0 { return None; }
+    enter(s);
+    let place = if by_table(s) { held_for(s, at, size, protect) } else { Err(INVALID_ADDRESS) };
+    let (base, length, made, sort) = match place { Ok(p) => p, Err(_) => { leave(s); return None; } };
+    let few = length <= MOST_AT_ONCE;
+    let start = match find(s, base) { Some(r) => { if !few { hold(r); } peek(r) } None => base };
+    if !few { leave(s); }
+    let r = protect_pages(s, base, length, made, sort, protect);
+    if !few { enter_done(s, start); }
+    leave(s);
+    match r { Ok(r) => Some(r), Err(_) => None }
+}
+
+/// Gives back what these pages hold, which the program said it doesn't want. Only memory of its own that it may read and write, and
+/// that the translator made nothing of: the rest stays as it is.
+pub fn discard<S: Vm>(s: &S, at: u64, size: u64) { enter(s); discard_in(s, at, size); leave(s); }
+fn discard_in<S: Vm>(s: &S, at: u64, size: u64) {
+    let Some(r) = own(s, at) else { return; };
+    if peek(r + 24) & KIND != MEM_PRIVATE || at + size > peek(r) + peek(r + 8) { return; }
+    if until(s.t(PAGES), at, at + size, 0xFF, READ | WRITE | COMMITTED_PAGE) != at + size { return; }
     s.renew(at, size);
 }
 
@@ -569,7 +942,7 @@ pub fn discard<S: Vm>(s: &S, at: u64, size: u64) {
 /// A part of a placeholder, or of memory that took the place of one, becomes a placeholder of its own.
 fn split<S: Vm>(s: &S, at: u64, size: u64) -> Result<(u64, u64), u64> {
     if (at | size) & 0xFFF != 0 || size == 0 { return Err(INVALID_PARAMETER); }
-    let Some(r) = find(s, at) else { return Err(MEMORY_NOT_ALLOCATED); };
+    let Some(r) = own(s, at) else { return Err(MEMORY_NOT_ALLOCATED); };
     let (start, whole, protect, sort) = (peek(r), peek(r + 8), peek(r + 16), peek(r + 24));
     if sort & KIND != MEM_PRIVATE || sort & (PLACEHOLDER | WAS) == 0 || at + size > start + whole { return Err(CONFLICTING_ADDRESSES); }
     // A placeholder that is split has to have a part left over.
@@ -587,7 +960,7 @@ fn join<S: Vm>(s: &S, at: u64, size: u64) -> Result<(u64, u64), u64> {
     let mut here = at;
     let mut parts = 0u64;
     while here < at + size {
-        let Some(r) = find(s, here) else { return Err(CONFLICTING_ADDRESSES); };
+        let Some(r) = own(s, here) else { return Err(CONFLICTING_ADDRESSES); };
         if peek(r) != here || peek(r + 24) != MEM_PRIVATE | PLACEHOLDER { return Err(CONFLICTING_ADDRESSES); }
         here += peek(r + 8);
         parts += 1;
@@ -605,28 +978,56 @@ fn join<S: Vm>(s: &S, at: u64, size: u64) -> Result<(u64, u64), u64> {
     Ok((at, size))
 }
 /// A region just made is a placeholder.
-pub fn mark_placeholder<S: Vm>(s: &S, at: u64) { if let Some(r) = find(s, at) { poke(r + 24, MEM_PRIVATE | PLACEHOLDER); } }
-/// Takes away the placeholder that is exactly there, if one is.
-pub fn take_placeholder<S: Vm>(s: &S, at: u64, size: u64) -> bool {
-    let Some(r) = find(s, at) else { return false; };
-    if peek(r) != at || peek(r + 8) != size || peek(r + 24) != MEM_PRIVATE | PLACEHOLDER { return false; }
-    remove(s, r);
-    true
+pub fn mark_placeholder<S: Vm>(s: &S, at: u64) { enter(s); if let Some(r) = own(s, at) { poke(r + 24, MEM_PRIVATE | PLACEHOLDER); } leave(s); }
+fn placeholder<S: Vm>(s: &S, at: u64, size: u64) -> Option<u64> {
+    let r = own(s, at)?;
+    if peek(r) == at && peek(r + 8) == size && peek(r + 24) == MEM_PRIVATE | PLACEHOLDER { Some(r) } else { None }
 }
-pub fn put_placeholder<S: Vm>(s: &S, at: u64, size: u64) { add(s, at, size, 1, MEM_PRIVATE | PLACEHOLDER); }
-pub fn was_placeholder<S: Vm>(s: &S, at: u64) -> bool { match find(s, at) { Some(r) => peek(r + 24) & WAS != 0, None => false } }
-pub fn mark_replaced<S: Vm>(s: &S, at: u64) { if let Some(r) = find(s, at) { poke(r + 24, peek(r + 24) | WAS); } }
+/// Whether there is exactly this placeholder. If so the next `view_at` there takes its place, and nothing else does before.
+pub fn take_placeholder<S: Vm>(s: &S, at: u64, size: u64) -> bool {
+    enter(s);
+    let r = placeholder(s, at, size);
+    if let Some(r) = r { poke(r + 24, peek(r + 24) | TAKEN); }
+    leave(s);
+    r.is_some()
+}
+/// The view that was to take a placeholder's place couldn't be made.
+pub fn leave_placeholder<S: Vm>(s: &S, at: u64, size: u64) {
+    enter(s);
+    match find(s, at) {
+        Some(r) => if peek(r + 24) & TAKEN != 0 { poke(r + 24, peek(r + 24) & !TAKEN); },
+        None => if free(s, at, size) { put_placeholder(s, at, size); },
+    }
+    leave(s);
+}
+fn put_placeholder<S: Vm>(s: &S, at: u64, size: u64) { add(s, at, size, 1, MEM_PRIVATE | PLACEHOLDER); }
+pub fn was_placeholder<S: Vm>(s: &S, at: u64) -> bool { enter(s); let r = match find(s, at) { Some(r) => peek(r + 24) & WAS != 0, None => false }; leave(s); r }
+pub fn mark_replaced<S: Vm>(s: &S, at: u64) { enter(s); if let Some(r) = own(s, at) { poke(r + 24, peek(r + 24) | WAS); } leave(s); }
 /// Memory in the place of a placeholder.
 pub fn fill_placeholder<S: Vm>(s: &S, at: u64, size: u64, kind: u64, protect: u64) -> Result<(u64, u64), u64> {
     let Some(value) = bits(protect) else { return Err(INVALID_PAGE_PROTECTION); };
     if protect & 0x88 != 0 { return Err(INVALID_PAGE_PROTECTION); }
-    if !take_placeholder(s, at, size) { return Err(CONFLICTING_ADDRESSES); }
+    enter(s);
+    let Some(r) = placeholder(s, at, size) else { leave(s); return Err(CONFLICTING_ADDRESSES); };
+    remove(s, r);
     add(s, at, size, protect, MEM_PRIVATE | WAS);
-    if kind & MEM_COMMIT != 0 && !commit(s, at, size, value) { let _ = split(s, at, size); return Err(NO_MEMORY); }
-    Ok((at, size))
+    let good = kind & MEM_COMMIT == 0 || commit(s, at, size, value);
+    if !good { let _ = split(s, at, size); }
+    leave(s);
+    if good { Ok((at, size)) } else { Err(NO_MEMORY) }
 }
 /// A free place of this size and alignment with its first and last byte between two addresses.
 pub fn place_between<S: Vm>(s: &S, size: u64, lowest: u64, highest: u64, align: u64, down: bool) -> Option<u64> {
+    enter(s);
+    let r = between(s, size, lowest, highest, align, down);
+    leave(s);
+    r
+}
+fn between<S: Vm>(s: &S, size: u64, lowest: u64, highest: u64, align: u64, down: bool) -> Option<u64> {
+    let r = between_kept(s, size, lowest, highest, align, down);
+    if r.is_none() && drop_kept(s, lowest, highest) { between_kept(s, size, lowest, highest, align, down) } else { r }
+}
+fn between_kept<S: Vm>(s: &S, size: u64, lowest: u64, highest: u64, align: u64, down: bool) -> Option<u64> {
     let order: [usize; 6] = if s.narrow() { [0, 1, 1, 1, 1, 1] } else { [3, 1, 0, 2, 6, 4] };
     for place in order.iter() {
         let (low, high) = self::place(s, *place);
@@ -648,56 +1049,81 @@ pub fn place_between<S: Vm>(s: &S, size: u64, lowest: u64, highest: u64, align: 
     None
 }
 
+fn clear_pages<S: Vm>(s: &S, at: u64, size: u64) {
+    s.set_p(COMMITTED, s.p(COMMITTED) - committed_in(s.t(PAGES), at, at + size));
+    set_pages(s, at, size, 0, true);
+}
 fn drop_pages<S: Vm>(s: &S, at: u64, size: u64) {
-    let mut here = at;
-    while here < at + size {
-        if no_pages(s.t(PAGES), here) { here = part_end(here, at + size); continue; }
-        if page(s.t(PAGES), here) & COMMITTED_PAGE != 0 { s.set_p(COMMITTED, s.p(COMMITTED) - 4096); }
-        here += 4096;
-    }
+    clear_pages(s, at, size);
     s.decommit(at, size);
     if at + size > s.p(GIVEN_BACK) { s.set_p(GIVEN_BACK, at + size); }
-    set_pages(s, at, size, 0);
 }
 
-fn remove<S: Place>(s: &S, r: u64) {
+fn remove<S: Vm>(s: &S, r: u64) {
     let count = s.p(REGION_COUNT) - 1;
+    s.count_change(s.p(REGIONS) + CHANGES);
     copy(r, r + REGION, s.p(REGIONS) + count * REGION - r);
     s.set_p(REGION_COUNT, count);
+    s.count_change(s.p(REGIONS) + CHANGES);
     note_free(s, (r - s.p(REGIONS)) / REGION);
 }
 
 /// NtProtectVirtualMemory: the pages, and how the first was.
 pub fn protect<S: Vm>(s: &S, at: u64, size: u64, protect: u64) -> Result<(u64, u64, u64), u64> {
-    let Some(value) = bits(protect) else { return Err(INVALID_PAGE_PROTECTION); };
+    enter(s);
+    let r = match held_for(s, at, size, protect) { Ok(p) => protect_pages(s, p.0, p.1, p.2, p.3, protect), Err(e) => Err(e) };
+    leave(s);
+    r
+}
+/// Of the pages that a protection is for: their base and size, and the protection and kind of their region.
+fn held_for<S: Vm>(s: &S, at: u64, size: u64, protect: u64) -> Result<(u64, u64, u64, u64), u64> {
+    if bits(protect).is_none() { return Err(INVALID_PAGE_PROTECTION); }
     if size == 0 { return Err(INVALID_PARAMETER_3); }
     let base = at & !0xFFF;
     let length = round_up(at.wrapping_add(size), 4096).wrapping_sub(base);
-    let Some(r) = find(s, base) else { return Err(INVALID_ADDRESS); };
+    let Some(r) = own(s, base) else { return Err(INVALID_ADDRESS); };
     if base + length > peek(r) + peek(r + 8) { return Err(INVALID_ADDRESS); }
-    let mut here = base;
-    while here < base + length {
-        if page(s.t(PAGES), here) & COMMITTED_PAGE == 0 { return Err(NOT_COMMITTED); }
-        here += 4096;
-    }
+    Ok((base, length, peek(r + 16), peek(r + 24)))
+}
+fn protect_pages<S: Vm>(s: &S, base: u64, length: u64, made: u64, sort: u64, protect: u64) -> Result<(u64, u64, u64), u64> {
+    let Some(value) = bits(protect) else { return Err(INVALID_PAGE_PROTECTION); };
+    if until(s.t(PAGES), base, base + length, COMMITTED_PAGE, COMMITTED_PAGE) != base + length { return Err(NOT_COMMITTED); }
     // A writable page of an image is the process's own from the start.
-    let image = peek(r + 24) & KIND == MEM_IMAGE;
+    let image = sort & KIND == MEM_IMAGE;
     // A view gets no more rights than it was mapped with: VirtualProtect's documentation wants them compatible. One that was mapped to
     // be copied when it is written can be that again.
-    let (given, wanted) = (peek(r + 16) & 0xFF, protect & 0xFF);
-    let copied = peek(r + 24) & KIND == MEM_MAPPED && (given == 0x08 && wanted == 0x08 || given == 0x80);
+    let (given, wanted) = (made & 0xFF, protect & 0xFF);
+    let copied = sort & KIND == MEM_MAPPED && (given == 0x08 && wanted == 0x08 || given == 0x80);
     if protect & 0x88 != 0 && !image && !copied { return Err(INVALID_PAGE_PROTECTION); }
-    if peek(r + 24) & KIND == MEM_MAPPED && (wanted & 0x44 != 0 && given & 0x22 != 0 || wanted & 0x70 != 0 && given < 0x10) { return Err(SECTION_PROTECTION); }
+    if sort & KIND == MEM_MAPPED && (wanted & 0x44 != 0 && given & 0x22 != 0 || wanted & 0x70 != 0 && given < 0x10) { return Err(SECTION_PROTECTION); }
     let old = constant(told(s, base));
-    set_pages(s, base, length, value);
+    set_pages(s, base, length, value, false);
     Ok((base, length, old))
 }
 
 /// What MEMORY_BASIC_INFORMATION has: the base, the region's base and protection, the size, state, protection, kind.
-pub fn query<S: Place>(s: &S, at: u64) -> Option<(u64, u64, u64, u64, u64, u64, u64)> {
-    if at > HIGHEST { return None; }
+pub fn query<S: Vm>(s: &S, at: u64) -> Option<(u64, u64, u64, u64, u64, u64, u64)> {
+    if at > HIGHEST || s.p(REGIONS) == 0 { return None; }
+    // Without the lock, and once more if the regions changed meanwhile. Nothing that this reads is ever given back.
+    let word = s.p(REGIONS) + CHANGES;
+    let mut tries = 0u64;
+    while tries < 8 {
+        let before = s.seen(word);
+        if before & 1 == 0 {
+            let r = look_up(s, at);
+            if s.still(word, before) { return r; }
+        }
+        tries += 1;
+    }
+    enter(s);
+    let r = look_up(s, at);
+    leave(s);
+    r
+}
+fn look_up<S: Place>(s: &S, at: u64) -> Option<(u64, u64, u64, u64, u64, u64, u64)> {
     let base = at & !0xFFF;
-    let i = after(s, base);
+    let mut i = after(s, base);
+    while i < s.p(REGION_COUNT) && peek(region(s, i) + 24) & KEPT != 0 { i += 1; }
     let next = if i < s.p(REGION_COUNT) { peek(region(s, i)) } else { HIGHEST + 1 };
     if next > base {
         // Between regions it is free, or the host's, which the guest is told is reserved.
@@ -738,11 +1164,18 @@ pub fn query<S: Place>(s: &S, at: u64) -> Option<(u64, u64, u64, u64, u64, u64, 
 const LIBRARIES_END: u64 = 0x7FF7DE000000;
 /// Room for an image: at `wanted` if that is free, and else where Windows would put one.
 pub fn image<S: Vm>(s: &S, wanted: u64, size: u64, library: bool) -> Option<u64> {
+    enter(s);
+    let r = image_in(s, wanted, size, library);
+    leave(s);
+    r
+}
+fn image_in<S: Vm>(s: &S, wanted: u64, size: u64, library: bool) -> Option<u64> {
     let whole = round_up(size, 4096);
+    if inside(s, wanted, whole) { drop_kept(s, wanted, wanted + whole); }
     let place = if inside(s, wanted, whole) && wanted & 0xFFFF == 0 && free(s, wanted, whole) { Some(wanted) } else { None };
     let found = match place {
         Some(at) => Some(at),
-        None => if s.narrow() { look(s, 0, whole, true) } else if let (true, Some(at)) = (library, place_between(s, whole, self::place(s, 4).0, LIBRARIES_END - 1, 0x10000, true)) { Some(at) } else { match look(s, if library { 4 } else { 2 }, whole, true) { Some(at) => Some(at), None => look(s, 4, whole, true) } },
+        None => if s.narrow() { look(s, 0, whole, true) } else if let (true, Some(at)) = (library, between(s, whole, self::place(s, 4).0, LIBRARIES_END - 1, 0x10000, true)) { Some(at) } else { match look(s, if library { 4 } else { 2 }, whole, true) { Some(at) => Some(at), None => look(s, 4, whole, true) } },
     };
     let Some(at) = found else { return None; };
     if !add(s, at, whole, 0x80, MEM_IMAGE) { return None; }
@@ -750,16 +1183,24 @@ pub fn image<S: Vm>(s: &S, wanted: u64, size: u64, library: bool) -> Option<u64>
 }
 
 pub fn image_pages<S: Vm>(s: &S, at: u64, size: u64, protect: u64) -> bool {
-    match bits(protect) { Some(value) => commit(s, at, round_up(size, 4096), value), None => false }
+    match bits(protect) { Some(value) => { enter(s); let _ = own(s, at); let r = commit(s, at, round_up(size, 4096), value); leave(s); r } None => false }
 }
 
 /// Room for a view of a section, a region of its own: at `at` if it isn't 0, and else where an allocation would go.
 pub fn view<S: Vm>(s: &S, at: u64, size: u64, protect: u64) -> Option<u64> { view_at(s, at, size, protect, 0xFFFF) }
 /// The same, for an address that is a multiple of `grain` + 1.
 pub fn view_at<S: Vm>(s: &S, at: u64, size: u64, protect: u64, grain: u64) -> Option<u64> {
+    enter(s);
+    let r = view_in(s, at, size, protect, grain);
+    leave(s);
+    r
+}
+fn view_in<S: Vm>(s: &S, at: u64, size: u64, protect: u64, grain: u64) -> Option<u64> {
     let whole = round_up(size, 4096);
     let mut found = None;
     if at != 0 {
+        if let Some(r) = own(s, at) { if peek(r + 24) & TAKEN != 0 { remove(s, r); } }
+        drop_kept(s, at, at + round_up(whole, grain + 1));
         if at & grain == 0 && inside(s, at, whole) && free(s, at, round_up(whole, grain + 1)) { found = Some(at); }
     } else {
         let more = if s.p(NARROW) > 0x80000000 { 1usize } else { 0 };
@@ -767,6 +1208,7 @@ pub fn view_at<S: Vm>(s: &S, at: u64, size: u64, protect: u64, grain: u64) -> Op
         for place in order.iter() {
             if found == None { found = look(s, *place, whole, false); }
         }
+        if found == None && drop_kept(s, 0, HIGHEST) { return view_in(s, at, size, protect, grain); }
     }
     let Some(base) = found else { return None; };
     if !add(s, base, whole, protect, MEM_MAPPED) { return None; }
@@ -775,9 +1217,11 @@ pub fn view_at<S: Vm>(s: &S, at: u64, size: u64, protect: u64, grain: u64) -> Op
 
 /// Memory above 4 GB in a 32-bit process, where the runtime has structures for its functions, see `narrow`.
 pub fn window<S: Vm>(s: &S, size: u64) -> Option<u64> {
-    let Some(at) = look(s, 3, size, false) else { return None; };
-    if !add(s, at, size, 4, MEM_PRIVATE) || !commit(s, at, size, READ | WRITE | COMMITTED_PAGE) { return None; }
-    Some(at)
+    enter(s);
+    let at = look(s, 3, size, false);
+    let good = match at { Some(at) => add(s, at, size, 4, MEM_PRIVATE) && commit(s, at, size, READ | WRITE | COMMITTED_PAGE), None => false };
+    leave(s);
+    if good { at } else { None }
 }
 
 // How a view's pages are the file's: a copy of its own, the file's to read and write, or the file's to read.
@@ -788,56 +1232,65 @@ pub const VIEW_READS: u64 = 2;
 pub fn view_pages<S: Vm>(s: &S, at: u64, size: u64, protect: u64, how: u64) -> bool {
     let Some(value) = bits(protect) else { return false; };
     let size = round_up(size, 4096);
-    if how != VIEW_READS { return commit(s, at, size, value); }
+    enter(s);
+    let _ = own(s, at);
     // The Mac lets nobody write there, the runtime neither.
-    s.set_p(COMMITTED, s.p(COMMITTED) + size);
-    set_pages(s, at, size, value);
-    true
+    let good = if how == VIEW_READS { s.set_p(COMMITTED, s.p(COMMITTED) + size); set_pages(s, at, size, value, false); true } else { commit(s, at, size, value) };
+    leave(s);
+    good
 }
 
 /// Where the region with this address ends, or 0 if there is none.
-pub fn end_of<S: Place>(s: &S, at: u64) -> u64 { match find(s, at) { Some(r) => peek(r) + peek(r + 8), None => 0 } }
+pub fn end_of<S: Vm>(s: &S, at: u64) -> u64 { enter(s); let end = match find(s, at) { Some(r) => peek(r) + peek(r + 8), None => 0 }; leave(s); end }
+/// Of the region with this address the base, the size, the protection and the kind with its marks.
+fn region_of<S: Vm>(s: &S, at: u64) -> Option<(u64, u64, u64, u64)> {
+    enter(s);
+    let r = match find(s, at) { Some(r) => Some((peek(r), peek(r + 8), peek(r + 16), peek(r + 24) & !HELD)), None => None };
+    leave(s);
+    r
+}
 
 /// What one page is: its protection and the kind of its memory, or None if it isn't committed.
-pub fn page_kind<S: Place>(s: &S, at: u64) -> Option<(u64, u64)> {
+pub fn page_kind<S: Vm>(s: &S, at: u64) -> Option<(u64, u64)> {
     let may = told(s, at);
     if may & COMMITTED_PAGE == 0 { return None; }
-    match find(s, at) { Some(r) => Some((constant(may), peek(r + 24) & KIND)), None => None }
+    match region_of(s, at) { Some(r) => Some((constant(may), r.3 & KIND)), None => None }
 }
 
 /// The view that has this address: its base and size.
-pub fn view_of<S: Place>(s: &S, at: u64) -> Option<(u64, u64)> {
-    match find(s, at) { Some(r) => if is_view(r) { Some((peek(r), peek(r + 8))) } else { None }, None => None }
+pub fn view_of<S: Vm>(s: &S, at: u64) -> Option<(u64, u64)> {
+    match region_of(s, at) { Some(r) => if is_view(r.3) { Some((r.0, r.1)) } else { None }, None => None }
 }
 /// A loaded module is a view of its image too: a program may unmap one, as some do to put a section of their own in its place,
 /// and the loader goes on listing it.
-fn is_view(r: u64) -> bool { peek(r + 24) & KIND == MEM_MAPPED || peek(r + 24) & KIND == MEM_IMAGE }
+fn is_view(sort: u64) -> bool { sort & KIND == MEM_MAPPED || sort & KIND == MEM_IMAGE }
 /// Makes a view one of an image, which has the kind of memory that a loaded image has.
-pub fn mark_image<S: Vm>(s: &S, at: u64) { if let Some(r) = find(s, at) { poke(r + 16, 0x80); poke(r + 24, MEM_IMAGE | WAS); } }
+pub fn mark_image<S: Vm>(s: &S, at: u64) { enter(s); if let Some(r) = own(s, at) { poke(r + 16, 0x80); poke(r + 24, MEM_IMAGE | WAS); } leave(s); }
 /// The view of an image that has this address: its base and size.
-pub fn image_view<S: Place>(s: &S, at: u64) -> Option<(u64, u64)> {
-    match find(s, at) { Some(r) => if peek(r + 24) == MEM_IMAGE | WAS { Some((peek(r), peek(r + 8))) } else { None }, None => None }
+pub fn image_view<S: Vm>(s: &S, at: u64) -> Option<(u64, u64)> {
+    match region_of(s, at) { Some(r) => if r.3 == MEM_IMAGE | WAS { Some((r.0, r.1)) } else { None }, None => None }
 }
 
 /// Takes away the view that has this address, and gives whether there was one.
-pub fn drop_view<S: Vm>(s: &S, at: u64) -> bool {
-    match find(s, at) {
-        Some(r) => {
-            if !is_view(r) { return false; }
-            drop_pages(s, peek(r), peek(r + 8));
-            mark_ec(s, peek(r), peek(r + 8), false);
+pub fn drop_view<S: Vm>(s: &S, at: u64) -> bool { drop_mapped(s, at, false, false) }
+/// The same, and its place is a placeholder from the same moment on.
+pub fn drop_view_to_placeholder<S: Vm>(s: &S, at: u64) -> bool { drop_mapped(s, at, false, true) }
+pub fn drop_image<S: Vm>(s: &S, at: u64) { drop_mapped(s, at, true, false); }
+fn drop_mapped<S: Vm>(s: &S, at: u64, any: bool, placeholder: bool) -> bool {
+    enter(s);
+    let good = match own(s, at) {
+        Some(r) => if any || is_view(peek(r + 24)) {
+            let (base, size) = (peek(r), peek(r + 8));
+            drop_pages(s, base, size);
+            mark_ec(s, base, size, false);
             remove(s, r);
+            if placeholder { put_placeholder(s, base, size); }
             true
-        }
+        } else { false },
         None => false,
-    }
-}
-
-pub fn drop_image<S: Vm>(s: &S, at: u64) {
-    match find(s, at) {
-        Some(r) => { drop_pages(s, peek(r), peek(r + 8)); mark_ec(s, peek(r), peek(r + 8), false); remove(s, r); }
-        None => {}
-    }
+    };
+    leave(s);
+    good
 }
 
 /// Where the host has the page that the guest sees at SHARED.
@@ -851,23 +1304,31 @@ pub fn shared<S: Vm>(s: &S) { if s.commit(shared_here(s), 4096) { set_page(s.t(P
 pub fn grow<S: Vm>(s: &S, at: u64) -> bool {
     let page_at = at & !0xFFF;
     if at < s.t(STACK_LOW) || at >= s.t(STACK_HIGH) || page(s.t(PAGES), page_at) & GUARD == 0 { return false; }
+    enter(s);
+    let _ = own(s, page_at);
     set_page(s.t(PAGES), page_at, READ | WRITE | COMMITTED_PAGE);
     s.guard(page_at, 4096, READ | WRITE | COMMITTED_PAGE);
-    poke(s.t(TEB) + 0x10, page_at);
-    if s.narrow() && s.t(TEB32) != 0 { poke32(s.t(TEB32) + 8, page_at); }
     let next = page_at - 4096;
     // The last page stays out of reach.
-    if next <= s.t(STACK_LOW) { return false; }
-    commit(s, next, 4096, READ | WRITE | GUARD | COMMITTED_PAGE)
+    let good = next > s.t(STACK_LOW) && commit(s, next, 4096, READ | WRITE | GUARD | COMMITTED_PAGE);
+    leave(s);
+    poke(s.t(TEB) + 0x10, page_at);
+    if s.narrow() && s.t(TEB32) != 0 { poke32(s.t(TEB32) + 8, page_at); }
+    good
 }
 
 /// Takes the guard off a page that isn't of the stack, and tells whether it had one.
 pub fn unguard<S: Vm>(s: &S, at: u64) -> bool {
+    enter(s);
+    let _ = own(s, at);
     let value = page(s.t(PAGES), at);
-    if value & GUARD == 0 { return false; }
-    set_page(s.t(PAGES), at, value & !GUARD);
-    s.guard(at & !0xFFF, 4096, value & !GUARD);
-    true
+    let had = value & GUARD != 0;
+    if had {
+        set_page(s.t(PAGES), at, value & !GUARD);
+        s.guard(at & !0xFFF, 4096, value & !GUARD);
+    }
+    leave(s);
+    had
 }
 
 /// Writes 8 bytes of an image that the program itself may not be able to write.

@@ -21,7 +21,11 @@ compile() { clang -target arm64-apple-macos27.0 ${MAST_VERSION:+"-DMAST_VERSION_
 
 rm -rf build/host "$framework"
 mkdir -p build/host "$app/Contents/MacOS" "$version"/{Libraries,Headers,Resources,Helpers}
-for part in dispatch arm ec shims entry threads launch keychain native narrow; do compile -I . -x assembler-with-cpp -c "host/$part.s" -o "build/host/$part.o"; done
+for part in dispatch arm ec ec-quick ec-reads ec-heap ec-crt shims entry threads launch keychain native narrow; do compile -I . -x assembler-with-cpp -c "host/$part.s" -o "build/host/$part.o"; done
+# A quick function for x86-64 code alone makes ARM64EC programs slower: they would cross over for what the runtime does sooner. Those left out call
+# the program back or are about x86-64's own registers.
+left=$(comm -23 <(sed -n 's/^    { "\([^"]*\)".*/\1/p' build/quick.h | grep -vxE 'KiUserExceptionDispatcher|RtlCaptureContext|(qsort|bsearch)(_s)?' | sort) <(nm build/host/ec-*.o | sed -n 's/.* _mast_ecq_//p' | sort))
+[ -z "$left" ] || { echo "quick in signatures/guest.s but not in host/ec-*.s:" $left >&2; exit 1; }
 compile -I . -x assembler-with-cpp -c build/thunks.s -o build/host/thunks.o
 # The readers in Blood: a library with nothing to be seen from outside.
 bash readers/build.sh

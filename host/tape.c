@@ -241,7 +241,7 @@ static u64 get_signed(void) { u64 v = get_number(); return v >> 1 ^ (0 - (v & 1)
     X(WAITPID) X(KILL) X(PIPE) X(SPAWN) X(CONFINE) X(OFFLINE) X(INTERFACES) X(APPS) X(CRASH) X(SECTRUST) X(CERTIFICATE) X(CFDATA) X(CFARRAY) X(CFSTRING) X(CFCHARACTERS) \
     X(DISPLAY) X(EXECUTABLE) X(MSYNC) X(TRY_LOCK) X(STEAL_LOCK) X(THREAD_INFO) X(SOCKETPAIR) X(RECV) X(SEND) X(SETSOCKOPT) X(SOCKET) X(BIND) X(LISTEN) X(ACCEPT) X(CONNECT) \
     X(SHUTDOWN) X(POLL) X(GETSOCKOPT) X(SENDMSG) X(RECVMSG) X(SOCKNAME) X(PEERNAME) X(KQUEUE) X(KEVENT) X(ADDRINFO) X(NAMEINFO) X(HOSTNAME) X(IFINDEX) X(IFNAME) \
-    X(SERVICE) X(PROTOCOL) X(RUSAGE) X(OWN_USAGE) X(UI) X(GDI) X(HOST_COUNTS) X(SECURE) X(LOCALE) X(CHANGES) X(SOCKETS) X(SHARE_WORD) X(VIEW) X(NAME_AT) X(SET_BORN)
+    X(SERVICE) X(PROTOCOL) X(RUSAGE) X(OWN_USAGE) X(UI) X(GDI) X(HOST_COUNTS) X(SECURE) X(LOCALE) X(CHANGES) X(SOCKETS) X(SHARE_WORD) X(VIEW) X(NAME_AT) X(SET_BORN) X(DUP2)
 enum { NOTHING,
 #define X(n) T_##n,
     CALLS(X)
@@ -1052,6 +1052,7 @@ PATH2(open, T_OPENFILE, (u64 path, u64 flags, u64 mode), flags, 0, opened(0, pat
 PATH2(openat, T_OPENAT, (u64 fd, u64 path, u64 flags, u64 mode), fd, flags, opened(fd, path, flags, mode, 1))
 PATH2(close, T_CLOSE, (u64 fd), fd, 0, close((int)fd))
 PATH2(dup, T_DUP, (u64 fd), fd, 0, dup((int)fd))
+PATH2(dup2, T_DUP2, (u64 fd, u64 to), fd, to, dup2((int)fd, (int)to))
 PATH2(ftruncate, T_FTRUNCATE, (u64 fd, u64 size), fd, size, ftruncate((int)fd, (off_t)size))
 PATH2(fsync, T_FSYNC, (u64 fd), fd, 0, fsync((int)fd))
 PATH2(mkdirat, T_MKDIRAT, (u64 fd, u64 path, u64 mode), fd, 0, mkdirat((int)fd, P(path), (mode_t)mode))

@@ -135,6 +135,7 @@ posix_spawnattr_setsigmask runtime::host::posix_spawnattr_setsigmask ii>i
 posix_spawnattr_set_4k_page_size_np runtime::host::posix_spawnattr_set_4k_page_size_np i>i
 posix_spawn_file_actions_init runtime::host::posix_spawn_file_actions_init i>i
 posix_spawn_file_actions_destroy runtime::host::posix_spawn_file_actions_destroy i>i
+tape_dup2 runtime::host::dup2 ii>i
 posix_spawn_file_actions_adddup2 runtime::host::posix_spawn_file_actions_adddup2 iii>i
 posix_spawn_file_actions_addinherit_np runtime::host::posix_spawn_file_actions_addinherit_np ii>i
 posix_spawn_file_actions_addopen runtime::host::posix_spawn_file_actions_addopen iiiii>i
@@ -209,6 +210,9 @@ mast_end_thread runtime::host::mast_end_thread >i
 tape_start_watcher runtime::host::mast_start_watcher i>i
 mast_exchange runtime::host::mast_exchange iiii>i
 mast_lock_word runtime::host::mast_lock_word i>i
+mast_count_change runtime::host::mast_count_change i>i
+mast_seen runtime::host::mast_seen i>i
+mast_still runtime::host::mast_still ii>i
 os_unfair_lock_unlock runtime::host::os_unfair_lock_unlock i>i
 mast_folder_begin runtime::host::mast_folder_begin i>i
 mast_folder_block runtime::host::mast_folder_block iiii>i
@@ -291,6 +295,8 @@ mast_arm_apart runtime::host::mast_arm_apart ii>i
 mast_ec_start runtime::host::mast_ec_start i>i
 mast_ec_helper runtime::host::mast_ec_helper i>i
 mast_ec_put_thunk runtime::host::mast_ec_put_thunk i>i
+mast_ec_library runtime::host::mast_ec_library i>i
+mast_ec_breaks runtime::host::mast_ec_breaks ii>i
 mast_ec_code runtime::host::mast_ec_code ii>i
 mast_ec_data runtime::host::mast_ec_data ii>i
 mast_taped runtime::host::mast_taped >i

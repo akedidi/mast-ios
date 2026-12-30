@@ -32,6 +32,16 @@ play() { # NAME [HZ LEVEL SECONDS]
   if MAST_AUDIO_FILE="$out/$name.wav" timeout 90 "$mast" run "$program" "$name" 2>&1 | tee "$out/$name.txt" && grep -q "^$name: done, 0 failed" "$out/$name.txt" && { [ $# = 0 ] || python3 "$root/tests/audio/check.py" "$out/$name.wav" "$@"; }; then echo "  ok"; else echo "  FAILED"; failed=$((failed + 1)); fi
 }
 play layout
+if [[ -z $only || " $only " = *" full "* ]]; then
+  i686-w64-mingw32-gcc -O1 -Wall -static "$here/full.c" -o "$out/full.exe"
+  echo "full"
+  if timeout 90 "$mast" run full.exe > "$out/full.txt" 2>&1; then echo "  ok"; else cat "$out/full.txt"; echo "  FAILED"; failed=$((failed + 1)); fi
+fi
+if [[ -z $only || " $only " = *" names "* ]]; then
+  $compiler-gcc -O1 -Wall -static "$here/names.c" -o "$out/names.exe"
+  echo "names"
+  if timeout 90 "$mast" run names.exe > "$out/names.txt" 2>&1; then echo "  ok"; else cat "$out/names.txt"; echo "  FAILED"; failed=$((failed + 1)); fi
+fi
 for part in reader hevc sound files async streams platform sources decoders converters registered write; do play $part; done
 for part in session grab sink engine texture play; do play $part; done
 for part in graph windowless grabber capture custom devices dxcore; do play $part; done

@@ -67,4 +67,13 @@ import Testing
         #expect(try String(contentsOf: folder.appending(path: "Watched/game.exe-12.txt"), encoding: .utf8).hasPrefix("mast: password=…\n"))
         #expect(try String(contentsOf: folder.appending(path: "What happened.txt"), encoding: .utf8) == "It ended. My mail is …\n")
     }
+
+    /// Only macOS's own no counts, which a test can't bring about: neither a folder that is readable nor the file's own permissions, nor none.
+    @Test func whatTheFilesPermissionsRefuseIsNotMacOS() throws {
+        let stand = try Stand(), program = stand.root.appending(path: "a.exe")
+        try Data().write(to: program)
+        #expect(Files.refused(program) == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: program.path)
+        #expect(Files.refused(program) == nil && Files.refused(stand.root.appending(path: "none/b.exe")) == nil)
+    }
 }

@@ -455,15 +455,15 @@ fn system_time(p: u64) -> Option<u64> {
 }
 /// How far the Mac's zone is ahead of UTC, in units of 100 ns that may be negative.
 fn ahead<S: Sys>(s: &S, time: u64) -> u64 { s.ahead(unix(time)).0.wrapping_mul(10000000) }
-pub fn GetSystemTime<S: Sys>(s: &S, to: u64) -> Answer { put_system(s.span(to, 16, WRITE)?, s.now()); Ok(0) }
+pub fn GetSystemTime<S: Sys>(s: &S, to: u64) -> Answer { put_system(s.span(to, 16, WRITE)?, crate::reads::time(s)); Ok(0) }
 /// Now in the Mac's zone, in units of 100 ns from 1601.
-pub fn local_now<S: Sys>(s: &S) -> u64 { let now = s.now(); now.wrapping_add(ahead(s, now)) }
+pub fn local_now<S: Sys>(s: &S) -> u64 { let now = crate::reads::time(s); now.wrapping_add(ahead(s, now)) }
 /// The clock is the Mac's, which a program may not set: the token never holds SeSystemtimePrivilege.
 pub fn SetSystemTime<S: Sys>(s: &S, from: u64) -> Answer { s.span(from, 16, READ)?; crate::k_base::fail(s, 1314) }
 pub fn SetLocalTime<S: Sys>(s: &S, from: u64) -> Answer { s.span(from, 16, READ)?; crate::k_base::fail(s, 1314) }
-pub fn GetLocalTime<S: Sys>(s: &S, to: u64) -> Answer { let now = s.now(); put_system(s.span(to, 16, WRITE)?, now.wrapping_add(ahead(s, now))); Ok(0) }
-pub fn GetSystemTimeAsFileTime<S: Sys>(s: &S, to: u64) -> Answer { s.w64(to, s.now())?; Ok(0) }
-pub fn GetSystemTimePreciseAsFileTime<S: Sys>(s: &S, to: u64) -> Answer { s.w64(to, s.now())?; Ok(0) }
+pub fn GetLocalTime<S: Sys>(s: &S, to: u64) -> Answer { let now = crate::reads::time(s); put_system(s.span(to, 16, WRITE)?, now.wrapping_add(ahead(s, now))); Ok(0) }
+pub fn GetSystemTimeAsFileTime<S: Sys>(s: &S, to: u64) -> Answer { s.w64(to, crate::reads::time(s))?; Ok(0) }
+pub fn GetSystemTimePreciseAsFileTime<S: Sys>(s: &S, to: u64) -> Answer { GetSystemTimeAsFileTime(s, to) }
 pub fn SystemTimeToFileTime<S: Sys>(s: &S, from: u64, to: u64) -> Answer { match system_time(s.span(from, 16, READ)?) { Some(t) => { s.w64(to, t)?; Ok(1) } None => fail(s, ERROR_BAD_PARAMETER) } }
 pub fn FileTimeToSystemTime<S: Sys>(s: &S, from: u64, to: u64) -> Answer { let t = s.r64(from)?; if negative(t) { return fail(s, ERROR_BAD_PARAMETER); } put_system(s.span(to, 16, WRITE)?, t); Ok(1) }
 /// These two use the zone's offset of today, whatever the date is.

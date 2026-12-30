@@ -561,9 +561,23 @@ pub fn by_name<S: Sys>(s: &S, image: Image, name: u64, count: u64) -> Result<Exp
     let d = image.at(s, start, 40)?;
     let (names, ordinals) = (peek32(d + 32), peek32(d + 36));
     let (mut low, mut high) = (0u64, peek32(d + 24));
+    // The names and their list are usually all within the directory. If the program can read that, each needs no look of its own.
+    let end = start + size;
+    let listed = names >= start && names + 4 * high <= end && image.at(s, start, size).is_ok();
     while low < high {
         let middle = (low + high) / 2;
-        let (at, n) = image.text(s, image.field(s, names + 4 * middle)?)?;
+        let place = if listed { peek32(image.base + names + 4 * middle) } else { image.field(s, names + 4 * middle)? };
+        if listed && place >= start && place < end {
+            let mut i = 0u64;
+            while place + i < end && i < count && peek8(image.base + place + i) == peek8(name + i) && peek8(name + i) != 0 { i += 1; }
+            if place + i < end {
+                let (a, b) = (peek8(image.base + place + i), if i < count { peek8(name + i) } else { 0 });
+                if a == b { return function(s, image, peek16(image.at(s, ordinals + 2 * middle, 2)?)); }
+                if a < b { low = middle + 1; } else { high = middle; }
+                continue;
+            }
+        }
+        let (at, n) = image.text(s, place)?;
         let mut i = 0u64;
         while i < n && i < count && peek8(at + i) == peek8(name + i) { i += 1; }
         let (a, b) = (if i < n { peek8(at + i) } else { 0 }, if i < count { peek8(name + i) } else { 0 });
