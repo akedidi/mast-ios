@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "include/mast.h"
+#include "addon-catalog.h"
 
 // From runtime/src/check.rt: the DLLs that are nowhere, see `lacking`.
 extern mast_status mast_lacking(const char *path, const char *place, const char *more, char **to);
@@ -33,33 +34,7 @@ extern size_t mast_game_folder(const char *program);
 extern uint64_t mast_folder_find(const char *program, uint64_t *to, uint64_t size); // host/folders.c
 extern size_t mast_folder_above(const char *path, size_t size);
 
-// The packages.
-enum { NOTHING, VC2005, VC2008, VC2010, VC2012, VC2013, VC14, DIRECTX, OPENAL, PHYSX };
-static NSString *const names[] = {nil, @"Microsoft Visual C++ 2005", @"Microsoft Visual C++ 2008", @"Microsoft Visual C++ 2010", @"Microsoft Visual C++ 2012",
-    @"Microsoft Visual C++ 2013", @"Microsoft Visual C++ 2015-2022", @"Microsoft DirectX End-User Runtime", @"OpenAL", @"NVIDIA PhysX System Software"};
-static const char *machine_name(uint32_t machine) { return machine == 0x14C ? "x86" : machine == 0xAA64 ? "arm64" : "x64"; }
-
-// The package that has a DLL, whose name is in small letters. Those of Visual C++ by "Determining which DLLs to redistribute" and
-// "Visual C++ compiler and runtime versions" on learn.microsoft.com; those that end in `d` are for developers, and no package has them.
-static int package_of(const char *dll) {
-    static const char *const visual[] = {"msvcp", "msvcr", "vcruntime", "concrt", "vccorlib", "vcomp", "vcamp", "mfcm", "mfc", "atl"};
-    for (size_t i = 0; i < sizeof visual / sizeof *visual; i++) {
-        size_t n = strlen(visual[i]);
-        if (strncmp(dll, visual[i], n) || dll[n] < '0' || dll[n] > '9') continue;
-        char *rest;
-        long version = strtol(dll + n, &rest, 10);
-        size_t left = strcspn(rest, ".");
-        if (left && rest[left - 1] == 'd' && (left == 1 || rest[left - 2] == 'u' || (rest[left - 2] >= '0' && rest[left - 2] <= '9'))) return NOTHING;
-        return version == 80 ? VC2005 : version == 90 ? VC2008 : version == 100 ? VC2010 : version == 110 ? VC2012 : version == 120 ? VC2013 : version == 140 ? VC14 : NOTHING;
-    }
-    static const char *const direct[] = {"d3dx9_", "d3dx10", "d3dx11_", "d3dcompiler_3", "d3dcompiler_40", "d3dcompiler_41", "d3dcompiler_42", "d3dcompiler_43", "d3dcsx_", "xinput1_1.", "xinput1_2.", "xinput1_3.", "xaudio2_", "x3daudio1_", "xactengine", "xapofx1_"};
-    for (size_t i = 0; i < sizeof direct / sizeof *direct; i++) if (!strncmp(dll, direct[i], strlen(direct[i]))) return DIRECTX;
-    if (!strcmp(dll, "openal32.dll")) return OPENAL;
-    if (!strncmp(dll, "physxloader", 11)) return PHYSX;
-    return NOTHING;
-}
 enum { MOST = 256 << 20 };        // more than any of the downloads has
-static BOOL has_kinds(int package) { return package >= VC2005 && package <= VC14; }
 
 // Microsoft's own file for a package, or nil. Visual C++'s are of "Microsoft Visual C++ Redistributable latest supported downloads" on
 // learn.microsoft.com, but for the one of 2005, which that page sends to details.aspx?id=26347 of microsoft.com/download. DirectX's web
@@ -82,7 +57,8 @@ static NSString *download_of(int package, uint32_t machine) {
 
 // The person's name for it. Those of Visual C++ are apart for each kind of processor.
 static NSString *package_name(int package, uint32_t machine) {
-    return has_kinds(package) ? [NSString stringWithFormat:@"%@ (%s)", names[package], machine_name(machine)] : names[package];
+    char name[128];
+    return [NSString stringWithUTF8String:addon_label(package, machine, name, sizeof name)];
 }
 
 // Where a DLL is for a program of 64 or of 32 bits, as the loader looks: installed in the container at `place`, which may be NULL, or in
@@ -484,7 +460,7 @@ mast_status mast_lack_fetch(mast_lack *lack, int (*heard)(uint64_t done, uint64_
     if (!lack || lack->struct_size < sizeof *lack || !lack->download || !lack->package || lack->fetched) return MAST_INVALID_ARGUMENT;
     @autoreleasepool {
         int package = NOTHING;
-        for (int i = VC2005; i <= PHYSX; i++) if (!strncmp(lack->package, [names[i] UTF8String], strlen([names[i] UTF8String]))) package = i;
+        for (int i = VC2005; i <= PHYSX; i++) if (!strncmp(lack->package, addon_names[i], strlen(addon_names[i]))) package = i;
         const char *kind = strrchr(lack->package, '(');
         uint32_t machine = !has_kinds(package) || !kind ? 0 : !strcmp(kind, "(x86)") ? 0x14C : !strcmp(kind, "(arm64)") ? 0xAA64 : 0x8664;
         NSString *address = [NSString stringWithUTF8String:lack->download];
@@ -529,15 +505,7 @@ mast_status mast_lack_fetch(mast_lack *lack, int (*heard)(uint64_t done, uint64_
 }
 
 const char *mast_addon_name(const char *dll, uint32_t machine) {
-    static _Thread_local char name[128];
-    if (!dll) return NULL;
-    char low[128];
-    snprintf(low, sizeof low, "%s", dll);
-    for (char *p = low; *p; p++) *p = (char)tolower(*p);
-    int package = package_of(low);
-    if (!package) return NULL;
-    @autoreleasepool { snprintf(name, sizeof name, "%s", [package_name(package, machine) UTF8String]); }
-    return name;
+    return addon_name(dll, machine);
 }
 
 // For `mast run`, which asks nothing: what is missing, and what to do about it.

@@ -12,7 +12,8 @@ import struct
 import subprocess
 import time
 
-ROOT = Path(__file__).resolve().parents[1]
+from project_paths import MAST, ROOT
+
 BUNDLE = "fr.aniskedidi.mast.layout"
 
 
@@ -37,7 +38,7 @@ def main():
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
         run("xcrun", "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios17.4-simulator", "-isysroot", sdk,
             "-fobjc-arc", "-c", "tests/ui_mock.m", "-o", app / "mock.o")
-        source = ROOT / "upstream/mast/ios/app"
+        source = MAST / "ios/app"
         for file, name in [(source / "GraphicsPolicy.m", "graphics"), (ROOT / "tests/ios_graphics.m", "graphics-tests"), (source / "MiniPlayer.m", "mini-player")]:
             run("xcrun", "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios17.4-simulator", "-isysroot", sdk,
                 "-fobjc-arc", "-fblocks", "-c", file, "-o", app / (name + ".o"))

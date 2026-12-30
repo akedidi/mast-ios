@@ -1,6 +1,7 @@
 // Copyright 2026 MetalSharp
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include <stdint.h>
 
 // Runs a console program and waits until it ends: 0, and its exit code in *status. The container is a folder that can
 // be written, and the resources are the folder that ios/build.sh makes. What the program prints goes to descriptor 1.
@@ -24,3 +25,6 @@ void mast_ios_stop_all(void);
 // Opt in to the host microphone for the next session and its child programs.
 // Obtain iOS recording permission in the host app before enabling it.
 void mast_ios_microphone(int on);
+// Known redistributable for a Windows DLL and PE machine. The caller owns no
+// storage. A non-null result remains valid until this thread's next call.
+const char *mast_addon_name(const char *dll, uint32_t machine);

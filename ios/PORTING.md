@@ -93,8 +93,10 @@ a count of individual Windows APIs.
   reuse. The simulator exercised repeated offscreen draws and parent/child
   overlap. A copy with a live guest object is retired. Presentation and the
   cleanup of Direct2D/DirectWrite/WIC, GDI+ and COM services remain to verify.
-- [ ] Additional-component management and public framework API: implement and
-  validate the missing addon/lacks lifecycle rather than export empty symbols.
+- [ ] Additional-component management and public framework API: the iOS
+  framework now exposes Mast's shared redistributable catalog through
+  `mast_addon_name`. Dependency scanning, installer selection, approval and
+  installation remain to port.
 - [ ] Mono/.NET and SDL: extend simulator coverage beyond the managed generics
   and exception test and the eight SDL subsystem initializers. The input bridge
   can be reused after running the SDL test three times in one simulator host.
@@ -113,6 +115,8 @@ a count of individual Windows APIs.
 - [ ] Distribution core and framework: Rattle build and relevant complete suites
   for CPU/runtime changes, iPhone app and runtime-copy builds, then physical
   iPhone/Duo checks. A quick Rust development core is not a distribution core.
+  Once the matching CPU and runtime LLVM files are generated, use
+  `ios/dev/scripts/build_ios.py --rattle --llvm PATH` to build both for iOS.
 
 Finder, Dock and the macOS menu bar need appropriate iOS equivalents where
 useful; their literal presence is not an iOS acceptance criterion. A platform

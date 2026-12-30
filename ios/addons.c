@@ -8,10 +8,16 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "host/addon-catalog.h"
+#include "ios/ios.h"
 
 #ifdef MAST_IOS_SIGNER
 #include "ios/held.h"
 #endif
+
+const char *mast_addon_name(const char *dll, uint32_t machine) {
+    return addon_name(dll, machine);
+}
 
 static int leaf(const char *name) {
     return name && *name && !strchr(name, '/') && !strchr(name, '\\') && strcmp(name, ".") && strcmp(name, "..");

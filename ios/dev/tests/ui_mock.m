@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // UI-only simulator backend: no Windows runtime or measured game performance.
 #import "ui_mock.h"
-#import "../upstream/mast/ios/app/MiniPlayer.h"
+#import "../../app/MiniPlayer.h"
 static BOOL session;
 static MastMiniPlayerHost *miniHost;
 static UIView *miniParent;
@@ -55,6 +55,13 @@ int MastMockReleaseCount(void) { return releases; }
 + (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments {
     (void)executable; (void)profile; (void)environment; (void)arguments; session = YES; return YES;
 }
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(NSString *)choices {
+    return [self startProgram:executable profile:profile environment:environment arguments:arguments];
+}
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments choices:(NSString *)choices preferLegacyDirect3D:(BOOL)preferLegacyDirect3D {
+    (void)preferLegacyDirect3D;
+    return [self startProgram:executable profile:profile environment:environment arguments:arguments choices:choices];
+}
 + (void)stopGame { session = NO; }
 + (BOOL)setMiniPlayer:(BOOL)enabled {
     if (enabled && !session) return NO;
@@ -80,7 +87,7 @@ int MastMockReleaseCount(void) { return releases; }
 + (void)pointerViewX:(double)x y:(double)y button:(int)button phase:(int)phase {}
 + (void)mouseButton:(int)button down:(BOOL)held {}
 + (void)scrollX:(int)x y:(int)y {}
-+ (void)shortcut:(int)usage modifiers:(int)modifiers {}
++ (void)shortcut:(int)usage modifiers:(int)modifiers { input_event(@{@"usage": @(usage), @"modifiers": @(modifiers)}); }
 + (void)typeText:(NSString *)text {}
 + (void)button:(int)mask down:(BOOL)held { input_event(@{@"mask": @(mask), @"down": @(held)}); }
 + (void)axis:(int)axis value:(float)value { input_event(@{@"axis": @(axis), @"value": @(value)}); }

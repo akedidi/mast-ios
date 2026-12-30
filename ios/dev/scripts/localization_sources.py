@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Inventory Swift UI literals, retaining nested interpolation expressions."""
-from pathlib import Path
 import json
 
-ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "upstream/mast/ios/app"
+from project_paths import MAST, ROOT
+
+APP = MAST / "ios/app"
 FILES = ["Library.swift", "LibrarySupport.swift", "StoreIntegration.swift", "ProgramImportView.swift", "LauncherViews.swift", "DesktopControls.swift", "Artwork.swift", "ArtworkSupport.swift", "MiniPlayer.swift"]
 
 

@@ -2,6 +2,45 @@
 import XCTest
 
 final class TouchDeliveryUITests: XCTestCase {
+    @MainActor func testProgramToolbar() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "fr.aniskedidi.mast.layout")
+        app.launchEnvironment["MAST_UI_INTERACTIVE"] = "program"
+        app.launch()
+
+        let shortcuts = app.buttons["windowsKeyboardShortcuts"]
+        XCTAssertTrue(shortcuts.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Échap"].exists)
+        XCTAssertTrue(app.buttons["Afficher ou masquer le clavier"].isHittable)
+        let toolbar = XCTAttachment(screenshot: app.screenshot())
+        toolbar.name = "Barre des programmes"
+        toolbar.lifetime = .keepAlways
+        add(toolbar)
+
+        shortcuts.tap()
+        XCTAssertTrue(app.buttons["Échap"].waitForExistence(timeout: 5))
+        let menu = XCTAttachment(screenshot: app.screenshot())
+        menu.name = "Raccourcis des programmes"
+        menu.lifetime = .keepAlways
+        add(menu)
+        app.buttons["Échap"].tap()
+
+        shortcuts.tap()
+        app.buttons["Édition"].tap()
+        app.buttons["Tout sélectionner"].tap()
+
+        let drag = app.buttons["Glisser"]
+        XCTAssertTrue(drag.isHittable)
+        drag.tap()
+        XCTAssertTrue(app.buttons["Relâcher"].exists)
+        let pointer = app.buttons["Mode de pointage"]
+        pointer.tap()
+        app.buttons["Toucher direct"].tap()
+        XCTAssertEqual(pointer.value as? String, "Toucher direct")
+        XCTAssertTrue(drag.exists, "Le changement de pointage relâche le glisser")
+    }
+
     @MainActor func testLauncherAdaptiveLibrary() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait

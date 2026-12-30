@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Local iOS development build of Mast using Xcode and its SDK.
+"""Build Mast for iOS using Xcode and its SDK.
 
 The quick core is exclusively for local experiments, as required by Mast.
 Release builds must use the Rattle-generated, iOS-adjusted LLVM core instead.
@@ -115,15 +115,37 @@ def quick_core(out, target, llvm):
             run(sys.executable, "ios/tools/state.py", out / "runtime.a")
 
 
+def rattle_input_errors():
+    missing = []
+    for crate, entry in (("cpu", "x86_run"), ("runtime", "mast_start")):
+        ir = MAST / "build" / crate / "arm64.ll"
+        if ir.is_file():
+            with ir.open() as lines:
+                if any(line.startswith("define ") and f"@{entry}(" in line for line in lines):
+                    continue
+        missing.append(f"{ir.relative_to(MAST)} (definition of {entry})")
+    functions = MAST / "build/cpu/Functions"
+    if not functions.is_file():
+        missing.append(str(functions.relative_to(MAST)))
+    return missing
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--llvm", type=Path, required=True, help="LLVM bin folder, with clang, lld and llvm-objcopy")
     parser.add_argument("--simulator", action="store_true")
-    parser.add_argument("--skip-core", action="store_true")
+    core = parser.add_mutually_exclusive_group()
+    core.add_argument("--skip-core", action="store_true")
+    core.add_argument("--rattle", action="store_true", help="Compile the generated Rattle CPU and runtime IR for iOS")
     parser.add_argument("--parts", nargs="+", default=["readers", "host", "resources", "copies", "app"])
     args = parser.parse_args()
     if args.simulator:
         parser.error("Simulator support requires a separate output tree; use a physical iPhone for now")
+    if args.rattle:
+        missing = rattle_input_errors()
+        if missing:
+            parser.error("Rattle inputs are incomplete: " + ", ".join(missing))
+        args.parts = ["core", *(part for part in args.parts if part != "core")]
     llvm = args.llvm.resolve()
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
     mac_sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
@@ -152,7 +174,7 @@ def main():
     if not include.exists():
         include.symlink_to(Path(sdk) / "usr/include")
     env = dict(os.environ, LLVM=str(bins), DARWIN=str(darwin), IOS_SDK=sdk)
-    if not args.skip_core:
+    if not args.skip_core and not args.rattle:
         quick_core(out, "aarch64-apple-ios", llvm)
     if not args.skip_core or not (MAST / "build/thunks.s").exists():
         run(sys.executable, "tools/signatures.py", "build", str(llvm / "clang"))

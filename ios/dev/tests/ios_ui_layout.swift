@@ -33,9 +33,18 @@ final class LayoutHarnessController: UIViewController {
             host.view.frame = view.bounds; host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             return
         }
-        if ProcessInfo.processInfo.environment["MAST_UI_INTERACTIVE"] != nil {
-            MastMockGameSession(true); MastMockControllers(false)
-            let model = ShellModel(); model.setTouchControls(true)
+        if let interactive = ProcessInfo.processInfo.environment["MAST_UI_INTERACTIVE"] {
+            if interactive == "program" {
+                UserDefaults.standard.removeObject(forKey: "Notes/Notes.exe")
+                LibraryLanguage.shared.selection = "fr"
+                MastMockSession(true)
+                view.window?.overrideUserInterfaceStyle = .dark
+            } else {
+                MastMockGameSession(true)
+            }
+            MastMockControllers(false)
+            let model = ShellModel()
+            if interactive != "program" { model.setTouchControls(true) }
             let host = UIHostingController(rootView: ZStack { Color.black; PlayerOverlay(model: model) }.preferredColorScheme(.dark))
             addChild(host); view.addSubview(host.view); host.didMove(toParent: self)
             host.view.frame = view.bounds; host.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]

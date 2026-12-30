@@ -2,6 +2,7 @@
 // Link-only interoperability probe. Do not run this executable on the host.
 #import <MastRuntime/MastRuntime.h>
 int main(void) {
+    if (!mast_addon_name("MSVCP140.dll", 0x8664)) return 1;
     int status = 0;
     mast_ios_microphone(0);
     mast_ios_translate(0);

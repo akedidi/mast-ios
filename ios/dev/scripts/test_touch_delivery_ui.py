@@ -19,12 +19,13 @@ def run(*args, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings-only", action="store_true", help="Exercise settings tabs, graphics choices, persistence and the in-game Display shortcut")
+    parser.add_argument("--program-controls-only", action="store_true", help="Exercise the Windows program toolbar and shortcut delivery")
     parser.add_argument("--pip-only", action="store_true", help="Exercise the movable mini player and restore the existing session")
     parser.add_argument("--launchers-only", action="store_true", help="Exercise launcher search, filtering, installer state, resizing and game import")
     parser.add_argument("--launchers-quick", action="store_true", help="Check adaptive store navigation and search keyboard without the full organization path")
     parser.add_argument("--simulator", help="Optional dedicated simulator UUID")
     args = parser.parse_args()
-    if sum([args.settings_only, args.pip_only, args.launchers_only]) > 1:
+    if sum([args.settings_only, args.program_controls_only, args.pip_only, args.launchers_only]) > 1:
         parser.error("Choose one focused suite")
     # Both suites use the same isolated simulator and app container.
     lock_path = ROOT / "artifacts/.mast-ui-test.lock"
@@ -63,6 +64,10 @@ A00000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {CODE_SI
     events = container / "Documents/touch-delivery.jsonl"
     events.unlink(missing_ok=True)
     selection = []
+    if args.program_controls_only:
+        results = ROOT / "reports/program-controls" / ("navigation-" + str(time.time_ns()) + ".xcresult")
+        results.parent.mkdir(parents=True, exist_ok=True)
+        selection = ["-only-testing:MastGestureTests/TouchDeliveryUITests/testProgramToolbar", "-resultBundlePath", results]
     if args.settings_only:
         results = ROOT / "reports/settings-ui" / ("navigation-" + str(time.time_ns()) + ".xcresult")
         results.parent.mkdir(parents=True, exist_ok=True)
@@ -78,6 +83,11 @@ A00000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {CODE_SI
         selection = ["-only-testing:MastGestureTests/TouchDeliveryUITests/" + test_name, "-resultBundlePath", results]
     run("xcodebuild", "-project", project, "-scheme", "MastGestureTests", "-destination", "id=" + simulator,
         "-derivedDataPath", project.parent / "DerivedData", "-parallel-testing-enabled", "NO", *selection, "test")
+    if args.program_controls_only:
+        keys = [json.loads(line) for line in events.read_text().splitlines()]
+        assert keys == [{"usage": 41, "modifiers": 0}, {"usage": 4, "modifiers": 2}], keys
+        print("PASS: Esc and Ctrl+A reached the mock backend; toolbar, shortcut hierarchy and pointer mode checked")
+        return
     if args.launchers_only:
         result = dict(passed=True, resultBundle=str(results), scope="Real XCTest taps: store-library tabs/sidebar, Steam installer/client distinction, game search, rotation with store preservation, local game reassignment to GOG and persistence after relaunch, secondary Epic setup with MSI preflight, game import. Simulated Windows backend; no actual Windows launcher, manifest discovery or physical Duo validation.")
         result["simulator"] = simulator
