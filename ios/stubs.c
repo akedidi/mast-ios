@@ -18,6 +18,9 @@
 #define FAILS(name) uint64_t name(void) { errno = ENOTSUP; return ~0ull; }
 NO(mast_tls) // GnuTLS isn't there yet: a program with a TLS of Windows' own (Schannel) has none, and those of bridges/net have the system's
 NO(mast_sockets) NO(mast_signer)
+#ifndef MAST_IOS_CHANGES
+NO(mast_changes)
+#endif
 #ifndef MAST_IOS_LOCALE
 NO(mast_keychain_quiet) FAILS(mast_own_key)
 NO(mast_locale)

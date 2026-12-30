@@ -1,14 +1,16 @@
-// Copyright 2026 MetalSharp
 // SPDX-License-Identifier: AGPL-3.0-only
-// iOS has no public FSEvents API. Diff bounded, physical directory snapshots
-// on the runtime's existing watcher thread. No extra thread outlives a guest.
+// iOS has no public FSEvents service. This backend samples the visible upper /
+// lower directory image on the runtime's existing notification thread (or a
+// synchronous caller). It creates no additional threads or dispatch callbacks.
+// Short-lived changes between samples cannot be observed; see docs/ios.md.
+// Host ABI: Mast's host/changes.c and runtime/src/changes.rt. Filesystem API:
+// Apple's fts(3), fcntl(2), stat(2) and POSIX clock_gettime/nanosleep.
+#include "ios/changes.h"
 #include "ios/held.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <fts.h>
 #include <limits.h>
-#include <pthread.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,243 +18,335 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef MAST_IOS_CHANGE_LIMIT
+#define MAST_IOS_CHANGE_LIMIT 8192
+#endif
+#ifndef MAST_IOS_CHANGE_POLL_NS
+#define MAST_IOS_CHANGE_POLL_NS 200000000
+#endif
+#define MOST_WATCHES 64
+#define LOST 0xFF
+#define P(x) ((void *)(uintptr_t)(x))
 enum { WATCH = 1, WAIT, WAKE, NEXT, DROP, CLEAR, STOP };
-enum { ADDED = 1, REMOVED, MODIFIED, OLD_NAME, NEW_NAME, LOST = 255 };
-#ifndef MAST_IOS_CHANGES_LIMIT
-#define MAST_IOS_CHANGES_LIMIT 50000
-#endif
-#ifndef MAST_IOS_CHANGES_QUEUE
-#define MAST_IOS_CHANGES_QUEUE 4096
-#endif
+enum { ADDED = 1, REMOVED, MODIFIED, OLD_NAME, NEW_NAME };
+
 typedef struct {
     char *name;
-    struct stat s;
-    unsigned lower, matched;
+    struct stat st;
+    int upper, used;
 } Entry;
-typedef struct { Entry *at; size_t count, room; int failed; } Snapshot;
+typedef struct { Entry *all; size_t count, capacity; } Image;
 typedef struct Change { struct Change *next; uint32_t action; char name[]; } Change;
 typedef struct Watch {
     struct Watch *next;
-    pthread_mutex_t lock;
-    int directory, lower, subtree, lost;
+    uint64_t handle, ticket, sampled;
+    char *root, *lower;
+    int subtree, lost, failed;
     uint32_t filter;
-    uint64_t ticket;
-    struct timespec root_time;
-    Snapshot known;
+    Image image;
     Change *first, **end;
-    size_t queued;
+    size_t count;
 } Watch;
-static pthread_mutex_t watches_lock = PTHREAD_MUTEX_INITIALIZER;
-static Watch *watches;
 
-static void dispose(Snapshot *s) {
-    for (size_t i = 0; i < s->count; i++) free(s->at[i].name);
-    free(s->at); *s = (Snapshot){0};
+// Protected while busy: iOS must never terminate a guest with this mutex held.
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static Watch *watches;
+static uint64_t next_handle = 1;
+static unsigned watch_count;
+
+static uint64_t now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
-static int by_name(const void *a, const void *b) { return strcmp(((const Entry *)a)->name, ((const Entry *)b)->name); }
-static void add(Snapshot *s, const char *name, const struct stat *st, unsigned lower) {
-    if (s->count >= MAST_IOS_CHANGES_LIMIT) { s->failed = 1; return; }
-    if (s->count == s->room) {
-        size_t room = s->room ? s->room * 2 : 128;
-        Entry *more = realloc(s->at, room * sizeof *more);
-        if (!more) { s->failed = 1; return; }
-        s->at = more; s->room = room;
+static void image_free(Image *image) {
+    for (size_t i = 0; i < image->count; i++) free(image->all[i].name);
+    free(image->all);
+    memset(image, 0, sizeof *image);
+}
+static int image_add(Image *image, const char *name, const struct stat *st, int upper) {
+    if (image->count == MAST_IOS_CHANGE_LIMIT) { errno = ENOSPC; return 0; }
+    if (image->count == image->capacity) {
+        size_t n = image->capacity ? image->capacity * 2 : 32;
+        Entry *all = realloc(image->all, n * sizeof *all);
+        if (!all) return 0;
+        image->all = all;
+        image->capacity = n;
     }
     char *copy = strdup(name);
-    if (!copy) { s->failed = 1; return; }
-    s->at[s->count++] = (Entry){copy, *st, lower, 0};
+    if (!copy) return 0;
+    image->all[image->count++] = (Entry){.name = copy, .st = *st, .upper = upper};
+    return 1;
 }
-static int hidden(const char *path) {
-    for (const char *p = path; p && *p; p = strchr(p, '/')) {
-        if (*p == '/') p++;
-        if (!strncmp(p, ".mast.", 6)) return 1;
+static int by_name(const void *a, const void *b) { return strcmp(((const Entry *)a)->name, ((const Entry *)b)->name); }
+static const Entry *named(const Image *image, const char *name) {
+    Entry key = {.name = (char *)name};
+    return image->count ? bsearch(&key, image->all, image->count, sizeof key, by_name) : NULL;
+}
+static int under(const char *name, const char *folder) {
+    size_t n = strlen(folder);
+    return !strncmp(name, folder, n) && name[n] == '/';
+}
+static int hidden(const Image *upper, const Image *marks, const char *name) {
+    char path[PATH_MAX];
+    if (strlcpy(path, name, sizeof path) >= sizeof path) return 1;
+    if (named(upper, name)) return 1;
+    for (char *p = path + strlen(path);;) {
+        *p = 0;
+        if (named(marks, path)) return 1;
+        const Entry *entry = named(upper, path);
+        if (entry && !S_ISDIR(entry->st.st_mode)) return 1;
+        p = strrchr(path, '/');
+        if (!p) break;
     }
     return 0;
 }
-static void list(int fd, int subtree, unsigned lower, Snapshot *s, Snapshot *marks) {
-    char root[PATH_MAX];
-    if (fcntl(fd, F_GETPATH, root) < 0) { s->failed = 1; return; }
-    size_t prefix = strlen(root);
-    while (prefix > 1 && root[prefix - 1] == '/') root[--prefix] = 0;
-    char *paths[] = {root, NULL};
+static int scan(const char *root, int upper, int subtree, Image *image, Image *marks) {
+    char *paths[] = {(char *)root, NULL};
     FTS *tree = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL);
-    if (!tree) { s->failed = 1; return; }
-    FTSENT *e;
-    while ((e = fts_read(tree))) {
-        if (!e->fts_level || e->fts_info == FTS_DP) continue;
-        if (e->fts_info == FTS_DNR || e->fts_info == FTS_ERR || e->fts_info == FTS_NS || e->fts_info == FTS_DC) { s->failed = 1; continue; }
-        const char *name = e->fts_path + prefix + (prefix == 1 ? 0 : 1);
-        if (hidden(name)) { if (e->fts_info == FTS_D) fts_set(tree, e, FTS_SKIP); continue; }
-        const char *last = strrchr(name, '/'); last = last ? last + 1 : name;
-        if (!strncmp(last, ".wh.", 4)) {
-            if (!lower) {
-                char gone[PATH_MAX]; size_t n = (size_t)(last - name);
-                if (n + strlen(last + 4) < sizeof gone) {
-                    memcpy(gone, name, n); strcpy(gone + n, last + 4);
-                    add(marks, gone, e->fts_statp, 0);
-                } else s->failed = 1;
-            }
-            if (e->fts_info == FTS_D) fts_set(tree, e, FTS_SKIP);
+    if (!tree) return 0;
+    size_t prefix = strlen(root);
+    size_t visited = 0;
+    int ok = 1, found_root = 0;
+    FTSENT *x;
+    for (;;) {
+        errno = 0;
+        x = fts_read(tree);
+        if (!x) { if (errno) ok = 0; break; }
+        if (!x->fts_level) {
+            if (x->fts_info == FTS_D) found_root = 1;
+            else if (x->fts_info != FTS_DP) { ok = 0; break; }
             continue;
         }
-        add(s, name, e->fts_statp, lower);
-        if ((!subtree && e->fts_info == FTS_D) || s->failed) fts_set(tree, e, FTS_SKIP);
-        if (s->failed) break;
+        if (x->fts_info == FTS_DP) continue;
+        if (++visited > MAST_IOS_CHANGE_LIMIT) { ok = 0; errno = ENOSPC; break; }
+        if (x->fts_info == FTS_DNR || x->fts_info == FTS_ERR || x->fts_info == FTS_NS) { ok = 0; break; }
+        if (!strncmp(x->fts_name, ".mast.", 6)) {
+            if (x->fts_info == FTS_D) fts_set(tree, x, FTS_SKIP);
+            continue;
+        }
+        const char *name = x->fts_path + prefix;
+        if (*name == '/') name++;
+        if (strlen(name) >= PATH_MAX) { ok = 0; errno = ENAMETOOLONG; break; }
+        if (upper && !strncmp(x->fts_name, ".wh.", 4)) {
+            char hidden_name[PATH_MAX];
+            size_t parent = strlen(name) - strlen(x->fts_name);
+            memcpy(hidden_name, name, parent);
+            strlcpy(hidden_name + parent, x->fts_name + 4, sizeof hidden_name - parent);
+            if (!image_add(marks, hidden_name, x->fts_statp, 1)) { ok = 0; break; }
+            if (x->fts_info == FTS_D) fts_set(tree, x, FTS_SKIP);
+            continue;
+        }
+        if (!image_add(image, name, x->fts_statp, upper)) { ok = 0; break; }
+        if (!subtree && x->fts_info == FTS_D) fts_set(tree, x, FTS_SKIP);
     }
     fts_close(tree);
+    return ok && found_root;
 }
-static Entry *find(Snapshot *s, const char *name) {
-    Entry key = {.name = (char *)name};
-    return s->count ? bsearch(&key, s->at, s->count, sizeof *s->at, by_name) : NULL;
-}
-static Snapshot snapshot(Watch *w) {
-    Snapshot upper = {0}, lower = {0}, marks = {0};
-    list(w->directory, w->subtree, 0, &upper, &marks);
-    if (w->lower >= 0) list(w->lower, w->subtree, 1, &lower, &marks);
-    qsort(upper.at, upper.count, sizeof *upper.at, by_name);
-    qsort(marks.at, marks.count, sizeof *marks.at, by_name);
-    Snapshot merged = {0};
-    merged.failed = upper.failed || lower.failed || marks.failed;
-    for (size_t i = 0; i < lower.count; i++) {
-        Entry *e = &lower.at[i]; int masked = find(&upper, e->name) != NULL;
-        char name[PATH_MAX];
-        if (strlcpy(name, e->name, sizeof name) >= sizeof name) { merged.failed = 1; continue; }
-        for (char *slash = name; !masked;) {
-            if (find(&marks, name) && !find(&upper, name)) masked = 1;
-            slash = strrchr(name, '/'); if (!slash) break; *slash = 0;
+static int snapshot(Watch *w, Image *result) {
+    Image upper = {0}, lower = {0}, marks = {0};
+    int ok = scan(w->root, 1, w->subtree, &upper, &marks);
+    if (ok && w->lower) ok = scan(w->lower, 0, w->subtree, &lower, &marks);
+    if (ok) {
+        if (upper.count > 1) qsort(upper.all, upper.count, sizeof *upper.all, by_name);
+        if (marks.count > 1) qsort(marks.all, marks.count, sizeof *marks.all, by_name);
+        for (size_t i = 0; ok && i < upper.count; i++) {
+            Entry *entry = &upper.all[i];
+            ok = image_add(result, entry->name, &entry->st, 1);
         }
-        if (!masked) add(&merged, e->name, &e->s, 1);
+        for (size_t i = 0; ok && i < lower.count; i++) {
+            Entry *entry = &lower.all[i];
+            if (!hidden(&upper, &marks, entry->name)) ok = image_add(result, entry->name, &entry->st, 0);
+        }
     }
-    for (size_t i = 0; i < upper.count; i++) add(&merged, upper.at[i].name, &upper.at[i].s, 0);
-    dispose(&upper); dispose(&lower); dispose(&marks);
-    qsort(merged.at, merged.count, sizeof *merged.at, by_name);
-    return merged;
+    if (ok) {
+        if (result->count > 1) qsort(result->all, result->count, sizeof *result->all, by_name);
+    } else image_free(result);
+    image_free(&upper); image_free(&lower); image_free(&marks);
+    return ok;
 }
 static void clear(Watch *w) {
     while (w->first) { Change *c = w->first; w->first = c->next; free(c); }
-    w->end = &w->first; w->queued = 0;
+    w->end = &w->first;
+    w->count = 0;
 }
-static void tell(Watch *w, unsigned action, const Entry *e) {
-    unsigned wanted = action == MODIFIED ? 0x17c : S_ISDIR(e->s.st_mode) ? 2 : 1;
-    if (!(w->filter & wanted) || w->lost) return;
-    if (w->queued == MAST_IOS_CHANGES_QUEUE) { clear(w); w->lost = 1; return; }
-    Change *c = malloc(sizeof *c + strlen(e->name) + 1);
-    if (!c) { clear(w); w->lost = 1; return; }
-    c->next = NULL; c->action = action; strcpy(c->name, e->name);
-    *w->end = c; w->end = &c->next; w->queued++;
+static void lost(Watch *w) {
+    clear(w);
+    if (!w->lost) { w->lost = 1; w->ticket++; }
 }
-static int same_file(const Entry *a, const Entry *b) {
-    return a->s.st_dev == b->s.st_dev && a->s.st_ino == b->s.st_ino && (a->s.st_mode & S_IFMT) == (b->s.st_mode & S_IFMT);
+static void tell(Watch *w, uint32_t action, const Entry *entry) {
+    if (w->lost || !(w->filter & (action == MODIFIED ? 0x17C : S_ISDIR(entry->st.st_mode) ? 2 : 1))) return;
+    if (w->count == MAST_IOS_CHANGE_LIMIT) { lost(w); return; }
+    size_t n = strlen(entry->name) + 1;
+    Change *change = malloc(sizeof *change + n);
+    if (!change) { lost(w); return; }
+    change->next = NULL; change->action = action;
+    memcpy(change->name, entry->name, n);
+    *w->end = change; w->end = &change->next;
+    w->count++; w->ticket++;
 }
-static int time_changed(struct timespec a, struct timespec b) { return a.tv_sec != b.tv_sec || a.tv_nsec != b.tv_nsec; }
-static int modified(const Entry *a, const Entry *b, uint32_t filter) {
-    return ((filter & 4) && (a->s.st_mode != b->s.st_mode || a->s.st_flags != b->s.st_flags))
-        || ((filter & 8) && a->s.st_size != b->s.st_size)
-        || ((filter & 16) && time_changed(a->s.st_mtimespec, b->s.st_mtimespec))
-        || ((filter & 32) && time_changed(a->s.st_atimespec, b->s.st_atimespec))
-        || ((filter & 64) && time_changed(a->s.st_birthtimespec, b->s.st_birthtimespec))
-        || ((filter & 256) && (a->s.st_uid != b->s.st_uid || a->s.st_gid != b->s.st_gid || a->s.st_mode != b->s.st_mode
-                              || time_changed(a->s.st_ctimespec, b->s.st_ctimespec)));
+static int identity(const Entry *a, const Entry *b) {
+    return a->upper == b->upper && a->st.st_dev == b->st.st_dev && a->st.st_ino == b->st.st_ino
+        && (a->st.st_mode & S_IFMT) == (b->st.st_mode & S_IFMT);
 }
-static int by_id(const void *a, const void *b) {
-    const Entry *x = *(Entry *const *)a, *y = *(Entry *const *)b;
-    if (x->s.st_dev != y->s.st_dev) return x->s.st_dev < y->s.st_dev ? -1 : 1;
-    if (x->s.st_ino != y->s.st_ino) return x->s.st_ino < y->s.st_ino ? -1 : 1;
-    return (x->s.st_mode & S_IFMT) < (y->s.st_mode & S_IFMT) ? -1 : (x->s.st_mode & S_IFMT) != (y->s.st_mode & S_IFMT);
+static int modified(const Entry *a, const Entry *b) {
+    return a->st.st_size != b->st.st_size || a->st.st_mode != b->st.st_mode || a->st.st_uid != b->st.st_uid || a->st.st_gid != b->st.st_gid
+        || a->st.st_mtimespec.tv_sec != b->st.st_mtimespec.tv_sec || a->st.st_mtimespec.tv_nsec != b->st.st_mtimespec.tv_nsec
+        || a->st.st_ctimespec.tv_sec != b->st.st_ctimespec.tv_sec || a->st.st_ctimespec.tv_nsec != b->st.st_ctimespec.tv_nsec;
 }
-static void scan(Watch *w) {
-    Snapshot next = snapshot(w);
-    if (next.failed) { dispose(&next); clear(w); w->lost = 1; w->ticket++; return; }
-    Entry **gone = calloc(w->known.count + 1, sizeof *gone), **added = calloc(next.count + 1, sizeof *added);
-    if (!gone || !added) { free(gone); free(added); dispose(&next); clear(w); w->lost = 1; w->ticket++; return; }
-    size_t ng = 0, na = 0; int differences = 0;
-    for (size_t i = 0; i < w->known.count; i++) {
-        Entry *old = &w->known.at[i], *now = find(&next, old->name);
-        if (!now) { gone[ng++] = old; differences = 1; }
-        else if (!same_file(old, now) && !(old->lower && !now->lower)) {
-            tell(w, REMOVED, old); tell(w, ADDED, now); now->matched = 1; differences = 1;
-        } else {
-            if (old->lower && !now->lower) differences = 1;
-            if (modified(old, now, w->filter)) { tell(w, MODIFIED, now); differences = 1; }
-            now->matched = 1;
+static int same_parent(const char *a, const char *b) {
+    const char *pa = strrchr(a, '/'), *pb = strrchr(b, '/');
+    size_t na = pa ? (size_t)(pa - a) : 0, nb = pb ? (size_t)(pb - b) : 0;
+    return na == nb && !memcmp(a, b, na);
+}
+static void difference(Watch *w, Image *fresh) {
+    Image *old = &w->image;
+    for (size_t i = 0; i < old->count; i++) {
+        Entry *a = &old->all[i], *b = (Entry *)named(fresh, a->name);
+        if (!b) continue;
+        a->used = b->used = 1;
+        if ((a->st.st_mode & S_IFMT) != (b->st.st_mode & S_IFMT) || (!identity(a, b) && a->upper == b->upper)) {
+            tell(w, REMOVED, a); tell(w, ADDED, b);
         }
+        else if (!S_ISDIR(b->st.st_mode) && modified(a, b)) tell(w, MODIFIED, b);
     }
-    for (size_t i = 0; i < next.count; i++) if (!next.at[i].matched) added[na++] = &next.at[i];
-    qsort(gone, ng, sizeof *gone, by_id); qsort(added, na, sizeof *added, by_id);
-    size_t a = 0, b = 0;
-    while (a < ng && b < na) {
-        int order = by_id(&gone[a], &added[b]);
-        if (!order) { tell(w, OLD_NAME, gone[a]); tell(w, NEW_NAME, added[b]); gone[a++]->matched = 1; added[b++]->matched = 1; }
-        else if (order < 0) a++; else b++;
+    // Match unambiguous renames in the same folder. Cross-folder moves are a
+    // removal and an addition, as on Mast's macOS backend.
+    size_t removed = 0, added = 0;
+    for (size_t i = 0; i < old->count; i++) removed += !old->all[i].used;
+    for (size_t i = 0; i < fresh->count; i++) added += !fresh->all[i].used;
+    // Bound rename pairing for a large replacement; Windows callers already
+    // handle LOST by listing the directory again.
+    if (removed > 256 || added > 256) { lost(w); return; }
+    for (size_t i = 0; i < old->count; i++) {
+        Entry *a = &old->all[i], *match = NULL;
+        if (a->used) continue;
+        int ambiguous = 0;
+        for (size_t j = 0; j < fresh->count; j++) {
+            Entry *b = &fresh->all[j];
+            if (!b->used && identity(a, b) && same_parent(a->name, b->name)) {
+                if (match) { ambiguous = 1; break; }
+                match = b;
+            }
+        }
+        if (!match || ambiguous) continue;
+        // Hard links must not turn arbitrary removals/additions into a rename.
+        for (size_t j = 0; j < old->count; j++) if (j != i && !old->all[j].used && identity(a, &old->all[j])) ambiguous = 1;
+        if (ambiguous) continue;
+        a->used = match->used = 1;
+        tell(w, OLD_NAME, a); tell(w, NEW_NAME, match);
+        if (S_ISDIR(a->st.st_mode)) {
+            for (size_t j = 0; j < old->count; j++) {
+                Entry *child = &old->all[j];
+                if (child->used || !under(child->name, a->name)) continue;
+                char new_name[PATH_MAX];
+                int n = snprintf(new_name, sizeof new_name, "%s%s", match->name, child->name + strlen(a->name));
+                Entry *next = n >= 0 && n < (int)sizeof new_name ? (Entry *)named(fresh, new_name) : NULL;
+                if (next && !next->used && identity(child, next)) {
+                    child->used = next->used = 1;
+                    if (!S_ISDIR(next->st.st_mode) && modified(child, next)) tell(w, MODIFIED, next);
+                }
+            }
+        } else if (modified(a, match)) tell(w, MODIFIED, match);
     }
-    for (a = 0; a < ng; a++) if (!gone[a]->matched) tell(w, REMOVED, gone[a]);
-    for (b = 0; b < na; b++) if (!added[b]->matched) { tell(w, ADDED, added[b]); differences = 1; }
-    // A transient create/delete can leave only the directory timestamp. Ask
-    // the guest to enumerate rather than claim that no change occurred.
-    struct stat root;
-    if (!fstat(w->directory, &root)) {
-        if (!differences && (w->filter & 3) && time_changed(root.st_mtimespec, w->root_time)) { clear(w); w->lost = 1; }
-        w->root_time = root.st_mtimespec;
-    } else { clear(w); w->lost = 1; }
-    if (w->first || w->lost) w->ticket++;
-    free(gone); free(added); dispose(&w->known); w->known = next;
-    for (size_t i = 0; i < w->known.count; i++) w->known.at[i].matched = 0;
+    for (size_t i = 0; i < old->count; i++) if (!old->all[i].used) tell(w, REMOVED, &old->all[i]);
+    for (size_t i = 0; i < fresh->count; i++) if (!fresh->all[i].used) tell(w, ADDED, &fresh->all[i]);
+}
+static void sample(Watch *w) {
+    uint64_t at = now();
+    if (at - w->sampled < MAST_IOS_CHANGE_POLL_NS) return;
+    w->sampled = at;
+    Image fresh = {0};
+    if (!snapshot(w, &fresh)) {
+        image_free(&fresh);
+        if (!w->failed) lost(w);
+        w->failed = 1;
+        return;
+    }
+    if (w->failed) lost(w); else difference(w, &fresh);
+    image_free(&w->image);
+    w->image = fresh;
+    for (size_t i = 0; i < fresh.count; i++) fresh.all[i].used = 0;
+    w->failed = 0;
 }
 static void destroy(Watch *w) {
-    clear(w); dispose(&w->known); close(w->directory); if (w->lower >= 0) close(w->lower);
-    pthread_mutex_destroy(&w->lock); free(w);
+    clear(w); image_free(&w->image);
+    free(w->root); free(w->lower); free(w);
+}
+static char *joined(int folder, const char *path) {
+    if (!path) { errno = EINVAL; return NULL; }
+    int fd = openat(mast_ios_real(folder), *path ? path : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return NULL;
+    char name[PATH_MAX];
+    int error = fcntl(fd, F_GETPATH, name);
+    close(fd);
+    if (error) return NULL;
+    size_t n = strlen(name);
+    while (n > 1 && name[n - 1] == '/') name[--n] = 0;
+    return strdup(name);
 }
 static Watch *begin(int folder, const char *path, int lower, const char *lower_path, uint64_t how) {
-    Watch *w = calloc(1, sizeof *w); if (!w) return NULL;
-    w->directory = w->lower = -1; w->end = &w->first;
-    pthread_mutex_init(&w->lock, NULL);
-    w->directory = openat(mast_ios_real(folder), path && *path ? path : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (w->directory < 0) { destroy(w); return NULL; }
-    if (lower >= 0) w->lower = openat(mast_ios_real(lower), lower_path && *lower_path ? lower_path : ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    w->subtree = how & 1; w->filter = (uint32_t)(how >> 1);
-    w->known = snapshot(w);
-    struct stat s;
-    if (w->known.failed || fstat(w->directory, &s)) { destroy(w); return NULL; }
-    w->root_time = s.st_mtimespec;
-    pthread_mutex_lock(&watches_lock); w->next = watches; watches = w; pthread_mutex_unlock(&watches_lock);
+    if (watch_count == MOST_WATCHES) { errno = ENOSPC; return NULL; }
+    Watch *w = calloc(1, sizeof *w);
+    if (!w) return NULL;
+    w->end = &w->first; w->subtree = how & 1; w->filter = (uint32_t)(how >> 1);
+    w->root = joined(folder, path);
+    if (lower >= 0) w->lower = joined(lower, lower_path);
+    if (!w->root || !snapshot(w, &w->image)) { destroy(w); return NULL; }
+    w->sampled = now(); w->handle = next_handle++;
+    if (!w->handle) w->handle = next_handle++;
+    w->next = watches; watches = w; watch_count++;
     return w;
 }
 uint64_t mast_changes(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
     (void)f;
-    mast_ios_busy();
-    if (what == WATCH) {
-        uint64_t result = (uint64_t)begin((int)a, (void *)b, (int)c, (void *)d, e);
-        mast_ios_free_to_stop(); return result;
-    }
-    Watch *w = (void *)a;
-    if (!w) { mast_ios_free_to_stop(); return 0; }
-    if (what == STOP) {
-        pthread_mutex_lock(&watches_lock);
-        for (Watch **p = &watches; *p; p = &(*p)->next) if (*p == w) { *p = w->next; break; }
-        pthread_mutex_unlock(&watches_lock); destroy(w); mast_ios_free_to_stop(); return 0;
-    }
     for (;;) {
-        uint64_t result = 0;
-        pthread_mutex_lock(&w->lock);
-        if (what == WAIT && w->ticket == b) scan(w);
-        if (what == WAIT) result = w->ticket;
-        else if (what == WAKE) result = ++w->ticket;
-        else if (what == NEXT) {
-            if (w->lost) { w->lost = 0; clear(w); result = LOST; }
-            else if (w->first) { size_t n = strlen(w->first->name); if (n <= c) memcpy((void *)b, w->first->name, n); result = w->first->action | (uint64_t)n << 8; }
-        } else if (what == DROP && w->first) {
-            Change *old = w->first; w->first = old->next; if (!w->first) w->end = &w->first; free(old); w->queued--;
-        } else if (what == CLEAR) { result = w->first || w->lost; w->lost = 0; clear(w); }
-        pthread_mutex_unlock(&w->lock);
-        mast_ios_free_to_stop();
-        if (what != WAIT || result != b) return result;
-        struct timespec delay = {0, 200000000}; nanosleep(&delay, NULL);
         mast_ios_busy();
+        pthread_mutex_lock(&lock);
+        uint64_t result = 0;
+        int wait = 0;
+        Watch **link = &watches;
+        while (*link && (*link)->handle != a) link = &(*link)->next;
+        Watch *w = *link;
+        if (what == WATCH) {
+            w = begin((int)a, P(b), (int)c, P(d), e);
+            result = w ? w->handle : 0;
+        } else if (w) {
+            if (what == WAIT || what == NEXT || what == CLEAR) sample(w);
+            switch (what) {
+                case WAIT: result = w->ticket; wait = result == b; break;
+                case WAKE: result = ++w->ticket; break;
+                case NEXT:
+                    if (w->lost) { result = LOST; w->lost = 0; clear(w); }
+                    else if (w->first) {
+                        size_t n = strlen(w->first->name);
+                        if (n <= c && b) memcpy(P(b), w->first->name, n);
+                        result = w->first->action | (uint64_t)n << 8;
+                    }
+                    break;
+                case DROP:
+                    if (w->first) {
+                        Change *change = w->first; w->first = change->next; free(change); w->count--;
+                        if (!w->first) w->end = &w->first;
+                    }
+                    break;
+                case CLEAR: result = w->first || w->lost; clear(w); w->lost = 0; break;
+                case STOP: *link = w->next; watch_count--; destroy(w); break;
+            }
+        }
+        pthread_mutex_unlock(&lock);
+        mast_ios_free_to_stop();
+        if (!wait) return result;
+        // Stoppable outside the mutex, with no temporary image or allocation
+        // live on this stack. WAKE/cancellation takes at most one interval.
+        nanosleep(&(struct timespec){0, MAST_IOS_CHANGE_POLL_NS}, NULL);
     }
 }
-// Called only once all guest threads are gone. No worker belongs to this file.
-void mast_ios_clear_changes(void) {
-    pthread_mutex_lock(&watches_lock);
+void mast_ios_forget_changes(void) {
+    mast_ios_busy();
+    pthread_mutex_lock(&lock);
     while (watches) { Watch *w = watches; watches = w->next; destroy(w); }
-    pthread_mutex_unlock(&watches_lock);
+    watch_count = 0;
+    pthread_mutex_unlock(&lock);
+    mast_ios_free_to_stop();
 }

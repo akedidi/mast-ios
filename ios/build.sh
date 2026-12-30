@@ -20,7 +20,7 @@ out=build/ios
 mkdir -p "$out"
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?the folder with any-darwin-any and libSystem.tbd}"
 compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 ${IOS_SDK:+-isysroot "$IOS_SDK"} "$@"; }
-c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
+c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} ${IOS_SDK:+-DMAST_IOS_CHANGES} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
 
 # The last step of Rattle's writes LLVM's language for the Mac, build/NAME/arm64.ll, and the same makes iOS's object.
 core() {
@@ -83,16 +83,17 @@ host() {
   c -Dmast_gdi=mast_mac_gdi -Dopen=mast_ios_open -Dmkstemp=mast_ios_mkstemp -fblocks -Wno-incompatible-pointer-types -Wno-four-char-constants -Wno-multichar -c host/draw.c -o "$out/draw.o"
   # iOS doesn't tell which roots it trusts, so mast_trusted is one of ios/stubs.c's.
   c -Dmast_trusted=mast_mac_trusted -fblocks -c host/secure.c -o "$out/secure.o"
-  for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing changes services addons; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
+  for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing services addons; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
   if [ -n "${IOS_SDK:-}" ]; then
     python3 ios/tools/cache-identity.py "$out" > "$out/cache-identity.h"
     compile -Wall -Werror -fobjc-arc -I . -I "$out" -c ios/cache-policy.m -o "$out/cache-policy.o"
     compile -DMAST_IOS -Dgetenv=mast_ios_getenv -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/locale.m -o "$out/locale.o"
     compile -Wall -Werror -Wno-deprecated-declarations -c ios/cache-key.c -o "$out/cache-key.o"
-    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o")
+    c -c ios/changes.c -o "$out/ios-changes.o"
+    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o")
   fi
   rm -f "$out/libmast.a"
-  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,ios-changes,ios-services,ios-addons,draw,secure,cpu}.o "${locale[@]}"
+  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,ios-services,ios-addons,draw,secure,cpu}.o "${locale[@]}"
 }
 resources() {
   # Bridge descriptors belong to the separately built native libraries. Keep

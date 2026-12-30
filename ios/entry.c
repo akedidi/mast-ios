@@ -43,7 +43,9 @@ static char **arguments, **surroundings;
 
 static void tidy(void) {
     mast_ios_native_reset();
-    mast_ios_clear_changes();
+#ifdef MAST_IOS_CHANGES
+    mast_ios_forget_changes();
+#endif
     mast_ios_clear_desktop();
     mast_ios_forget_fonts();
     mast_ios_forget_hooks();
