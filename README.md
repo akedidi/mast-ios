@@ -1,94 +1,94 @@
-# Mast iOS — bêta développeur 0.1.0
+# Mast iOS — developer beta 0.1.0
 
-Port communautaire de [Mast](https://github.com/metalsharp/mast) pour **iPhone**, avec une interface adaptée aux écrans compacts et au Duo. Mast exécute localement des applications et jeux Windows x86-64 sur Apple silicon. Ce fork s’appuie sur le port iOS expérimental déjà présent dans Mast ; le moteur Windows et le traducteur ne sont pas une création de ce fork.
+A community port of [Mast](https://github.com/metalsharp/mast) for **iPhone**, with an interface adapted to compact displays and the Duo. Mast runs Windows x86-64 applications and games locally on Apple silicon. This fork builds on Mast’s existing experimental iOS port; the Windows runtime and translator were developed upstream.
 
-**Version source : `0.1.0-ios-beta.1` · Base officielle : Mast `v1.0.40` · État local documenté : build 23, 30 décembre 2026.** Cette première bêta est destinée aux développeurs. La stabilité et la compatibilité restent en cours de validation. **Aucune release GitHub ni application binaire téléchargeable n’est publiée à ce stade.** Une release sera préparée après stabilisation.
+**Source version: `0.1.0-ios-beta.1` · Official baseline: Mast `v1.0.40` · Documented local state: build 23, December 30, 2026.** This first beta is intended for developers. Stability and compatibility are still being validated. **No GitHub release or downloadable application binary is available yet.** A release will follow once development has stabilized.
 
-## Aperçu sur appareil réel
+## On-device screenshots
 
-### Control Resonant, avec statistiques
+### Control Resonant with performance statistics
 
-![Control Resonant sur le Duo : 32 FPS rendus et 64 FPS affichés](assets/ios/control-build23-fps.png)
+![Control Resonant on the Duo: 32 rendered FPS and 64 displayed FPS](assets/ios/control-build23-fps.png)
 
-Capture réelle du **build 23**, au point de reprise : le HUD indique **32 FPS rendus / 64 FPS affichés**, avec MetalFX Temporal, entrée AMD et génération d’images ×2. C’est un relevé instantané : il ne constitue pas une moyenne ni une garantie de 64 FPS en déplacement. Les comparaisons contrôlées de déplacement du build 23 restent à terminer.
+An actual **build 23** capture at the checkpoint: the HUD shows **32 rendered FPS / 64 displayed FPS**, using MetalFX Temporal, AMD input and ×2 frame generation. This is an instantaneous reading, not an average or a guarantee of 64 FPS while moving. Controlled movement comparisons for build 23 remain unfinished.
 
-### Écran d’accueil de Mast iOS
+### Mast iOS home screen
 
-![Bibliothèque Mast iOS sur le Duo](assets/ios/mast-home-build21.png)
+![Mast iOS library on the Duo](assets/ios/mast-home-build21.png)
 
-Bibliothèque installée sur le Duo, capture du build 21 : recherche, catégories, vignette du jeu, lancement, raccourci Affichage et état du JIT. Les captures sont issues des essais réels ; les visuels des jeux appartiennent à leurs ayants droit.
+The library installed on the Duo, captured with build 21: search, categories, game artwork, launch button, Display shortcut and JIT status. These screenshots come from actual tests; game artwork belongs to its respective rights holders.
 
-## Ce qui change par rapport à Mast d’origine
+## Changes from upstream Mast
 
-La comparaison porte sur la base officielle **v1.0.40**, commit `3d1493946f2eecf4167a71d2be81dfec0a57c155`, et son port iOS expérimental. Ce tableau décrit les adaptations de ce fork, pas une réécriture des moteurs amont.
+The comparison uses the official **v1.0.40** baseline, commit `3d1493946f2eecf4167a71d2be81dfec0a57c155`, including its experimental iOS port. The table describes this fork’s adaptations; it does not claim to replace the upstream engines.
 
-| Domaine | Base Mast officielle | Adaptations de ce fork |
+| Area | Official Mast baseline | Adaptations in this fork |
 | --- | --- | --- |
-| Plateforme | Projet principalement macOS, avec base iOS expérimentale | Hôte iOS arm64, compilation des ponts, signature de développement et outillage de validation |
-| Bibliothèque | Interfaces et infrastructure du projet amont | Bibliothèque SwiftUI applications/jeux/installateurs, import de dossiers ou `.exe`, favoris, recherche et profils par programme |
-| Présentation | Base iOS amont | Interface adaptative portrait/paysage, écrans compacts/Duo, texte agrandi, français/espagnol/anglais, vignettes Steam ou icônes Windows |
-| Commandes | Infrastructure d’entrée Mast | Sticks et boutons tactiles réglables, masquage immédiat, mode manette, clavier/pavé tactile et gestes bureau |
-| Session | Hôte expérimental | Menu en jeu, statistiques RAM/Metal/thermique, FPS rendus et affichés séparés, mini-fenêtre à l’intérieur de Mast |
-| Mémoire | Réservations et allocateurs amont | Marge d’adresses pour les bibliothèques natives, arènes Direct3D limitées à 256 Mio chacune sur iOS, correction de remise à zéro des pages, prise en compte de Memory+ |
-| Graphismes | Mullion et ses API Windows/Metal | Adaptation iOS et cycle de vie GPU, réglages MetalFX/FSR4, génération MetalFX ×2, télémétrie temporelle, profil Control |
-| Développement | Outils et tests Mast | Scripts iOS, programmes Windows de validation, contrôles de l’interface, des traductions et des bibliothèques |
+| Platform | Primarily a macOS project, with an experimental iOS foundation | iOS arm64 host, bridge builds, development signing and validation tools |
+| Library | Upstream interfaces and infrastructure | SwiftUI library for applications, games and installers; folder or `.exe` import, favorites, search and per-program profiles |
+| Presentation | Upstream iOS foundation | Adaptive portrait/landscape layouts, compact/Duo displays, larger text, French/Spanish/English, Steam artwork or Windows icons |
+| Controls | Mast input infrastructure | Adjustable touch sticks and buttons, instant hiding, controller mode, keyboard/trackpad and desktop gestures |
+| Session | Experimental host | In-game menu, RAM/Metal/thermal statistics, separate rendered and displayed FPS, and an in-app mini-window |
+| Memory | Upstream reservations and allocators | Address-space headroom for native libraries, Direct3D command arenas limited to 256 MiB each on iOS, a page-reset fix and Memory+ support |
+| Graphics | Mullion and its Windows/Metal APIs | iOS adaptation and GPU lifecycle handling, MetalFX/FSR4 settings, MetalFX ×2 generation, temporal telemetry and a Control profile |
+| Development | Mast tools and tests | iOS scripts, Windows validation programs, UI, localization and library checks |
 
-Le build 23 réduit aussi le travail de dessin du retour visuel des sticks et ajoute une option par jeu pour réduire flou de mouvement, profondeur de champ, grain et distorsion. **Aucun gain de FPS n’est encore attribué à ces changements.**
+Build 23 also reduces the drawing work needed for touch-stick feedback and adds a per-game option to reduce motion blur, depth of field, film grain and distortion. **No FPS improvement has yet been attributed to these changes.**
 
-## Performances observées et limites
+## Observed performance and limitations
 
-Sur le **Duo physique**, une séquence historique de deux minutes du **build 21**, au même point de reprise avec alternance point fixe/rotation de caméra, donne **30,2–32,0 images réelles/s** et **60,5–64,0 images affichées/s**. Conditions : sortie **800 × 450**, entrée temporelle **400 × 225**, MetalFX Performance, génération ×2, trois tampons, détails Handheld, SDR, sans ray tracing, téléphone chaud. Il s’agit des plages des moyennes de six fenêtres de vingt secondes, pas des minima instantanés.
+On the **physical Duo**, a historical two-minute **build 21** sequence at the same checkpoint, alternating a fixed view and camera rotation, measured **30.2–32.0 real frames/s** and **60.5–64.0 displayed frames/s**. Conditions: **800 × 450** output, **400 × 225** temporal input, MetalFX Performance, ×2 generation, three presentation buffers, Handheld detail preset, SDR, no ray tracing and a hot phone. These ranges describe the averages of six twenty-second windows, not instantaneous minimums.
 
-![Control, relevé historique build 21 : 30 FPS rendus et 60 FPS affichés](assets/ios/control-build21-fps.png)
+![Control, historical build 21 reading: 30 rendered FPS and 60 displayed FPS](assets/ios/control-build21-fps.png)
 
-Ces résultats ne prouvent ni 60 FPS sans interpolation, ni la fluidité de toutes les scènes, ni une longue session stable. Les performances en déplacement peuvent être inférieures ; leur validation demeure ouverte. La chaleur, les shaders déjà compilés et la scène influencent fortement les relevés. [Protocole, mesures sélectionnées et limites](ios/dev/VALIDATION.md).
+These results do not establish 60 FPS without interpolation, smooth performance in every scene or long-session stability. Performance while moving may be lower and still needs validation. Heat, cached shaders and the scene strongly affect measurements. [Protocol, selected measurements and limitations](ios/dev/VALIDATION.md).
 
-## Graphismes : ce qui est réellement intégré
+## Graphics implementation
 
-- **MetalFX** spatial/temporel et **FSR 4.1.2 INT8 Lite**, avec préréglages Performance/Équilibré/Qualité et options par programme.
-- **Génération d’images Apple MetalFX ×2** ; les compteurs distinguent images rendues et images affichées. Elle ne double pas la vitesse du moteur de jeu ni la réactivité des commandes.
-- Compatibilité publique **DLSS/NGX → MetalFX ou FSR4** : le modèle NVIDIA et sa Multi Frame Generation ne s’exécutent pas sur iOS. Le test D3D12/NGX dédié du build 22 reçoit 150 reconstructions et présente 144 images interpolées ; dans Control, le choix DLSS ne produit toujours aucun dispatch NGX de reconstruction accepté. Le profil automatique utilise l’entrée AMD.
-- FSR4 exige **iOS 26+**, un GPU **Apple9+** et des modèles/shaders préparés séparément ; la génération utilise la voie **iOS 27+**. Un jeu doit fournir couleur, profondeur, vecteurs de mouvement et jitter par une voie temporelle compatible. Ce n’est pas une activation universelle pour tous les jeux.
+- Spatial/temporal **MetalFX** and **FSR 4.1.2 INT8 Lite**, with Performance/Balanced/Quality presets and per-program options.
+- **Apple MetalFX ×2 frame generation**, with separate rendered and displayed frame counters. It does not double game simulation speed or input responsiveness.
+- Public **DLSS/NGX → MetalFX or FSR4** compatibility: NVIDIA’s model and Multi Frame Generation do not run on iOS. The dedicated build 22 D3D12/NGX test receives 150 reconstructions and presents 144 interpolated frames; selecting DLSS in Control still produces no accepted NGX reconstruction dispatch. The automatic profile uses AMD input.
+- FSR4 requires **iOS 26+**, an **Apple9+** GPU and separately prepared models/shaders; generation uses the **iOS 27+** path. Games must provide color, depth, motion vectors and jitter through a compatible temporal path. Support is not universal across games.
 
-## Mémoire : inspiration Madeira iOS
+## Memory: inspiration from Madeira iOS
 
-Merci au projet [**Madeira**](https://github.com/willfaust/Madeira), dont la documentation publique sur **Memory+** et les grandes réservations d’adresses a orienté le diagnostic. Elle a aidé à distinguer le budget de RAM autorisé, l’espace d’adresses virtuelles et les réservations de Chromium/V8.
+Thanks to [**Madeira**](https://github.com/willfaust/Madeira), whose public documentation on **Memory+** and large address reservations helped guide the investigation. It helped distinguish the permitted RAM budget, virtual address space and Chromium/V8 reservations.
 
-Dans nos essais, l’autorisation Apple `com.apple.developer.kernel.increased-memory-limit`, effectivement accordée par Xcode et vérifiée dans la signature, a fait passer le budget disponible à l’ouverture d’environ **3,5 à 8,58 Go** et permis une zone Windows de **32 Gio d’adresses virtuelles**. Cela ne signifie pas que 32 Gio de RAM sont disponibles. L’autorisation d’adressage étendu est distincte et n’a pas été nécessaire à cette progression.
+In our tests, Apple’s `com.apple.developer.kernel.increased-memory-limit` entitlement, actually granted by Xcode and verified in the signature, increased the available budget at launch from approximately **3.5 to 8.58 GB** and enabled a Windows region of **32 GiB of virtual address space**. This does not mean 32 GiB of RAM is available. Extended virtual addressing is a separate entitlement and was not needed for this progress.
 
-**Aucun correctif du cœur Wine de Madeira n’a été repris dans le cœur Mast.** Les adaptations de réservation et de mémoire Mast sont propres à ce port. Les résultats dépendent de l’appareil et du profil de signature ; Memory+ seul ne résout pas toutes les demandes V8. Voir le [guide Memory+ Madeira](https://github.com/willfaust/Madeira/blob/bbe835dea74c158cd93e5fa5f418316b9aedee0a/docs/guides/17-memory-plus.md) et les [crédits détaillés](ios/dev/CREDITS.md).
+**No patches from Madeira’s Wine core were incorporated into Mast’s core.** Mast’s reservation and memory adaptations are specific to this port. Results depend on the device and signing profile; Memory+ alone does not resolve every V8 allocation request. See the [Madeira Memory+ guide](https://github.com/willfaust/Madeira/blob/bbe835dea74c158cd93e5fa5f418316b9aedee0a/docs/guides/17-memory-plus.md) and [detailed credits](ios/dev/CREDITS.md).
 
-## Compiler et essayer
+## Build and try it
 
 ```sh
 git clone --branch ios --recurse-submodules https://github.com/akedidi/mast-ios.git
 cd mast-ios/ios/dev
 ```
 
-Le [guide développeur](ios/dev/README.md) décrit les dépendances épinglées, la compilation, la préparation des ressources graphiques, la signature avec votre compte et les tests. Les sources additionnelles sont dans `ios/app/` et `ios/dev/`, les adaptations de Mullion dans un patch séparé. [Versions des sources](ios/dev/sources.json) · [Notes de bêta](ios/dev/CHANGELOG.md).
+The [developer guide](ios/dev/README.md) covers pinned dependencies, building, graphics resource preparation, signing with your own account and testing. Additional sources live in `ios/app/` and `ios/dev/`; Mullion adaptations are supplied as a separate patch. [Source versions](ios/dev/sources.json) · [Beta notes](ios/dev/CHANGELOG.md).
 
-Xcode et un appareil iOS arm64 sont nécessaires. Cible minimale de l’hôte : iOS 17.4 ; essais physiques documentés sous iOS 27.3. Les fonctions graphiques avancées ont des exigences plus élevées. Le JIT nécessite l’assistance du débogueur selon le protocole Mast après chaque fermeture complète. Aucun fichier de jeu, certificat Apple, profil de signature ni IPA signé n’est inclus. Utilisez votre propre copie des programmes.
+Xcode and an iOS arm64 device are required. The host deployment target is iOS 17.4; documented physical-device tests used iOS 27.3. Advanced graphics features have higher requirements. JIT requires debugger assistance using Mast’s protocol after each full app restart. No game files, Apple certificates, provisioning profiles or signed IPA are included. Use your own copies of programs.
 
-Le cœur rapide Rust est réservé aux essais locaux selon les règles Mast. Une distribution binaire nécessitera le cœur Rattle, ses validations et le respect des licences. La construction complète de cette nouvelle copie de publication depuis zéro n’a pas encore été exécutée ; les résultats sur appareil proviennent de l’espace de développement local.
+Under Mast’s rules, the quick Rust core is reserved for local tests. Binary distribution will require the Rattle core, its validation and compliance with the applicable licenses. A complete build of this publication snapshot from a fresh checkout has not yet been performed; on-device results come from the local development workspace.
 
-## Limites de la bêta et suite
+## Beta limitations and next steps
 
-Neuf des quatorze ponts recensés dans l’audit macOS sont embarqués dans le build iOS audité ; cela ne garantit pas leur couverture API complète. OpenGL/GLU, Vulkan, OpenCL et Direct3D 3–8 restent absents du paquet iOS. Les runtimes Mono et les DLL Windows SDL2/SDL3 du paquet macOS ne sont pas embarqués. La mini-fenêtre reste dans Mast ; elle ne continue pas au-dessus d’autres apps.
+Nine of the fourteen bridges counted in the macOS audit are included in the audited iOS build; this does not guarantee complete API coverage. OpenGL/GLU, Vulkan, OpenCL and Direct3D 3–8 remain absent from the iOS package. The Mono runtime and Windows SDL2/SDL3 DLLs shipped in the macOS package are not included. The mini-window stays inside Mast and does not continue above other apps.
 
-Restent notamment à stabiliser : déplacements et longues sessions dans Control, récupération mémoire et relances répétées, manette physique/vibrations/son audible, compatibilité des applications et déploiement sur d’autres iPhone. Les nouveaux ponts DirectDraw/drawing/GDI+/services disposent d’un nombre limité de copies de chargement ; il peut être nécessaire de rouvrir Mast et de réactiver le JIT après quatre utilisations d’un même pont. Aucun nouvel essai sur iPhone 14 n’est revendiqué.
+Areas still requiring stabilization include movement and long sessions in Control, memory recovery and repeated relaunches, physical controllers/vibration/audible sound, application compatibility and deployment on other iPhones. The additional DirectDraw/drawing/GDI+/services bridges have a limited number of loadable copies; after four uses of the same bridge, reopening Mast and re-enabling JIT may be necessary. No new iPhone 14 test is claimed.
 
-Les retours doivent préciser appareil/iOS, réglages, programme, étapes de reproduction et si les FPS sont rendus ou interpolés. Retirez les données personnelles des journaux avant de les partager. **La release sera créée une fois les développements stabilisés.**
+Reports should include the device/iOS version, settings, program, reproduction steps and whether FPS figures are rendered or interpolated. Remove personal information from logs before sharing them. **A release will be created once development has stabilized.**
 
-## Crédits et licences
+## Credits and licenses
 
-- **Mast / metalsharp et ses contributeurs** : moteur, traduction x86-64 → arm64, API Windows, port iOS expérimental et identité visuelle. [README officiel conservé](README.upstream.md), [licence](LICENSE), [provenance](PROVENANCE.md) et [règles clean-room](CLEANROOM.md).
-- **Mullion et ses contributeurs** : moteur graphique Direct3D/Metal, conservé séparément sous sa licence ; patch iOS fourni.
-- **Madeira / willfaust et ses contributeurs** : inspiration documentaire pour Memory+ et le diagnostic des réservations mémoire, sans reprise du cœur Wine.
-- **AMD FidelityFX**, **Apple MetalFX**, LLVM, FFmpeg, dav1d et les autres dépendances conservent leurs droits et notices.
+- **Mast / metalsharp and its contributors**: runtime, x86-64 → arm64 translation, Windows APIs, experimental iOS port and visual identity. [Preserved upstream README](README.upstream.md), [license](LICENSE), [provenance](PROVENANCE.md) and [clean-room rules](CLEANROOM.md).
+- **Mullion and its contributors**: Direct3D/Metal graphics engine, kept separate under its own license; iOS patch supplied.
+- **Madeira / willfaust and its contributors**: documentation that inspired the Memory+ and address-reservation investigation, with no Wine core code incorporated.
+- **AMD FidelityFX**, **Apple MetalFX**, LLVM, FFmpeg, dav1d and other dependencies retain their respective rights and notices.
 
 Contains code from WinMac by sahib453 and the WinMac contributors  
 https://github.com/sahib453/WinMac
 
-Le matériel WinMac adapté pour la préparation FSR4 garde ses notices GPL-3.0-or-later et ses crédits dans `ios/dev/ports/winmac/`. Il a été modifié pour iOS. Les autres composants gardent leurs licences propres ; aucun changement de licence global n’est revendiqué. [Crédits et versions](ios/dev/CREDITS.md) · [Licences tierces Mast](third_party_licensing.md).
+The WinMac material adapted for FSR4 preparation retains its GPL-3.0-or-later notices and credits in `ios/dev/ports/winmac/`. It was modified for iOS. Other components retain their own licenses; no blanket license change is claimed. [Credits and versions](ios/dev/CREDITS.md) · [Mast third-party licensing](third_party_licensing.md).
 
-Ce fork communautaire n’est pas une version officielle de Mast et n’est pas affilié aux éditeurs des jeux ou aux projets cités.
+This community fork is not an official Mast release and is not affiliated with the game publishers or projects mentioned here.
