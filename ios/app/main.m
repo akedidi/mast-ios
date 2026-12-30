@@ -863,6 +863,7 @@ enum { REFRESHES = 60 };
 #ifdef MAST_APPLE_SDK
     CAFrameRateRange range = graphics_display_link.preferredFrameRateRange;
     host_link_observed_hz = mast_graphics_link_rate(link.timestamp, link.targetTimestamp, (int)(range.maximum ?: REFRESHES), (int)(range.preferred ?: REFRESHES));
+    mast_graphics_note_display_rate(host_link_observed_hz);
     mast_ios_refreshed(mach_absolute_time(), host_link_observed_hz);
 #else
     mast_ios_refreshed(mach_absolute_time(), REFRESHES);

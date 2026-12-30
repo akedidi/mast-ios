@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #import "Graphics.h"
 #include <math.h>
+#include <stdatomic.h>
+
+static _Atomic int display_link_rate;
+void mast_graphics_note_display_rate(int rate) {
+    atomic_store_explicit(&display_link_rate, rate >= 24 && rate <= 240 ? rate : 0, memory_order_relaxed);
+}
+int mast_graphics_display_rate(void) {
+    return atomic_load_explicit(&display_link_rate, memory_order_relaxed);
+}
 
 static double bounded(id value, double fallback, double low, double high) {
     if (![value respondsToSelector:@selector(doubleValue)]) return fallback;

@@ -10,6 +10,9 @@ extern "C" {
 
 // Native host policy. No Windows code or game executable is changed here.
 void mast_graphics_update_screen(UIScreen *screen);
+// Latest valid CADisplayLink cadence, not a claim about panel scanout. Zero means unknown.
+void mast_graphics_note_display_rate(int rate);
+int mast_graphics_display_rate(void);
 void mast_graphics_display(mbi_display *display);
 NSDictionary *mast_graphics_capabilities(void);
 // Runtime-only policy; saved game choices survive switching the program's type.
