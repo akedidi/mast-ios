@@ -1,6 +1,7 @@
 # Native iOS services — development integration
 
 The Apple-SDK build now connects the existing runtime service ABI to UIKit.
+Sessions begin with the guest, including console programs before any window.
 This is a host integration, not Windows API conformance or a release build.
 
 | Service | Implemented | Remaining acceptance work |
@@ -19,7 +20,10 @@ This is a host integration, not Windows API conformance or a release build.
 UI entry using a six-argument packet. UIKit is process-owned with a separate
 session for each guest. Window notifications are dispatched after dropping the
 desktop lock. Native callbacks validate the current session before enqueuing an
-event; payloads are freed if the pipe rejects them. Native calls are protected
+event. Accepted WebKit text is copied into the receiving runtime copy’s tracked
+allocator before it reaches the event thread; the ordinary UIKit allocation is
+then released. Rejected events release the temporary tracked copy and leave
+the original text to the sender. This also keeps queued text in guest teardown. Native calls are protected
 against forced guest-thread termination and have autorelease pools.
 
 The app calls `mast_native_services_install(controller, desktop)` once on the
@@ -66,3 +70,30 @@ Microsoft implementation source was used.
 - [WKWebView](https://developer.apple.com/documentation/webkit/wkwebview)
 - [Print completion result](https://developer.apple.com/documentation/uikit/uiprintinteractioncontroller/completionhandler)
 - [UIAccessibilityElement](https://developer.apple.com/documentation/uikit/uiaccessibilityelement)
+
+## Windows-to-iOS probe, subsequent validation
+
+The enclosing workspace now provides `scripts/build_ios_service_probe.py` and
+`scripts/test_windows_ios_services.py`. They build a separate simulator runtime
+and execute real x64 Windows fixtures through the interpreter. They leave the
+normal device build in `build/ios` separate.
+
+The diagnostic service run passes ReadDirectoryChangesW (including CancelIoEx),
+Windows GDI printing to a PDF parsed back as one page, a native accessibility
+activation of a Windows button, a real GetOpenFileNameW picker cancelled by the
+test driver, and the original Mast `tests/webview/control.c` suite. It exposed
+and fixed session initialization before the first window, a mismatched WebKit
+text allocator, HTML writes incorrectly generating navigation questions, and
+a one-second modal-presentation watchdog that expired during cold startup.
+
+**This does not establish unmodified executable compatibility.** The original
+compiler-generated import casing fails at GDI32.dll in this simulator runtime.
+The diagnostic run explicitly lowercases DLL module-name strings in our own
+compiled test fixtures; it never changes a third-party application or a system
+DLL. Its report records `lowercaseFixtureImports: true`. The unmodified-import
+run is preserved as a failure. This loader issue remains to be fixed and the
+same probes rerun unchanged before claiming full Windows acceptance.
+
+Physical VoiceOver interaction, AirPrint output and user-driven document
+selection remain unvalidated. The diagnostic's native accessibility action
+and picker delegate cancellation are automated test actions.

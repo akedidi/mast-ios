@@ -88,6 +88,11 @@ static void *guest(void *unused) {
     uint64_t given[] = {0, (uint64_t)arguments, (uint64_t)surroundings};
     while (arguments[given[0]]) given[0]++;
     mast_tape_start(given);
+    // Printing and file dialogs may be used by console programs before the
+    // desktop/event channel is ever started. Their session belongs to the
+    // guest lifetime, rather than the first window.
+    const char *network = mast_ios_getenv("MAST_NETWORK");
+    mast_ios_native_call(MAST_NATIVE_START, 0, network && !strcmp(network, "off"), 0, 0, 0, 0, 0);
     mast_runtime_lock();
     mast_start(given[0], given[1], given[2]);
     mast_ios_exit(126);

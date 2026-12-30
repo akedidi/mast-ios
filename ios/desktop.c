@@ -93,7 +93,21 @@ static int put(const MastEvent *e) {
 }
 // The app's desktop has an event for this copy's program.
 void mast_ios_take_event(const MastEvent *event) { put(event); }
-int mast_ios_take_native_event(const MastEvent *event) { return put(event); }
+int mast_ios_take_native_event(const MastEvent *event) {
+    if (!event) return 0;
+    if (event->kind != 22 || !event->c) return put(event);
+    // WebKit owns ordinary malloc data; the runtime releases event text with
+    // its per-copy tracked allocator. Transfer through that allocator here,
+    // in the receiving copy, before the event becomes visible to its thread.
+    if (event->d > 16 * 1024 * 1024) return 0;
+    void *text = mast_ios_malloc((size_t)event->d);
+    if (!text) return 0;
+    memcpy(text, (void *)event->c, (size_t)event->d);
+    MastEvent local = *event; local.c = (uint64_t)text;
+    int accepted = put(&local);
+    if (accepted) free((void *)event->c); else mast_ios_free(text);
+    return accepted;
+}
 int mast_ios_native_event(int owner, const MastEvent *event) {
     if (owner < 0 || owner >= MAST_COPIES || !event) return 0;
     pthread_mutex_lock(&lock);
@@ -983,7 +997,6 @@ static uint64_t through(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint6
     return mast_ios_shared->ui(mast_ios_copy, what, a, b, c, d);
 }
 uint64_t mast_ui(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f) {
-    if (what == UI_START) mast_ios_native_call(MAST_NATIVE_START, 0, mast_ios_getenv("MAST_NETWORK") && !strcmp(mast_ios_getenv("MAST_NETWORK"), "off"), 0, 0, 0, 0, 0);
     if (what == UI_PANEL || what == 63 || what == 67) {
         if (what == UI_PANEL) { mast_runtime_unlock(); mast_ios_busy(); }
         uint64_t result = mast_ios_native_call(MAST_NATIVE_UI, what, a, b, c, d, e, f);

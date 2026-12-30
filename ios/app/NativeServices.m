@@ -123,9 +123,14 @@ static void present_native(MastNativeSession *s, MastNativeWait *w, UIViewContro
     w.dismiss = ^{ [view dismissViewControllerAnimated:NO completion:nil]; };
     [w.lock lock]; finished = w.finished; [w.lock unlock];
     if (finished || !atomic_load(&s->alive)) { [w finish:nil]; return; }
-    [host presentViewController:view animated:YES completion:nil];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (!view.presentingViewController) [w finish:nil];
+    [host presentViewController:view animated:YES completion:^{
+        [w.lock lock]; BOOL cancelled = w.finished; [w.lock unlock];
+        if (cancelled || !atomic_load(&s->alive)) [view dismissViewControllerAnimated:NO completion:nil];
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (!view.presentingViewController && !view.viewIfLoaded.window && !view.isBeingPresented) {
+            [w finish:nil]; [view dismissViewControllerAnimated:NO completion:nil];
+        }
     });
 }
 static int session_event(MastNativeSession *s, const MastEvent *event) {
@@ -246,6 +251,7 @@ enum { WEB_NEW = 1, WEB_LOAD, WEB_FILE, WEB_HTML, WEB_SCRIPT, WEB_PLACE, WEB_ANS
     NSNumber *key = @(++self.nextQuestion); self.questions[key] = [decision copy];
     if (!tell(self.session, self.control, 1, key.unsignedLongLongValue, [self called:url])) { [self.questions removeObjectForKey:key]; decision(WKNavigationActionPolicyCancel); }
 }
+- (void)webView:(WKWebView *)view didStartProvisionalNavigation:(WKNavigation *)navigation { if (navigation != self.written) self.loading = YES; }
 - (void)webView:(WKWebView *)view didCommitNavigation:(WKNavigation *)navigation { if (navigation != self.written) tell(self.session, self.control, 2, 0, [self called:view.URL]); }
 - (void)webView:(WKWebView *)view didFinishNavigation:(WKNavigation *)navigation {
     self.loading = NO;
@@ -284,7 +290,6 @@ enum { WEB_NEW = 1, WEB_LOAD, WEB_FILE, WEB_HTML, WEB_SCRIPT, WEB_PLACE, WEB_ANS
 }
 @end
 static void web_load(MastNativeWeb *w, void (^load)(void)) {
-    w.loading = YES;
     if (!w.session.offline) { load(); return; }
     NSString *rules = @"[{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"block\"}},{\"trigger\":{\"url-filter\":\"^(file|about|data):\"},\"action\":{\"type\":\"ignore-previous-rules\"}}]";
     [WKContentRuleListStore.defaultStore compileContentRuleListForIdentifier:@"mast.ios.offline" encodedContentRuleList:rules completionHandler:^(WKContentRuleList *list, NSError *error) {
@@ -314,8 +319,8 @@ static uint64_t web(MastNativeSession *s, const MastNativeCall *call) {
         MastNativeWeb *w = s.webs[@(id)];
         if (!w) { if (what == WEB_LOAD || what == WEB_FILE) tell(s, id, 4, 0, first); return; }
         switch (what) {
-        case WEB_LOAD: { NSURL *url = [NSURL URLWithString:first ?: @""]; if (url) web_load(w, ^{ [w.view loadRequest:[NSURLRequest requestWithURL:url]]; }); else tell(s, id, 4, 0, first); break; }
-        case WEB_FILE: { NSURL *url = first ? [NSURL fileURLWithPath:first] : nil; w.file = url; w.guestName = second; if (url) web_load(w, ^{ [w.view loadFileURL:url allowingReadAccessToURL:url.URLByDeletingLastPathComponent]; }); else tell(s, id, 4, 0, second); break; }
+        case WEB_LOAD: { w.loading = YES; NSURL *url = [NSURL URLWithString:first ?: @""]; if (url) web_load(w, ^{ [w.view loadRequest:[NSURLRequest requestWithURL:url]]; }); else tell(s, id, 4, 0, first); break; }
+        case WEB_FILE: { w.loading = YES; NSURL *url = first ? [NSURL fileURLWithPath:first] : nil; w.file = url; w.guestName = second; if (url) web_load(w, ^{ [w.view loadFileURL:url allowingReadAccessToURL:url.URLByDeletingLastPathComponent]; }); else tell(s, id, 4, 0, second); break; }
         case WEB_HTML: { web_load(w, ^{ w.written = [w.view loadHTMLString:first ?: @"" baseURL:nil]; }); break; }
         case WEB_SCRIPT: [w.view evaluateJavaScript:first ?: @"" completionHandler:nil]; break;
         case WEB_PLACE: w.numbers = numbers; [w layout]; break;
