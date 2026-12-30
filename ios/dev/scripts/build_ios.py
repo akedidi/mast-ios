@@ -110,6 +110,7 @@ def quick_core(out, target, llvm):
         else:
             changes = ["mprotect=mast_ios_mprotect", "mincore=mast_ios_mincore", "signal=mast_ios_signal", "getaddrinfo=mast_ios_getaddrinfo", "getnameinfo=mast_ios_getnameinfo", "mast_thread_level=mast_ios_thread_level"]
             changes += [f"posix_spawn_file_actions_{p}=mast_ios_actions_{p if p in ('init','destroy','adddup2') else 'other'}" for p in ("init", "destroy", "adddup2", "addopen", "addinherit_np")]
+            changes += [f"{name}=mast_ios_core_{name}" for name in (MAST / "ios/host-api.exports").read_text().splitlines() if name]
             args = [part for change in changes for part in ("--redefine-sym", "_" + change.replace("=", "=_"))]
             run(llvm / "llvm-objcopy", *args, archive, out / "runtime.a")
             run(sys.executable, "ios/tools/state.py", out / "runtime.a")

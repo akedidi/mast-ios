@@ -1,5 +1,28 @@
 # Validation de la bêta source
 
+## Build 41
+
+Les cinq fonctions `mast_lacks`, `mast_lacks_free`, `mast_lacks_answer`,
+`mast_lack_fetch` et `mast_lack_install` utilisent la logique Mast partagée.
+Sur simulateur, un programme Windows x64 demande OpenAL. Son installateur
+de test échoue avec le code 5, réussit à la tentative suivante avec le code
+3010 et laisse une DLL que le programme charge. La relance de l’installation
+détecte la DLL existante. Un autre conteneur conserve sa dépendance manquante.
+
+Le test de téléchargement accepte un installateur VC14 x64 signé par
+Microsoft, refuse un exécutable non signé et annule un transfert. Les fichiers
+temporaires sont supprimés avec leur résultat. L’installateur Microsoft est
+téléchargé et vérifié dans ce test. Son exécution reste à valider.
+
+Le framework rend `MAST_CONTAINER_IN_USE` lorsqu’une analyse entre en
+concurrence avec un invité. Il reprend ses analyses après la sortie et
+conserve les références de conteneur entre les lancements. Le code Windows
+`0xc0000135` et le code d’installation `3010` reviennent en entier à l’hôte.
+
+La parité complète reste ouverte, dont Windows 32 bits et ARM64/ARM64EC,
+D3DMetal, l’intégration des dialogues d’installation à la bibliothèque et
+la validation du cœur Rattle correspondant aux dernières sources.
+
 ## Build 40
 
 Le build de développement arm64 compile pour iPhone. L’intégrité de l’IPA et

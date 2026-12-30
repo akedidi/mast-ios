@@ -99,10 +99,18 @@ impl Image {
 struct Database { at: u64, lines: u64, count: u64 }
 
 fn database(s: &Mac) -> Result<Database, u64> {
-    let root = launch::installation(s)?;
     let mut b = Buffer::new(s);
-    b.bytes(root, length(root));
-    b.text(b"/Resources/signatures.db");
+    b.text(b"MAST_RESOURCES");
+    let resources = host::getenv(b.ended());
+    let mut b = Buffer::new(s);
+    if resources != 0 && peek8(resources) != 0 {
+        b.bytes(resources, length(resources));
+    } else {
+        let root = launch::installation(s)?;
+        b.bytes(root, length(root));
+        b.text(b"/Resources");
+    }
+    b.text(b"/signatures.db");
     let f = read_file(s, b.ended()).map_err(|_| launch::BROKEN)?;
     let mut starts = Buffer::new(s);
     let mut i = 0u64;

@@ -26,6 +26,12 @@
 #include <unistd.h>
 #include "include/mast.h"
 #include "addon-catalog.h"
+#ifdef MAST_IOS
+#include "ios/ios.h"
+#include "ios/held.h"
+#include "ios/host-api.h"
+extern mast_status mast_ios_install_addon(const char *, const mast_container *, const char *const *, int *);
+#endif
 
 // From runtime/src/check.rt: the DLLs that are nowhere, see `lacking`.
 extern mast_status mast_lacking(const char *path, const char *place, const char *more, char **to);
@@ -63,6 +69,7 @@ static NSString *package_name(int package, uint32_t machine) {
 
 // Where a DLL is for a program of 64 or of 32 bits, as the loader looks: installed in the container at `place`, which may be NULL, or in
 // the folder of an assembly beside the program, as Visual C++ of 2005 and 2008 may be. 1 with its path in `to`, of 1024 bytes, or 0.
+#ifndef MAST_IOS
 int64_t mast_dll_at(const char *folder, const char *place, const char *dll, int64_t wide, char *to) {
     const char *dot = strrchr(dll, '.');
     BOOL assembly = dot && dot - dll > 2 && (!strncmp(dot - 2, "80", 2) || !strncmp(dot - 2, "90", 2));
@@ -86,6 +93,7 @@ int64_t mast_dll_at(const char *folder, const char *place, const char *dll, int6
     }
     return 0;
 }
+#endif
 
 // The DLLs of packages that a program has the names of, a line for each. One that it loads by itself is in none of its lists of imports.
 // A line of `effects` comes first if it names a target of Direct3D's effects, which Mast's own shader compilers don't do.
@@ -183,6 +191,12 @@ static NSArray<NSString *> *folders_beside(NSString *program) {
     NSMutableArray *found = [NSMutableArray array];
     const char *path = [program fileSystemRepresentation];
     size_t added = path ? mast_folder_find(path, NULL, 0) : 0, size = added ? added + 1 : mast_game_folder(path);
+#ifdef MAST_IOS
+    if (!size && path) {
+        const char *slash = strrchr(path, '/');
+        size = slash ? (size_t)(slash - path) + 1 : 0;
+    }
+#endif
     for (int up = 0; up < 3 && size; up++, size = mast_folder_above(path, size)) {
         NSString *base = [files stringWithFileSystemRepresentation:path length:size];
         for (NSString *name in [files contentsOfDirectoryAtPath:base error:nil]) {
@@ -292,7 +306,11 @@ mast_status mast_lacks(const char *exe_path, mast_container *container, uint32_t
         status = mast_lacking(real, container ? mast_container_path(container) : NULL, [named_in(program) UTF8String], &text);
         if (status != MAST_OK) return status;
         NSArray *lines = [[NSString stringWithUTF8String:text] componentsSeparatedByString:@"\n"];
+#ifdef MAST_IOS
+        mast_ios_free(text);
+#else
         free(text);
+#endif
         // Each start of a game comes here. The installers' signatures take the longest, so they are read only if something is missing.
         BOOL known = NO;
         for (NSString *line in lines) known = known || package_of([([line hasPrefix:@"?"] ? [line substringFromIndex:1] : line) UTF8String]);
@@ -345,7 +363,11 @@ static BOOL still_lacks(const char *program, const mast_container *container, co
     BOOL lacks = NO;
     for (NSString *line in [[NSString stringWithUTF8String:text] componentsSeparatedByString:@"\n"])
         lacks = lacks || !strcmp([line hasPrefix:@"?"] ? [line UTF8String] + 1 : [line UTF8String], dll);
+#ifdef MAST_IOS
+    mast_ios_free(text);
+#else
     free(text);
+#endif
     return lacks;
 }
 // Whether a program still runs in a container: each holds a lock on its registry.
@@ -388,20 +410,35 @@ mast_status mast_lack_install(const char *exe_path, mast_container *container, c
         NSString *list = list_of(where);
         // Two games that are started together want the same one.
         int lock = open([[list stringByAppendingString:@".lock"] fileSystemRepresentation], O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-        if (lock >= 0) while (flock(lock, LOCK_EX) && errno == EINTR) {}
+        if (lock < 0) { mast_container_free(shared); return MAST_SYSTEM_ERROR; }
+        int locked, locking = LOCK_EX;
+#ifdef MAST_IOS
+        locking |= LOCK_NB;
+#endif
+        do { locked = flock(lock, locking); } while (locked && errno == EINTR);
+        if (locked) {
+            int error = errno;
+            close(lock);
+            mast_container_free(shared);
+            return error == EWOULDBLOCK ? MAST_CONTAINER_IN_USE : MAST_SYSTEM_ERROR;
+        }
         mast_status status = MAST_OK;
         BOOL lacks = still_lacks(real, container, lack->dll);
         if (lacks) {
             NSString *digest = digest_of(path), *name = [[path lastPathComponent] stringByReplacingOccurrencesOfString:@"\t" withString:@" "];
             add_line(list, [NSString stringWithFormat:@"began\t%@\t0\t%@", digest, name]);
-            mast_options o = {sizeof o, .container = where, .stdio = MAST_STDIO_NULL};
-            mast_process *process = NULL;
             int code = 0;
             // A program that ran there before may stay for hours, and says nothing about the installer.
             BOOL busy = in_use(where);
             const char *const none[] = {NULL};
+#ifdef MAST_IOS
+            status = mast_ios_install_addon(path.fileSystemRepresentation, where, flags & MAST_INSTALL_SHOWN ? none : quiet_words(path), &code);
+#else
+            mast_options o = {sizeof o, .container = where, .stdio = MAST_STDIO_NULL};
+            mast_process *process = NULL;
             status = mast_launch([path fileSystemRepresentation], flags & MAST_INSTALL_SHOWN ? none : quiet_words(path), &o, &process);
             if (status == MAST_OK) { status = mast_wait(process, &code); mast_release(process); }
+#endif
             // One that hands its work to another program ends before that does.
             for (int i = 0; status == MAST_OK && (lacks = still_lacks(real, container, lack->dll)) && (busy ? i < 10 : in_use(where) && i < 300); i++) sleep(1);
             add_line(list, [NSString stringWithFormat:@"ended\t%@\t%d\t%@", digest, status == MAST_OK ? code : -1, name]);
@@ -504,6 +541,7 @@ mast_status mast_lack_fetch(mast_lack *lack, int (*heard)(uint64_t done, uint64_
     }
 }
 
+#ifndef MAST_IOS
 const char *mast_addon_name(const char *dll, uint32_t machine) {
     return addon_name(dll, machine);
 }
@@ -527,3 +565,4 @@ int64_t mast_lacks_say(const char *program, mast_container *chosen) {
     mast_container_free(own);
     return 0;
 }
+#endif

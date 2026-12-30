@@ -17,12 +17,14 @@
 #include "services.h"
 #include "cache-policy.h"
 #include "host/folders.h"
+#include "host-api.h"
 #include "host/tls.h"
 #ifdef MAST_IOS_FOLDER_CATALOG
 #include "include/mast.h"
 #endif
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -31,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 extern uint64_t mast_start(uint64_t count, uint64_t arguments, uint64_t environment), mast_own_places(void), mast_runtime_lock(void), mast_runtime_unlock(void);
 extern void mast_tape_start(uint64_t *arguments);
@@ -144,11 +147,30 @@ static const char *value(char *const *list, const char *name) {
     return 0;
 }
 #ifdef MAST_IOS_FOLDER_CATALOG
-static _Thread_local int reading_host_container;
+static _Thread_local unsigned host_api_depth;
+mast_status mast_ios_host_begin(void) {
+    mast_ios_threads();
+    if (host_api_depth) { host_api_depth++; return MAST_OK; }
+    pthread_mutex_lock(&lock);
+    if (running || left) {
+        pthread_mutex_unlock(&lock);
+        return MAST_CONTAINER_IN_USE;
+    }
+    host_api_depth = 1;
+    return MAST_OK;
+}
+void mast_ios_host_end(void) {
+    if (!--host_api_depth) pthread_mutex_unlock(&lock);
+}
+int mast_ios_host_active(void) { return host_api_depth != 0; }
 #endif
 char *mast_ios_getenv(const char *name) {
 #ifdef MAST_IOS_FOLDER_CATALOG
-    if (reading_host_container) return getenv(name);
+    if (host_api_depth) {
+        char *given = getenv(name);
+        if (!given && !strcmp(name, "MAST_RESOURCES")) return (char *)mast_ios_default_resources();
+        return given;
+    }
 #endif
     return (char *)value(surroundings, name);
 }
@@ -202,11 +224,23 @@ static int prepare(char *const *given, char *const *environment, const int *desc
         if (mast_ios_translation_path(path, sizeof path, (unsigned)x86_address_bits)) snprintf(cache, sizeof cache, "MAST_TRANSLATIONS=%s", path);
     }
 #endif
-    char *extra[5] = {budget ? size : "MAST_INTERPRET=1"}, *none[] = {0};
+    char *extra[6] = {budget ? size : "MAST_INTERPRET=1"}, *none[] = {0};
     size_t n = 1;
     if (budget && cache[0]) extra[n++] = cache;
     if (game_folder) extra[n++] = game_folder;
-    if (start_in) extra[n] = start_in;
+    if (start_in) extra[n++] = start_in;
+#ifdef MAST_IOS_FOLDER_CATALOG
+    char shared[PATH_MAX + sizeof "MAST_SHARED="];
+    const char *containers = value(environment, "MAST_CONTAINERS");
+    const char *user_home = value(environment, "HOME");
+    if (!value(environment, "MAST_SHARED")) {
+        int written = containers && *containers ?
+            snprintf(shared, sizeof shared, "MAST_SHARED=%s/shared", containers) :
+            snprintf(shared, sizeof shared, "MAST_SHARED=%s/Library/Application Support/Mast/Containers/shared", user_home ? user_home : "");
+        if (written < 0 || (size_t)written >= sizeof shared) return ENAMETOOLONG;
+        extra[n] = shared;
+    }
+#endif
     arguments = copied(given, none);
     surroundings = copied(environment, extra);
     if (!arguments || !surroundings) { tidy(); return ENOMEM; }
@@ -283,28 +317,13 @@ mast_status mast_folder_container(const char *exe_path, mast_container **out) {
     char program[PATH_MAX];
     if (!realpath(exe_path, program) || !mast_folder_find(program, NULL, 0)) return MAST_NOT_FOUND;
 
-    mast_ios_threads();
-    pthread_mutex_lock(&lock);
-    mast_status status = MAST_CONTAINER_IN_USE;
-    if (!running && !left) {
-        reading_host_container = 1;
-        status = mast_container_for(program, out);
-        reading_host_container = 0;
-        if (status == MAST_OK) {
-            mast_ios_keep_host_allocation((void *)mast_container_id(*out));
-            mast_ios_keep_host_allocation((void *)mast_container_name(*out));
-            mast_ios_keep_host_allocation((void *)mast_container_path(*out));
-            mast_ios_keep_host_allocation(*out);
-        }
-    }
-    pthread_mutex_unlock(&lock);
-    return status;
+    return mast_container_for(program, out);
 }
 #endif
 
 int mast_ios_run_in_folder(const char *container, const char *resources, const char *program, const char *folder,
                            int more, const char *const *others, int *status) {
-    if (!program || more < 0 || more > 57 || (more && !others)) return EINVAL;
+    if (!container || !resources || !program || !status || more < 0 || more > 57 || (more && !others)) return EINVAL;
     char canonical_program[PATH_MAX], canonical_folder[PATH_MAX], game_folder[PATH_MAX + sizeof "MAST_FOLDER="] = "MAST_FOLDER=";
     char *start_in = NULL;
     const char *given[6 + MAST_FOLDER_ARGUMENTS + 57 + 1] = {"mast-host", container, resources, program, "", "-"};
@@ -339,7 +358,17 @@ int mast_ios_run_in_folder(const char *container, const char *resources, const c
     mast_ios_threads();
     int id, error = mast_ios_first(&id);
     if (error) return error;
-    // There is no pipe for the exit code.
+    int report_pipe[2];
+    if (pipe(report_pipe)) {
+        error = errno;
+        mast_ios_shared->ended(0, 0);
+        return error;
+    }
+    fcntl(report_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(report_pipe[1], F_SETFD, FD_CLOEXEC);
+    char report[24];
+    snprintf(report, sizeof report, "%d", report_pipe[1]);
+    given[5] = report;
     make_folders(container, resources);
     unsetenv("MAST_INTERPRET");
     char bridges[1024];
@@ -354,6 +383,12 @@ int mast_ios_run_in_folder(const char *container, const char *resources, const c
         pthread_mutex_unlock(&lock);
         if (!left) mast_ios_no_threads(1);
     }
+    close(report_pipe[1]);
+    uint32_t reported;
+    ssize_t bytes;
+    do { bytes = read(report_pipe[0], &reported, sizeof reported); } while (bytes < 0 && errno == EINTR);
+    if (!error && bytes == sizeof reported) *status = (int32_t)reported;
+    close(report_pipe[0]);
     mast_ios_shared->ended(0, 0);
     return error;
 }

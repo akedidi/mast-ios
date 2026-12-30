@@ -94,9 +94,14 @@ a count of individual Windows APIs.
   retirement when a Windows guest left an object alive. Presentation on
   device and cleanup of Direct2D/DirectWrite/WIC and COM services remain open.
 - [ ] Additional-component management and public framework API: the iOS
-  framework now exposes Mast's shared redistributable catalog through
-  `mast_addon_name`. Dependency scanning, installer selection, approval and
-  installation remain to port.
+  framework now exposes the shared redistributable catalogue, dependency
+  scanning, installer selection, download and installation APIs. The simulator
+  verifies an unsigned x64 OpenAL fixture, failure and retry, isolation,
+  signed Microsoft download, unsigned-download rejection and cancellation.
+  The caller explicitly requests each download and installation.
+  Installation prompts and progress in the iOS library remain to integrate.
+  Actual VC++ bootstrap installers and physical-device installation remain
+  unverified.
 - [ ] Mono/.NET and SDL: extend simulator coverage beyond the managed generics
   and exception test and the eight SDL subsystem initializers. The input bridge
   can be reused after running the SDL test three times in one simulator host.

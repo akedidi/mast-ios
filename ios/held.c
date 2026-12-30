@@ -7,6 +7,7 @@
 
 #include "ios/held.h"
 #include "ios/shared.h"
+#include "ios/host-api.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -253,6 +254,13 @@ static void *piece(size_t whole, size_t size, int zeros) {
     Piece *p = 0;
     if (all) {
         p = (Piece *)((char *)all + before) - 1;
+#ifdef MAST_IOS_FOLDER_CATALOG
+        if (mast_ios_host_active()) {
+            *p = (Piece){p, p, all, size};
+            leave();
+            return p + 1;
+        }
+#endif
         *p = (Piece){pieces.next, &pieces, all, size};
         pieces.next->before = p;
         pieces.next = p;
@@ -267,16 +275,6 @@ void *mast_ios_calloc(size_t count, size_t size) {
     return piece(0, all, 1);
 }
 int mast_ios_posix_memalign(void **to, size_t whole, size_t size) { return (*to = piece(whole, size, 0)) ? 0 : ENOMEM; }
-// A returned host API object must survive the cleanup of subsequent guests.
-void mast_ios_keep_host_allocation(void *at) {
-    if (!at) return;
-    Piece *p = (Piece *)at - 1;
-    enter();
-    p->next->before = p->before;
-    p->before->next = p->next;
-    p->next = p->before = p;
-    leave();
-}
 void mast_ios_free(void *at) {
     if (!at) return;
     Piece *p = (Piece *)at - 1;
@@ -292,8 +290,14 @@ void *mast_ios_realloc(void *at, size_t size) {
     if (p->all == p) {
         if (size > SIZE_MAX - sizeof(Piece)) { errno = ENOMEM; return 0; }
         enter();
+        int detached = p->next == p;
         Piece *q = realloc(p, sizeof(Piece) + size);
-        if (q) { q->next->before = q->before->next = q; q->all = q; q->size = size; }
+        if (q) {
+            if (detached) q->next = q->before = q;
+            else q->next->before = q->before->next = q;
+            q->all = q;
+            q->size = size;
+        }
         leave();
         return q ? q + 1 : 0;
     }

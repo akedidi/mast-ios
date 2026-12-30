@@ -74,7 +74,7 @@ compile -fno-objc-arc -fobjc-exceptions -Wall -Werror -Wno-deprecated-declaratio
 compile -fno-objc-arc -fobjc-exceptions -Wall -Werror -Wno-deprecated-declarations -I . -c host/frame.m -o build/host/frame.o
 
 # All code of Mast's own is in this library. Only what include/mast.h has and the two programs need can be seen.
-sed -nE 's/^[a-z].*[ *](mast_[a-z_]+)\(.*/_\1/p' include/mast.h | sort -u > build/host/visible
+sed -nE 's/^[a-z].*[ *](mast_[a-z_]+)\(.*/_\1/p' include/mast.h include/mast-addons.h | sort -u > build/host/visible
 printf '_mast_host_main\n_mast_command\n' >> build/host/visible
 compile -dynamiclib -o "$version/Libraries/libmast.dylib" build/host/*.o build/runtime.o build/cpu.o build/readers/libreaders.a \
   -install_name @rpath/libmast.dylib -Wl,-exported_symbols_list,build/host/visible -Wl,-dead_strip \
@@ -100,7 +100,7 @@ bash bridges/build.sh "$version/Bridges"
 
 bash third_party/bundle.sh "$third" "$version"
 
-cp include/mast.h include/mast-types.h include/mbi.h include/mbi.hpp "$version/Headers/"
+cp include/mast.h include/mast-types.h include/mast-addons.h include/mbi.h include/mbi.hpp "$version/Headers/"
 cp resources/Info.plist resources/features resources/games.conf LICENSE "$version/Resources/"
 [ -z "${MAST_VERSION:-}" ] || plutil -replace CFBundleShortVersionString -string "$MAST_VERSION" "$version/Resources/Info.plist"
 bash third_party/licences.sh "$version/Resources/Licenses"

@@ -3,6 +3,7 @@
 #pragma once
 #include <stdint.h>
 #include "include/mast-types.h"
+#include "include/mast-addons.h"
 
 // Runs a console program and waits until it ends: 0, and its exit code in *status. The container is a folder that can
 // be written, and the resources are the folder that ios/build.sh makes. What the program prints goes to descriptor 1.
@@ -21,6 +22,8 @@ int mast_ios_run_in_folder(const char *container, const char *resources, const c
 // reads folders.conf beside MAST_CONTAINERS. Query while the app's guest is idle.
 // A caller frees a successful result.
 mast_status mast_folder_container(const char *exe_path, mast_container **out);
+mast_status mast_container_for(const char *exe_path, mast_container **out);
+mast_status mast_container_open(const char *id, mast_container **out);
 const char *mast_container_id(const mast_container *container);
 const char *mast_container_path(const mast_container *container);
 void mast_container_free(mast_container *container);

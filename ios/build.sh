@@ -42,6 +42,9 @@ core() {
   own+=(--redefine-sym _mast_thread_level=_mast_ios_thread_level)
   for part in init destroy adddup2; do own+=(--redefine-sym "_${list}_$part=_mast_ios_actions_$part"); done
   for part in addopen addinherit_np; do own+=(--redefine-sym "_${list}_$part=_mast_ios_actions_other"); done
+  if [ -n "${IOS_SDK:-}" ]; then
+    while read -r part; do own+=(--redefine-sym "_$part=_mast_ios_core_$part"); done < ios/host-api.exports
+  fi
   "$LLVM/llvm-objcopy" "${own[@]}" "$from" "$out/runtime.a"
   python3 ios/tools/state.py "$out/runtime.a"
 }
@@ -104,7 +107,10 @@ host() {
     c -c ios/network.c -o "$out/ios-network.o"
     compile -Wall -Werror -Dmast_signer=mast_verify_pe_signer -c host/signer.c -o "$out/signer.o"
     compile -DMAST_IOS -Wall -Werror -fblocks -I . -c host/folders.c -o "$out/folders.o"
-    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o" "$out/ios-network.o" "$out/signer.o" "$out/folders.o")
+    compile -DMAST_IOS -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/addons.m -o "$out/addons.o"
+    compile -DMAST_IOS -Wall -Werror -fblocks -I . -c ios/addons-api.m -o "$out/addons-api.o"
+    compile -DMAST_IOS -Wall -Werror -fblocks -I . -c ios/host-api.c -o "$out/host-api.o"
+    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o" "$out/ios-network.o" "$out/signer.o" "$out/folders.o" "$out/addons.o" "$out/addons-api.o" "$out/host-api.o")
   fi
   rm -f "$out/libmast.a"
   "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,ios-services,ios-addons,draw,secure,cpu}.o "${locale[@]}"

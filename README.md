@@ -2,7 +2,7 @@
 
 A community port of [Mast](https://github.com/metalsharp/mast) for **iPhone**, with an interface adapted to compact displays and the Duo. Mast runs Windows x86-64 applications and games locally on Apple silicon. This fork builds on Mast’s existing experimental iOS port; the Windows runtime and translator were developed upstream.
 
-**Source version `0.1.0-ios-beta.1` · Mast baseline `v1.0.40` · Local development build 40.** Build 40 was compiled for iPhone and tested on the iOS simulator. The screenshots and physical measurements below come from earlier builds. [Build 40 validation](ios/dev/VALIDATION.md#build-40).
+**Source version `0.1.0-ios-beta.1` · Mast baseline `v1.0.40` · Local development build 41.** The development package compiles for iPhone. Simulator tests cover the framework's redistributable scanner, verified download and explicit installation, plus seven Windows regression phases. [Build 41 validation](ios/dev/VALIDATION.md#build-41)
 
 ## On-device screenshots
 
@@ -107,7 +107,7 @@ No game files, Apple certificates, provisioning profiles or signed IPA are suppl
 
 The build 40 development package includes 13 of the 14 bridges audited against Mast macOS 1.0.40, including OpenGL/GLU, Vulkan, OpenCL and DXVK/D7VK. D3DMetal requires an iOS build of Apple's framework. DXVK rendering and OpenCL kernel execution need device validation. The simulator ran a Mono x64 console program and initialized all eight SDL2 subsystems. The mini-window stays inside Mast.
 
-DirectDraw and GDI+ reuse their bridge copies after clean Windows exits. Direct2D/DirectWrite/WIC and COM services can still exhaust their available copies. Windows x86 32-bit and ARM64/ARM64EC execution, redistributable installation, extended application compatibility and release validation with Rattle remain open. See [porting status](ios/PORTING.md).
+DirectDraw and GDI+ reuse their bridge copies after clean Windows exits. Direct2D/DirectWrite/WIC and COM services can still exhaust their available copies. Windows x86 32-bit and ARM64/ARM64EC execution, installation prompts in the library, actual VC++ installer execution, extended application compatibility and release validation with Rattle remain open. See [porting status](ios/PORTING.md).
 
 Reports should include the device/iOS version, settings, program, reproduction steps and whether FPS figures are rendered or interpolated. Remove personal information from logs before sharing them. **A release will be created once development has stabilized.**
 

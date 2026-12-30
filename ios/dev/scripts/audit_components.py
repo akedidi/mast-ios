@@ -218,6 +218,8 @@ def main():
             status, note = "adapted-partial", replacements[path.name]
         elif path.name == "folders.c" and "folders.o" in members:
             status, note = "adapted-partial", "Catalogue folders.conf et options de lancement dans le framework ; gestion du catalogue dans l’app iOS ouverte"
+        elif path.name == "addons.m" and "addons.o" in members:
+            status, note = "adapted-partial", "Détection, sélection, téléchargement vérifié et installation via l’API partagée ; dialogues de la bibliothèque et vrais installateurs Windows à valider"
         elif path.name == "locale.m" and "locale.o" in members:
             status, note = "adapted-partial", "Foundation : région, langues et faits NLS ; dispositions Carbon non portées, repli clavier existant"
         elif path.stem + ".o" in members:
@@ -232,7 +234,8 @@ def main():
             status, note = "unclassified", "Vérification manuelle nécessaire"
             issues.append(f"Unclassified macOS host compilation unit: {path.name}")
         host_units.append(dict(source=str(path.relative_to(MAST)), status=status, note=note))
-    header = re.sub(r"/\*.*?\*/|//[^\n]*", "", (MAST / "include/mast.h").read_text(), flags=re.S)
+    public_headers = "\n".join((MAST / "include" / name).read_text() for name in ("mast.h", "mast-addons.h"))
+    header = re.sub(r"/\*.*?\*/|//[^\n]*", "", public_headers, flags=re.S)
     api = sorted(set(re.findall(r"\b(mast_[a-z_]+)\s*\(", header)))
     nm = subprocess.run([str(args.nm), "--defined-only", "--extern-only", "--just-symbol-name",
                          str(artifacts / "MastRuntime.framework/MastRuntime")], text=True, capture_output=True)

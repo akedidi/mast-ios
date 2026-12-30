@@ -79,7 +79,7 @@ for part in draw priority secure signer translations tls changes readers sockets
   compile -Wall -Werror -Wno-deprecated-declarations -O2 -I . -I "$third/native/include" -c "host/$part.c" -o "$objects/$part.o"
 done
 
-sed -nE 's/^[a-z].*[ *](mast_[a-z_]+)\(.*/_\1/p' include/mast.h | sort -u > "$objects/visible"
+sed -nE 's/^[a-z].*[ *](mast_[a-z_]+)\(.*/_\1/p' include/mast.h include/mast-addons.h | sort -u > "$objects/visible"
 printf '_mast_host_main\n_mast_command\n' >> "$objects/visible"
 cp "$readers/libreaders.dylib" "$version/Libraries/"
 compile -dynamiclib -o "$version/Libraries/libmast.dylib" "$objects"/*.o "$work/runtime.o" "$version/Libraries/libreaders.dylib" \
@@ -113,7 +113,7 @@ fi
 if [ -d "$root/build/licences" ] || { [ -e "$root/src/mast-rattle/LICENSE" ] && [ -d "$root/src/wine-mono" ]; }; then bash "$root/third_party/licences.sh" "$version/Resources/Licenses"
 else echo "host/build-intel.sh: without Resources/Licenses, as src/mast-rattle or src/wine-mono isn't there: for tests only, not to be given to others"; fi
 
-cp include/mast.h include/mast-types.h include/mbi.h include/mbi.hpp "$version/Headers/"
+cp include/mast.h include/mast-types.h include/mast-addons.h include/mbi.h include/mbi.hpp "$version/Headers/"
 cp resources/Info.plist resources/features resources/games.conf LICENSE "$version/Resources/"
 [ -z "${MAST_VERSION:-}" ] || plutil -replace CFBundleShortVersionString -string "$MAST_VERSION" "$version/Resources/Info.plist"
 plutil -replace LSMinimumSystemVersion -string 15.0 "$version/Resources/Info.plist"

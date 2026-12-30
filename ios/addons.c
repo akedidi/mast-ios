@@ -26,7 +26,17 @@ static int readable(char *to, const char *folder, const char *name) {
     int size = snprintf(to, 1024, "%s/%s", folder, name);
     if (size < 0 || size >= 1024) { to[0] = 0; return 0; }
     struct stat st;
-    return !stat(to, &st) && S_ISREG(st.st_mode) && !access(to, R_OK);
+    if (!stat(to, &st) && S_ISREG(st.st_mode) && !access(to, R_OK)) return 1;
+    DIR *directory = opendir(folder);
+    int found = 0;
+    for (struct dirent *entry; directory && (entry = readdir(directory));) {
+        if (strcasecmp(entry->d_name, name)) continue;
+        size = snprintf(to, 1024, "%s/%s", folder, entry->d_name);
+        found = size > 0 && size < 1024 && !stat(to, &st) && S_ISREG(st.st_mode) && !access(to, R_OK);
+        if (found) break;
+    }
+    if (directory) closedir(directory);
+    return found;
 }
 int64_t mast_dll_at(const char *folder, const char *place, const char *dll, int64_t wide, char *to) {
     if (!to) return 0;

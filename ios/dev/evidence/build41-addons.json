@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "scope": "Windows x64 fixtures and the public framework API on iOS Simulator",
+  "signedDownloadTested": true,
+  "checks": [
+    "PASS: missing DLL, installer discovery, recorded approval, failed install, retry, reboot exit code, installed DLL, idempotence, container lifetime, isolation and explicit shared installation",
+    "PASS: host API rejects a running guest, recovers after exit and preserves the full Windows error code",
+    "PASS: fetch invalid, status 4, temporary file cleanup",
+    "PASS: fetch cancel, status 3, temporary file cleanup",
+    "PASS: fetch valid, status 0, temporary file cleanup"
+  ],
+  "sources": {
+    "host/addons.m": "70cc5c805eca1c9210bf52e47692bde5cb3073b8c31990026b34044e3db5c042",
+    "ios/addons.c": "3b3449c91bf264cccc14a08545f6967e52024b317accc7c093ea41d1ba3177bb",
+    "ios/addons-api.m": "8b794a71487ebe1a397ef0208f5ea28aa2308f38ab93702aa2a9f2963cba50db",
+    "ios/entry.c": "15acfa12adb5bc115fdfa81b77d08c1ee97cf222731732218d8b0174dadce890",
+    "ios/host-api.c": "aac4400781a3df43b3776991bf48486006322a01fad41c30f392faea5f5a719a",
+    "ios/held.c": "3f02bd9a46a31d7afe7c5e19100a7cbea218b6957b8e127ae8e323add53f7342",
+    "runtime/src/check.rt": "1d8ba2e0add42a32a3d1b371412cb634bba3e9ef4cbb701900c8ed29c15613b5"
+  }
+}
