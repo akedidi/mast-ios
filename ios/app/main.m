@@ -221,6 +221,7 @@ static void *run(void *given) {
             dispatch_async(dispatch_get_main_queue(), ^{ last_session_message = @"Le programme à ouvrir est introuvable."; running = NO; show_menu(); });
             return 0;
         }
+        NSString *gameFolder = frontend_game_folder(active_settings[@"gameFolder"], programPath);
         NSArray<NSString *> *arguments = [launch_arguments copy] ?: @[];
         for (NSString *argument in arguments) if (argumentCount < 57) argumentValues[argumentCount++] = argument.UTF8String;
 #endif
@@ -252,7 +253,7 @@ static void *run(void *given) {
         if (repeat) { int asked = atoi(repeat); if (asked >= 1 && asked <= 3) repetitions = asked; }
 #endif
         for (int attempt = 0; attempt < repetitions; attempt++) {
-        error = mast_ios_run(
+        error = mast_ios_run_in_folder(
 #ifdef MAST_APPLE_SDK
                                  containerPath.fileSystemRepresentation,
 #else
@@ -263,8 +264,13 @@ static void *run(void *given) {
 #else
                                  [bundle stringByAppendingPathComponent:@"mast"].fileSystemRepresentation,
 #endif
-                                 programPath.fileSystemRepresentation, argumentCount,
-                                 argumentValues, &status);
+                                 programPath.fileSystemRepresentation,
+#ifdef MAST_APPLE_SDK
+                                 gameFolder.fileSystemRepresentation,
+#else
+                                 NULL,
+#endif
+                                 argumentCount, argumentValues, &status);
         completed++;
         if (error || status) break;
         }

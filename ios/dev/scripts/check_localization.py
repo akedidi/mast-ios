@@ -49,6 +49,7 @@ def main():
                   scope="Property-list syntax, key coverage, nonempty values, format placeholders and stable stored IDs")
     out = Path(__file__).resolve().parents[1] / "reports/localization/catalog-validation.json"
     out.parent.mkdir(parents=True, exist_ok=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
 

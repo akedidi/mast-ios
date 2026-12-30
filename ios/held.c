@@ -18,9 +18,12 @@
 #include <sys/ioctl.h>
 #include <sys/event.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+// Protect the list of owned descriptors while another guest walks it.
+static pthread_mutex_t descriptors_lock = PTHREAD_MUTEX_INITIALIZER;
 static void enter(void) { mast_ios_busy(); pthread_mutex_lock(&lock); }
 static void leave(void) { pthread_mutex_unlock(&lock); mast_ios_free_to_stop(); }
 
@@ -30,9 +33,11 @@ static void leave(void) { pthread_mutex_unlock(&lock); mast_ios_free_to_stop(); 
 static int handed[MAST_HANDED];
 static volatile int hands; // how many of these numbers there are
 void mast_ios_hand(const int *given) {
+    pthread_mutex_lock(&descriptors_lock);
     int n = 0;
     for (int i = 0; i < MAST_HANDED; i++) if ((handed[i] = given[i]) >= 0) n = i + 1;
     __atomic_store_n(&hands, n, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&descriptors_lock);
 }
 static int is_handed(int fd) { return fd >= 0 && fd < hands; }
 int mast_ios_real(int fd) { return is_handed(fd) ? handed[fd] : fd; }
@@ -49,7 +54,11 @@ static int hold(int fd) {
         close(low);
         errno = error;
     }
-    if (fd >= 0 && fd < MOST) __atomic_store_n(&held[fd], 1, __ATOMIC_RELAXED);
+    if (fd >= 0 && fd < MOST) {
+        pthread_mutex_lock(&descriptors_lock);
+        held[fd] = 1;
+        pthread_mutex_unlock(&descriptors_lock);
+    }
     return fd;
 }
 // A descriptor that comes from a call, which a stopped thread leaves with EINTR.
@@ -134,15 +143,21 @@ ssize_t mast_ios_recvmsg(int fd, struct msghdr *message, int flags) {
     return r;
 }
 // One that isn't the program's, such as the app's standard output, stays open.
-static int let_go(int fd) { return fd < 0 || fd >= MOST || __atomic_exchange_n(&held[fd], 0, __ATOMIC_RELAXED); }
+static int let_go(int fd) {
+    if (fd < 0 || fd >= MOST) return 1;
+    int owned = held[fd];
+    held[fd] = 0;
+    return owned;
+}
 int mast_ios_close(int fd) {
     mast_ios_busy();
+    pthread_mutex_lock(&descriptors_lock);
+    int r;
     if (is_handed(fd)) {
-        int real = __atomic_exchange_n(&handed[fd], -1, __ATOMIC_RELAXED), r = close(real);
-        mast_ios_free_to_stop();
-        return r;
-    }
-    int r = let_go(fd) ? close(fd) : 0;
+        int real = __atomic_exchange_n(&handed[fd], -1, __ATOMIC_RELAXED);
+        r = close(real);
+    } else r = let_go(fd) ? close(fd) : 0;
+    pthread_mutex_unlock(&descriptors_lock);
     mast_ios_free_to_stop();
     return r;
 }
@@ -150,20 +165,47 @@ int mast_ios_close(int fd) {
 int mast_ios_dup2(int fd, int to) {
     if (!is_handed(to)) return to;
     mast_ios_busy();
+    pthread_mutex_lock(&descriptors_lock);
     int r = -1, error = EBADF;
     if (handed[to] >= 0) { r = dup2(mast_ios_real(fd), handed[to]); error = errno; }
+    pthread_mutex_unlock(&descriptors_lock);
     mast_ios_free_to_stop();
     errno = error;
     return r < 0 ? -1 : to;
 }
 int mast_ios_closedir(DIR *folder) {
     mast_ios_busy();
+    pthread_mutex_lock(&descriptors_lock);
     int fd = dirfd(folder);
     for (int i = 0; i < hands; i++) if (handed[i] == fd) handed[i] = -1;
     let_go(fd);
+    pthread_mutex_unlock(&descriptors_lock);
     int r = closedir(folder);
     mast_ios_free_to_stop();
     return r;
+}
+
+// The broker holds the calling thread busy until this method returns. Only
+// descriptors owned by this copy are visible, including inherited sockets.
+uint64_t mast_ios_socket_rows(int udp, MastSocketRow *rows, uint64_t most) {
+    enum { MAX_ROWS = 1024 };
+    ino_t inodes[MAX_ROWS];
+    uint64_t count = 0;
+    if (most > MAX_ROWS) most = MAX_ROWS;
+    pthread_mutex_lock(&descriptors_lock);
+    for (int i = -hands; i < MOST && count < most; i++) {
+        int fd = i < 0 ? handed[i + hands] : held[i] ? i : -1;
+        struct stat st;
+        if (fd < 0 || fstat(fd, &st) || !S_ISSOCK(st.st_mode)) continue;
+        uint64_t first = 0;
+        if (st.st_ino) {
+            while (first < count && inodes[first] != st.st_ino) first++;
+            if (first < count) continue; // Another descriptor for this socket.
+        }
+        if (mast_ios_socket_row(fd, udp, &rows[count])) inodes[count++] = st.st_ino;
+    }
+    pthread_mutex_unlock(&descriptors_lock);
+    return count;
 }
 
 // These name descriptors inside of what they are given.
@@ -293,9 +335,11 @@ void *mast_ios_signal(int number, void *what) {
 
 void mast_ios_give_back(void) {
     enter();
+    pthread_mutex_lock(&descriptors_lock);
     for (int fd = 0; fd < MOST; fd++) if (held[fd]) { held[fd] = 0; close(fd); }
     for (int i = 0; i < hands; i++) if (handed[i] >= 0) close(handed[i]);
     hands = 0;
+    pthread_mutex_unlock(&descriptors_lock);
     while (pieces.next != &pieces) { Piece *p = pieces.next; pieces.next = p->next; free(p->all); }
     pieces.before = &pieces;
     for (size_t i = 0; i < count; i++) munmap((void *)maps[i].at, maps[i].size);

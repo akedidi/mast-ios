@@ -55,6 +55,7 @@ struct GameSettings: Codable, Equatable {
     var displayName = ""
     var launcherStore: String? = nil
     var windowsEnvironment: String? = nil
+    var gameFolder: String? = nil
     var launchThroughStore: Bool? = nil
     var launchExecutable: String? = nil
     var hidden = false

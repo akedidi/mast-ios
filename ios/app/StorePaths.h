@@ -37,6 +37,23 @@ static NSString *frontend_program_path(NSString *identifier) {
     return [NSFileManager.defaultManager fileExistsAtPath:file isDirectory:&directory] && !directory &&
            frontend_inside(root, documents) && frontend_inside(file, root) ? file : nil;
 }
+static NSString *frontend_game_folder(id value, NSString *file) {
+    if (![value isKindOfClass:NSString.class]) return nil;
+    NSString *relative = value;
+    if (!relative.length || relative.length > 2048 || [relative hasPrefix:@"/"] ||
+        [relative containsString:@"\\"] || [relative containsString:@":"] ||
+        [relative rangeOfString:[NSString stringWithFormat:@"%C", (unichar)0]].location != NSNotFound) return nil;
+    for (NSString *part in [relative componentsSeparatedByString:@"/"])
+        if (!part.length || [part isEqualToString:@"."] || [part hasPrefix:@".."]) return nil;
+    NSString *programs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Programs"];
+    NSString *root = [programs stringByAppendingPathComponent:relative];
+    NSString *canonical = root.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+    NSString *base = programs.stringByStandardizingPath.stringByResolvingSymlinksInPath;
+    BOOL directory = NO;
+    return [canonical hasPrefix:[base stringByAppendingString:@"/"]] &&
+           frontend_inside(file, canonical) &&
+           [NSFileManager.defaultManager fileExistsAtPath:canonical isDirectory:&directory] && directory ? canonical : nil;
+}
 static BOOL frontend_is_msi(const char *path) {
     unsigned char bytes[8], signature[] = {0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1};
     int f = open(path, O_RDONLY | O_CLOEXEC); if (f < 0) return NO;

@@ -10,11 +10,16 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
+
+_Static_assert(sizeof(MastSocketRow) == 56, "NET_SOCKETS_OF row size");
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 // By the socket's inode, which all of its descriptors have. The oldest are forgotten.
@@ -116,4 +121,65 @@ int mast_ios_peer(int fd) {
     pthread_mutex_unlock(&lock);
     mast_ios_free_to_stop();
     return id;
+}
+
+// The socket's addresses are reported in network byte order, as on macOS.
+static uint16_t socket_address(const struct sockaddr_storage *address, uint8_t *ip, uint32_t *scope) {
+    if (address->ss_family == AF_INET) {
+        const struct sockaddr_in *v4 = (const void *)address;
+        memcpy(ip, &v4->sin_addr, sizeof v4->sin_addr);
+        return v4->sin_port;
+    }
+    if (address->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *v6 = (const void *)address;
+        memcpy(ip, &v6->sin6_addr, sizeof v6->sin6_addr);
+        if (scope) *scope = v6->sin6_scope_id;
+        return v6->sin6_port;
+    }
+    return 0;
+}
+
+static uint32_t tcp_state(int fd, int connected) {
+#ifdef TCP_CONNECTION_INFO
+    // Darwin's TCP state order, translated to MIB_TCP_STATE as in host/sockets.c.
+    static const uint32_t states[] = {1, 2, 3, 4, 5, 8, 6, 9, 10, 7, 11};
+    struct tcp_connection_info info = {0};
+    socklen_t size = sizeof info;
+    if (!getsockopt(fd, IPPROTO_TCP, TCP_CONNECTION_INFO, &info, &size) &&
+        size >= sizeof info.tcpi_state && info.tcpi_state < sizeof states / sizeof *states)
+        return states[info.tcpi_state];
+#endif
+    int accepting = 0;
+    socklen_t room = sizeof accepting;
+    if (!getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &room) && accepting) return 2;
+    return connected ? 5 : 1;
+}
+
+int mast_ios_socket_row(int fd, int udp, MastSocketRow *row) {
+    int type;
+    socklen_t size = sizeof type;
+    if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &size) ||
+        type != (udp ? SOCK_DGRAM : SOCK_STREAM)) return 0;
+
+    struct sockaddr_storage local = {0}, peer = {0};
+    size = sizeof local;
+    if (getsockname(fd, (struct sockaddr *)&local, &size) ||
+        (local.ss_family != AF_INET && local.ss_family != AF_INET6)) return 0;
+    MastSocketRow socket = {.family = local.ss_family == AF_INET ? 2 : 23};
+    socket.local_port = socket_address(&local, socket.local, &socket.scope);
+    if (!socket.local_port) return 0;
+
+    if (!udp) {
+        size = sizeof peer;
+        int connected = getpeername(fd, (struct sockaddr *)&peer, &size) == 0;
+        if (connected) socket.remote_port = socket_address(&peer, socket.remote, NULL);
+        socket.state = tcp_state(fd, connected);
+    }
+    *row = socket;
+    return 1;
+}
+
+uint64_t mast_sockets(uint64_t process, uint64_t udp, MastSocketRow *rows, uint64_t most) {
+    if (!process || process > INT_MAX || !rows || !most) return 0;
+    return mast_ios_shared->sockets((int)process, udp != 0, rows, most);
 }

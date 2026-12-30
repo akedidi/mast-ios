@@ -17,7 +17,7 @@
 #define NO(name) uint64_t name(void) { return 0; }
 #define FAILS(name) uint64_t name(void) { errno = ENOTSUP; return ~0ull; }
 NO(mast_tls) // GnuTLS isn't there yet: a program with a TLS of Windows' own (Schannel) has none, and those of bridges/net have the system's
-NO(mast_sockets) NO(mast_signer)
+NO(mast_signer)
 #ifndef MAST_IOS_CHANGES
 NO(mast_changes)
 #endif
@@ -37,24 +37,31 @@ NO(mast_arm_start) FAILS(mast_arm_stop) NO(mast_arm_code) NO(mast_arm_view) NO(m
 uint64_t mast_arm_run(uint64_t thread, uint64_t unused) { return 4; } // STOP_ILLEGAL, see cpu/state.h
 
 // host/confine.c. An app is in iOS's own sandbox, and nothing can keep a program from the network: 1 says that.
+size_t mast_game_folder(const char *program) {
+    const char *folder = mast_ios_getenv("MAST_FOLDER");
+    size_t size = folder ? strlen(folder) : 0;
+    return size > 1 && !strncmp(program, folder, size) && program[size] == '/' ? size + 1 : 0;
+}
 int64_t mast_confine(const char *container, const char *resources, const char *program, const char *work) {
-    const char *network = getenv("MAST_NETWORK");
-    return network && !strcmp(network, "off");
+    const char *network = mast_ios_getenv("MAST_NETWORK");
+    if (network && !strcmp(network, "off")) return 1;
+    return (int64_t)mast_game_folder(program) << 8;
 }
 NO(mast_offline)
 int64_t mast_interfaces(struct ifaddrs **list) { return getifaddrs(list); }
 // Whoever starts a program names its container, so its folder says nothing: each is by itself.
 int64_t mast_is_loose(const char *program) { return 1; }
-NO(mast_game_folder)
 // host/folders.c: folders are added in the Mac's app.
 NO(mast_folder_find) NO(mast_folder_fits) NO(mast_folders_tell)
 
 // host/addons.m, for packages that a program lacks, and host/sockets.c's settings of the network.
 NO(mast_lacks_say)
+#ifndef MAST_IOS_NETWORK
 uint64_t mast_network(void *to, uint64_t most, char *domain, uint64_t room) {
     if (room) memset(domain, 0, room);
     return 0;
 }
+#endif
 
 // host/ui.m has these for MAST_TRACE_LATER.
 volatile int mast_trace_waits;

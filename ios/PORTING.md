@@ -63,12 +63,13 @@ a count of individual Windows APIs.
 - [ ] Schannel TLS, certificate-store integration, named key persistence and
   signer validation: preserve certificate and hostname verification and test
   actual Windows consumers, including rejection of invalid certificates.
-- [ ] Network configuration and socket tables: replace `mast_network` and
-  `mast_sockets` fallbacks with supported iOS implementations or explicit,
-  documented platform limitations; test IPv4, IPv6 and concurrent programs.
-- [ ] File notifications: replace `mast_changes` with an iOS service; test
-  recursive watches, rename/delete/write, overlay whiteouts, cancellation,
-  overflow and repeated program teardown.
+- [ ] Network configuration: the SDK build supplies DNS facts through the iOS resolver.
+  Routes, DHCP and full per-interface parity remain open. TCP and UDP owner
+  tables use only guest-owned descriptors. IPv4, IPv6, TCP state and UDP were
+  exercised by the original Windows fixture in the simulator.
+- [ ] File notifications: bounded directory polling is present. A Windows
+  program with unmodified imports receives creation and cancellation events on
+  the simulator. Physical-device and transient-event coverage remain open.
 - [ ] Persistent translated-code cache: bring over room management, packing,
   authenticated load/save, iOS-specific cache identity and safe JIT loading;
   verify warm/cold launches, corrupt cache rejection and concurrent programs.
@@ -88,6 +89,11 @@ a count of individual Windows APIs.
   packaged resource hashes alone do not certify runtime compatibility.
 - [ ] Original per-game rules and optional engines: verify deferred rules and
   resource requirements before enabling them.
+- [ ] Shared game folders: new imports can opt into one C: container and a
+  common D: root for selected executables. The interpreted simulator test
+  verified a child launch with access to both drives and the following launch
+  with its normal D: root. The macOS `folders.conf` catalogue, custom per-child
+  working folders and full game-folder UI are separate work.
 - [ ] All seven official launchers: real installer, sign-in, library discovery,
   game install/start, argument routing, isolated C: drive and save preservation.
   Simulator SwiftUI fixtures validate only the iOS interface.

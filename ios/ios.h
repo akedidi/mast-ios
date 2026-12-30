@@ -10,6 +10,10 @@
 // Programs that this one starts run beside it, each in a library of the app's: Frameworks/libmast-copyN.dylib, with N from 1 on and
 // up to 7, as ios/build.sh makes them. An app with fewer of them has that many such programs at a time, and one more isn't started.
 int mast_ios_run(const char *container, const char *resources, const char *program, int more, const char *const *arguments, int *status);
+// The same launch with an explicit program directory mounted as D:. It must
+// contain the executable. The caller still chooses the writable C: container.
+int mast_ios_run_in_folder(const char *container, const char *resources, const char *program,
+                           const char *folder, int more, const char *const *arguments, int *status);
 // How many of those run. They may go on when the first one has ended.
 int mast_ios_others(void);
 // Whether the program is translated, if iOS lets it, which it is at first: see ios/jit.h. Those that it starts are as it is.

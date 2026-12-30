@@ -139,6 +139,14 @@ static int kill_it(int id, int number) {
 }
 static int id_of(int copy) { return copies[copy].id; }
 
+static uint64_t sockets_of(int id, int udp, MastSocketRow *rows, uint64_t most) {
+    enter();
+    int copy = copy_of(id);
+    uint64_t count = copy >= 0 ? copies[copy].calls.sockets(udp, rows, most) : 0;
+    leave();
+    return count;
+}
+
 static void stopped(int copy) {
     enter();
     for (Tell **p = &tells; *p;) if ((*p)->copy == copy) { Tell *t = *p; *p = t->next; free(t); } else p = &(*p)->next;
@@ -184,4 +192,4 @@ int mast_ios_kept(uint32_t devices) {
 MastShared mast_ios_table = {.spawn = spawn, .wait = wait_for, .kill = kill_it, .id = id_of, .tell_end = tell_end, .stopped = stopped,
     .ended = ended, .code = mast_ios_code_part, .code_back = mast_ios_code_back, .reach = mast_ios_reach, .meets = mast_ios_meets,
     .engine = mast_ios_engine, .engines_leave = mast_ios_engines_leave, .engines_back = mast_ios_engines_back,
-    .accepted = mast_ios_accepted, .peer = mast_ios_peer, .ui = mast_ios_ui};
+    .accepted = mast_ios_accepted, .peer = mast_ios_peer, .ui = mast_ios_ui, .sockets = sockets_of};

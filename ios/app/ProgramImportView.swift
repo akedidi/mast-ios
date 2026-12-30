@@ -16,6 +16,7 @@ struct ProgramImportView: View {
     @State private var result: ProgramImportResult?
     @State private var selected: Set<String> = []
     @State private var kind = ProgramKind.application
+    @State private var shareGameFolder = false
     @State private var title = ""
     @State private var error: String?
     @State private var worker: Task<ProgramImportResult, Error>?
@@ -47,6 +48,9 @@ struct ProgramImportView: View {
                     Section(L10n.text("Présentation")) {
                         if selected.count == 1 { TextField(L10n.text("Nom facultatif dans la bibliothèque"), text: $title) }
                         Picker(L10n.text("Type"), selection: $kind) { ForEach(ProgramKind.allCases) { Text($0.title).tag($0) } }
+                        if canShareGameFolder(result) {
+                            Toggle(L10n.text("Partager le dossier et le lecteur C: des programmes sélectionnés"), isOn: $shareGameFolder)
+                        }
                     }
                     Section {
                         Button(L10n.text("Ajouter à la bibliothèque"), systemImage: "plus.circle.fill", action: finish).disabled(selected.isEmpty).accessibilityIdentifier("confirmProgramImport")
@@ -113,13 +117,33 @@ struct ProgramImportView: View {
             catch { self.error = error.localizedDescription }
         }
     }
+    private func canShareGameFolder(_ result: ProgramImportResult) -> Bool {
+        let programs = result.entries.filter { selected.contains($0.id) }
+        return preferredEnvironment == nil && preferredLauncher == nil && result.gameFolder != nil &&
+            programs.count > 1 && programs.allSatisfy { $0.id.lowercased().hasSuffix(".exe") }
+    }
     private func finish() {
         guard let result else { return }
+        var sharedEnvironment: String?
+        if shareGameFolder && canShareGameFolder(result) {
+            let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            do {
+                sharedEnvironment = try IOSStorePaths.create(name: result.folderName, launcher: nil, documents: documents).id
+            } catch {
+                self.error = error.localizedDescription
+                return
+            }
+        }
         for entry in result.entries {
             var settings = GameSettings.load(entry.id)
             if selected.contains(entry.id) {
                 settings.hidden = false; settings.kind = kind.rawValue
-                if let preferredEnvironment { settings.windowsEnvironment = preferredEnvironment }
+                if let sharedEnvironment {
+                    settings.windowsEnvironment = sharedEnvironment
+                    settings.gameFolder = result.gameFolder
+                } else if let preferredEnvironment {
+                    settings.windowsEnvironment = preferredEnvironment
+                }
                 if kind == .game, let preferredLauncher { settings.launcherStore = preferredLauncher.rawValue }
                 settings.inputMode = kind == .game ? "relative" : "trackpad"
                 settings.touchControls = kind == .game

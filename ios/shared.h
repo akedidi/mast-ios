@@ -19,6 +19,12 @@ struct MastEvent;      // ios/desktop.h
 struct MastLayerPlace; // ios/layers.h, and the next
 struct MastLayerKind;
 
+// Same row as host/sockets.c and runtime/src/net_more.rt.
+typedef struct {
+    uint32_t owner, family, state, local_port, remote_port, scope;
+    uint8_t local[16], remote[16];
+} MastSocketRow;
+
 typedef struct MastShared {
     pthread_key_t key; // of a program's threads
     // posix_spawn, waitpid, kill and getpid among the programs. descriptors[i] is what the new one has as i, or -1.
@@ -50,6 +56,7 @@ typedef struct MastShared {
     // The screen, ios/desktop.c, for host/ui.m's mast_ui, and how the app makes layers, ios/layers.h, or 0.
     uint64_t (*ui)(int copy, uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t d);
     const struct MastLayerKind *kind;
+    uint64_t (*sockets)(int id, int udp, MastSocketRow *rows, uint64_t most);
 } MastShared;
 
 // What the app calls in a copy.
@@ -65,6 +72,7 @@ typedef struct {
     void (*hear)(uint32_t kind, uint32_t code, uint32_t down, int32_t x, int32_t y);
     int (*kept)(uint32_t devices);
     int (*native_event)(const struct MastEvent *event);
+    uint64_t (*sockets)(int udp, MastSocketRow *rows, uint64_t most);
 } MastCopy;
 
 extern const MastShared *mast_ios_shared;
@@ -84,3 +92,5 @@ int mast_ios_reach(int id, int fd, const char *path, int connects); // ios/socke
 void mast_ios_meets(int fd, int id);
 void mast_ios_accepted(int fd);
 int mast_ios_peer(int fd);
+int mast_ios_socket_row(int fd, int udp, MastSocketRow *row);
+uint64_t mast_ios_socket_rows(int udp, MastSocketRow *rows, uint64_t most);

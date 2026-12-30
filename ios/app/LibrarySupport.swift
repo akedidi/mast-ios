@@ -145,6 +145,7 @@ struct ProgramImportResult: Sendable {
     let entries: [ImportedProgram]
     let reused: Bool
     let folderName: String
+    let gameFolder: String?
 }
 struct ProgramImportProgress: Sendable {
     let copied: Int64
@@ -231,7 +232,7 @@ enum ProgramImport {
         if let first = executables.first, relativeID(first.url, documents: documents) != nil {
             return ProgramImportResult(entries: executables.compactMap { item in
                 relativeID(item.url, documents: documents).map { ImportedProgram(id: $0, name: item.url.lastPathComponent) }
-            }, reused: true, folderName: source.lastPathComponent)
+            }, reused: true, folderName: source.lastPathComponent, gameFolder: nil)
         }
         let root = documents.appendingPathComponent("Programs", isDirectory: true)
         let canonical = source.standardizedFileURL.resolvingSymlinksInPath().path + "/"
@@ -284,7 +285,7 @@ enum ProgramImport {
         return ProgramImportResult(entries: executables.map { item in
             let url = final.appendingPathComponent(item.relative)
             return ImportedProgram(id: relativeID(url, documents: documents)!, name: url.lastPathComponent)
-        }, reused: false, folderName: final.lastPathComponent)
+        }, reused: false, folderName: final.lastPathComponent, gameFolder: directory ? final.lastPathComponent : nil)
     }
 }
 

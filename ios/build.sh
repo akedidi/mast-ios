@@ -20,7 +20,7 @@ out=build/ios
 mkdir -p "$out"
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?the folder with any-darwin-any and libSystem.tbd}"
 compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 ${IOS_SDK:+-isysroot "$IOS_SDK"} "$@"; }
-c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} ${IOS_SDK:+-DMAST_IOS_CHANGES} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
+c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} ${IOS_SDK:+-DMAST_IOS_CHANGES} ${IOS_SDK:+-DMAST_IOS_NETWORK} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
 
 # The last step of Rattle's writes LLVM's language for the Mac, build/NAME/arm64.ll, and the same makes iOS's object.
 core() {
@@ -90,7 +90,8 @@ host() {
     compile -DMAST_IOS -Dgetenv=mast_ios_getenv -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/locale.m -o "$out/locale.o"
     compile -Wall -Werror -Wno-deprecated-declarations -c ios/cache-key.c -o "$out/cache-key.o"
     c -c ios/changes.c -o "$out/ios-changes.o"
-    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o")
+    c -c ios/network.c -o "$out/ios-network.o"
+    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o" "$out/ios-network.o")
   fi
   rm -f "$out/libmast.a"
   "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,ios-services,ios-addons,draw,secure,cpu}.o "${locale[@]}"
@@ -121,7 +122,7 @@ link() { # link TO [OBJECT OR OPTION OF THE LINKER]...
   shift
   if [ -n "${IOS_SDK:-}" ]; then
     "$LLVM/ld64.lld" -arch arm64 -platform_version ios 17.4 27.3 -syslibroot "$IOS_SDK" -adhoc_codesign -dead_strip -no_fixup_chains -o "$to" \
-      "$@" "${parts[@]}" -lSystem -lobjc -lcompression -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
+      "$@" "${parts[@]}" -lSystem -lobjc -lcompression -lresolv -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
     return
   fi
   for part; do case $part in *.o) own+=("$part");; esac; done
@@ -370,7 +371,7 @@ app() {
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -sdk "$IOS_SDK" -target arm64-apple-ios17.4 \
       -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
       -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,NativeServices,Library}.o "$out"/{libmast,runtime,libreaders}.a \
-      -lSystem -lobjc -lcompression -framework UIKit -framework SwiftUI -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
+      -lSystem -lobjc -lcompression -lresolv -framework UIKit -framework SwiftUI -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
       -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit -framework WebKit -framework UniformTypeIdentifiers \
       "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
   else
