@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+"Autoriser le microphone" = "Permitir acceso al micrófono";
+"iOS a refusé l’accès au microphone. Le programme démarre sans microphone." = "iOS denegó el acceso al micrófono. El programa se iniciará sin micrófono.";
 "%.2f Go" = "%.2f GB";
 "1. Ajouter vos fichiers" = "1. Añadir tus archivos";
 "1024 × 768 · bureau" = "1024 × 768 · escritorio";

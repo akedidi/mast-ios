@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import SwiftUI
 import Combine
+import AVFAudio
 import GameController
 import UniformTypeIdentifiers
 
@@ -62,6 +63,7 @@ struct GameSettings: Codable, Equatable {
     var inputMode = "trackpad"
     var pointerSensitivity = 1.0
     var launchArguments = ""
+    var microphone: Bool? = nil
     var programKind: ProgramKind { ProgramKind(rawValue: kind) ?? .application }
 
     var upscalingProfile: UpscalingProfile? { UpscalingProfile.matching(renderScale) }
@@ -95,6 +97,7 @@ struct GameSettings: Codable, Equatable {
     @Published private(set) var storeSnapshot = IOSStoreSnapshot()
     private var nativeGames: [LibraryGame] = []
     private var discoveryTask: Task<Void, Never>?
+    private var requestingMicrophone = false
     var detectedGames: [String: IOSDetectedStoreGame] { Dictionary(storeSnapshot.games.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }) }
     var windowsEnvironments: [IOSWindowsEnvironment] { IOSStorePaths.environments(in: documents) }
     private var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
@@ -239,6 +242,7 @@ struct GameSettings: Codable, Equatable {
         graphicsState = state["graphics"] as? [String: Any] ?? [:]
     }
     func launch(_ game: LibraryGame) {
+        guard !requestingMicrophone else { return }
         if running {
             if game.id == activeID { restoreMiniPlayer() }
             else { message = L10n.text("Fermez le programme en cours avant d’en ouvrir un autre.") }
@@ -257,11 +261,25 @@ struct GameSettings: Codable, Equatable {
                                                snapshot: snapshot, documents: documents, resources: resources)
             let choices = try IOSStoreLaunch.choices(for: plan, game: record, arguments: profile.launchArguments, start: profile.launchExecutable, documents: documents)
             profile.save(game.id)
-            activeID = game.id
-            guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment, arguments: plan.arguments, choices: choices) else {
-                message = L10n.text("Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés."); return
+            let start = {
+                self.activeID = game.id
+                guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment, arguments: plan.arguments, choices: choices) else {
+                    self.message = L10n.text("Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés.")
+                    return
+                }
+                self.refresh()
             }
-            refresh()
+            if profile.microphone == true && AVAudioApplication.shared.recordPermission != .granted {
+                requestingMicrophone = true
+                Task {
+                    let granted = await AVAudioApplication.requestRecordPermission()
+                    requestingMicrophone = false
+                    if !granted { message = L10n.text("iOS a refusé l’accès au microphone. Le programme démarre sans microphone.") }
+                    start()
+                }
+            } else {
+                start()
+            }
         } catch { message = error.localizedDescription }
     }
     func press(_ key: Int32) {
@@ -875,6 +893,7 @@ struct GameSettingsView: View {
             Text(game.id).font(.caption.monospaced()).textSelection(.enabled).foregroundStyle(.secondary)
             Text(L10n.text("Dossier de travail : celui de l’exécutable.")).font(.caption).foregroundStyle(.secondary)
             Toggle(L10n.text("Favori"), isOn: $settings.favorite)
+            Toggle(L10n.text("Autoriser le microphone"), isOn: Binding(get: { settings.microphone ?? false }, set: { settings.microphone = $0 }))
             Picker(L10n.text("Exécution"), selection: $settings.executionMode) {
                 Text(L10n.text("JIT avec le Mac")).tag(1); Text(L10n.text("JIT avec StikDebug")).tag(0); Text(L10n.text("Interprétation")).tag(2)
             }

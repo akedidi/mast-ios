@@ -31,7 +31,7 @@
 		<string>iPhoneOS</string>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>31</string>
+	<string>32</string>
 	<key>DTPlatformName</key>
 	<string>iphoneos</string>
 	<key>GCSupportsGameMode</key>
@@ -46,6 +46,8 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>17.4</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Mast utilise le microphone pour les programmes Windows auxquels vous donnez accès.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

@@ -3,7 +3,7 @@
 #pragma once
 
 // What bridges/audio uses of Core Audio, declared after Apple's documentation, so that building it needs no SDK. iOS has
-// no list of devices and no procedures on them: ios/audio/device.m has these functions, on the output unit that it has.
+// no list of devices and no procedures on them: ios/audio/device.m provides them using RemoteIO.
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <Block.h>

@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +42,11 @@ static int left;   // threads of the last program that didn't stop
 static int number; // that stands for the program's process
 static int killed; // the signal that ends it, if it doesn't end itself
 static char **arguments, **surroundings;
+
+// Shared by all guest audio bridges through the host executable's symbol.
+static atomic_int microphone;
+void mast_ios_microphone(int on) { atomic_store(&microphone, !!on); }
+int mast_ios_microphone_allowed(void) { return atomic_load(&microphone); }
 
 static void tidy(void) {
     mast_ios_native_reset();

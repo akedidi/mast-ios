@@ -7,6 +7,7 @@
 
 #import <UIKit/UIKit.h>
 #ifdef MAST_APPLE_SDK
+#import <AVFAudio/AVFAudio.h>
 #import <GameController/GameController.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
@@ -38,6 +39,7 @@ extern void *MastCreateLibraryController(void);
 static void frontend_apply(NSString *program);
 static void frontend_refresh_policy(void);
 static NSString *frontend_localized(NSString *key);
+static BOOL microphone_session;
 #endif
 static BOOL launch_cancelled;
 
@@ -1065,6 +1067,11 @@ static void show_menu(void) {
     [menu removeFromSuperview];
     menu = nil;
 #ifdef MAST_APPLE_SDK
+    if (!running && microphone_session) {
+        microphone_session = NO;
+        mast_ios_microphone(0);
+        [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:NULL];
+    }
     if (shell_ready) { text.hidden = YES; if (!running) mast_frontend_pad_enable(0); return; }
 #endif
     UIView *back = controller.view;

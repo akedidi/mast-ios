@@ -21,3 +21,6 @@ void mast_ios_translate(int on);
 // End the app's Windows programs through their normal iOS runtime cleanup,
 // keeping the app process and its JIT allocation available for the library.
 void mast_ios_stop_all(void);
+// Opt in to the host microphone for the next session and its child programs.
+// Obtain iOS recording permission in the host app before enabling it.
+void mast_ios_microphone(int on);

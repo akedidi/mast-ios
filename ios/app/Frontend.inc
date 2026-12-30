@@ -121,6 +121,9 @@ static void frontend_apply(NSString *program) {
         active_settings = test;
     }
     NSString *environment = launch_request[@"environment"] ?: active_settings[@"windowsEnvironment"] ?: @"legacy";
+    microphone_session = [active_settings[@"microphone"] boolValue] &&
+                         AVAudioApplication.sharedInstance.recordPermission == AVAudioApplicationRecordPermissionGranted;
+    mast_ios_microphone(microphone_session);
     launch_container_root = frontend_container_root(environment);
     mast_graphics_update_screen(controller.view.window.screen);
     mast_graphics_begin(active_settings);

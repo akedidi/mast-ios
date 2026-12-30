@@ -373,7 +373,7 @@ app() {
       -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
       -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,NativeServices,Library}.o "$out"/{libmast,runtime,libreaders}.a \
       -lSystem -lobjc -lcompression -lresolv -framework UIKit -framework SwiftUI -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
-      -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit -framework WebKit -framework UniformTypeIdentifiers \
+      -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit -framework AVFAudio -framework WebKit -framework UniformTypeIdentifiers \
       "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
   else
   "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -fobjc-runtime=ios-17.0 -isysroot "$out/sdk" -Wall -Werror -Wno-nullability-completeness \
