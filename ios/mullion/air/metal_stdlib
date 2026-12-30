@@ -52,6 +52,7 @@ inline ulong clz(ulong x) { return air_clz(long(x), false); }
 template <typename T> inline T max(T a, T b) { return a > b ? a : b; }
 template <typename T> inline T min(T a, T b) { return a < b ? a : b; }
 template <typename T> inline T absdiff(T a, T b) { return a > b ? a - b : b - a; }
+template <typename T> inline T clamp(T x, T low, T high) { return min(max(x, low), high); }
 inline uint absdiff(uint a, uint b) { return a > b ? a - b : b - a; }
 inline uint select(uint a, uint b, bool c) { return c ? b : a; }
 template <typename V, typename C> inline V select(uint a, V b, C c) { return c ? b : (V)a; }
@@ -69,6 +70,9 @@ float air_ceil(float) asm("air.ceil.f32");
 float air_rint(float) asm("air.rint.f32");
 void air_set_index(_mesh_t *, int, uchar) asm("air.set_index_mesh");
 void air_set_culled(_mesh_t *, int, bool) asm("air.set_primitive_culled_mesh");
+void air_set_layer(_mesh_t *, int, int) asm("air.set_render_target_array_index_mesh.i32");
+void air_set_viewport(_mesh_t *, int, int) asm("air.set_viewport_array_index_mesh.i32");
+void air_set_id(_mesh_t *, int, int) asm("air.set_primitive_id_mesh");
 void air_set_count(_mesh_t *, int) asm("air.set_primitive_count_mesh");
 __attribute__((convergent)) void air_simdgroup_barrier(int, int) asm("air.simdgroup.barrier");
 __attribute__((convergent)) bool air_simd_all(bool) asm("air.simd_all");
@@ -78,7 +82,11 @@ __attribute__((convergent)) int air_simd_sum_before(int) asm("air.simd_prefix_ex
 }
 struct _mesh_t {
     void set_index(int at, int vertex) { air_set_index(this, at, vertex); }
-    template <typename P> void set_primitive(int at, P primitive) { air_set_culled(this, at, primitive.culled); }
+    // a primitive has one output, known by its name
+    template <typename P> auto set_primitive(int at, P primitive) -> decltype(void(primitive.culled)) { air_set_culled(this, at, primitive.culled); }
+    template <typename P> auto set_primitive(int at, P primitive) -> decltype(void(primitive.layer)) { air_set_layer(this, at, primitive.layer); }
+    template <typename P> auto set_primitive(int at, P primitive) -> decltype(void(primitive.viewport)) { air_set_viewport(this, at, primitive.viewport); }
+    template <typename P> auto set_primitive(int at, P primitive) -> decltype(void(primitive.id)) { air_set_id(this, at, primitive.id); }
     void set_primitive_count(int count) { air_set_count(this, count); }
 };
 namespace metal {

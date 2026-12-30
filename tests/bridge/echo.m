@@ -39,6 +39,11 @@ static int64_t structures(Two p, Three t, Twelve q, Sixteen s, Large l, Two agai
     return p.x + 10 * p.y + 100 * (t.r + t.g + t.b) + 1000 * (q.a + q.b + q.c) + 100000 * (int64_t)(s.a + s.b) + 10000000 * (int64_t)(l.a + l.b + l.c)
         + 1000000000 * (int64_t)(again.x + again.y) + 100000000000 * (int64_t)(last.a + last.b);
 }
+// Nothing but whole numbers and structures of 8 bytes, in registers and on the program's stack.
+static int64_t eights(Two a, uint32_t b, Two c, const Two *d, Two e, uint64_t f, Two g) {
+    return a.x + 10 * a.y + 100 * (int64_t)b + 1000 * c.x + 10000 * c.y + 100000 * d->x + 1000000 * d->y + 10000000 * (int64_t)e.x + 100000000 * (int64_t)e.y
+        + 1000000000 * (int64_t)f + 10000000000 * g.x + 100000000000 * g.y;
+}
 static float reals(Vector v, Pair p, float f, Vector w) { return v.x + 2 * v.y + 3 * v.z + 4 * v.w + 5 * p.x + 6 * p.y + 7 * f + 8 * w.x + 9 * w.y + 10 * w.z + 11 * w.w; }
 static int8_t small(int32_t a) { return (int8_t)a; }
 static void nothing(void) {}
@@ -499,7 +504,7 @@ static const void *const windowed[] = { "%didBfldi" };
 
 static const mbi_export exports[] = {
     { "Many", many, "LbBhHiIlLbBhHilB", 0, 0 }, { "Mixed", mixed, "didflfdidfdddf", 0, 0 }, { "Half", half, "ff", 0, 0 },
-    { "Structures", structures, "ls8;s3;s12;s16;s24;s8;s16;", 0, 0 }, { "Reals", reals, "fF4F2fF4", 0, 0 },
+    { "Structures", structures, "ls8;s3;s12;s16;s24;s8;s16;", 0, 0 }, { "Eights", eights, "ls8;Is8;ps8;Ls8;", 0, 0 }, { "Reals", reals, "fF4F2fF4", 0, 0 },
     { "Small", small, "bi", 0, 0 }, { "Nothing", nothing, "v", 0, 5 },
     { "MakeThing", make_thing, "iiqQ", 0, 0 }, { "GiveThing", give_thing, "Oi", to_thing, 0 }, { "MakeNewer", make_newer, "iio", to_thing, 0 },
     { "MakePatched", make_patched, "iio", to_thing, 0 }, { "Patch", patch, "v", 0, 0 },

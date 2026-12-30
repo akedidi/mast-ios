@@ -81,6 +81,8 @@ if wanted ec; then
     "$tools/arm64ec-w64-mingw32-clang++" -O1 -static tests/arm/gcc.cpp -o "$out/ec/gcc.exe" && try "ARM64EC gcc" "$out/ec/gcc.exe" || failed=$((failed + 1))
     "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/code.c -o "$out/ec/code.exe" && try "ARM64EC: code that is made and changed" "$out/ec/code.exe" || failed=$((failed + 1))
     "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/leaves.c -o "$out/ec/leaves.exe" && try "ARM64EC: functions without x86-64 code" "$out/ec/leaves.exe" || failed=$((failed + 1))
+    "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/stopped.c -ld3d12 -o "$out/ec/stopped.exe" && try "ARM64EC: threads that are stopped during a fault" "$out/ec/stopped.exe" || failed=$((failed + 1))
+    "$tools/arm64ec-w64-mingw32-clang++" -O1 -Wall -static tests/arm/ec/often.cpp -ld3d12 -ldxguid -o "$out/ec/often.exe" && try "ARM64EC: calls of Direct3D 12 that are made all the time" "$out/ec/often.exe" || failed=$((failed + 1))
     flags=(-O1 -Wall -fms-extensions)
     # Each with the other kind of DLL: what both do with the same locks, and the program's own checks with x86-64 code to compare.
     for pair in "arm64ec x86_64" "x86_64 arm64ec"; do

@@ -570,7 +570,9 @@ static const Types *types_of(const char *text, const void *const *refs, Scope *s
     t->direct = !t->after && !t->windows && !bridge_narrow && !bridge_arm && strchr("viIlLpzZk", t->result) != NULL;
     for (int i = 0; i < t->count; i++) {
         const Argument *a = &t->a[i];
-        if (a->where || !strchr("iIlLpqzZkSWO{", a->kind) || (a->structure && !(a->ref && a->way == 'i' && a->counted == '*' && a->number < t->count))) t->direct = 0;
+        // A structure of 8 bytes, as Direct3D 12's handles of descriptors are, goes from register to register like a number.
+        int whole = a->kind == 's' && a->size == 8;
+        if (a->where || !(whole || strchr("iIlLpqzZkSWO{", a->kind)) || (a->structure && !(a->ref && a->way == 'i' && a->counted == '*' && a->number < t->count))) t->direct = 0;
     }
     t->next = there ? (Types *)*there : NULL;
     table_put(&known, key, (uint64_t)t);
@@ -710,7 +712,7 @@ extern char mast_first_door[];
 #define DOORS 32768
 uint64_t mast_doors[DOORS][2];
 static Table by_door;               // a function's address: its door's number, plus 1
-static uint32_t door_count, doors_in;     // doors_in: whether native code has some to functions of the program's that no vtable has
+static uint32_t door_count; uint32_t doors_in;     // doors_in: whether native code has some to functions of the program's that no vtable has
 static int is_door(uint64_t at) { return at - (uint64_t)mast_first_door < 8 * DOORS; }
 // The door to a function, or the function itself if there are no more. `tables` is held.
 static uint64_t door(uint64_t function, uint64_t native, uint64_t second) {
@@ -1101,7 +1103,7 @@ static void take_doors(const Lent *l) {
 }
 #endif
 
-static int quiet_over;     // no function is known to be quiet any more, see calls_quiet
+int quiet_over;            // no function is known to be quiet any more, see calls_quiet
 
 // The guest called this native function. It gives 0, or the address of an argument on the guest's stack that isn't there.
 static inline __attribute__((always_inline)) uint64_t call_native(uint64_t t, Native *n, int locked) {
@@ -1494,6 +1496,18 @@ uint64_t mast_native_at(uint64_t function, uint32_t *number) {
     }
     *number = known - 1 | NATIVE_BIT;
     return __atomic_load_n(&n->back, __ATOMIC_ACQUIRE);
+}
+// Whether a function may take the short way, with what call_direct would see to as EC_SHORT_, plus 1 << 31. A quiet function calls nothing of the
+// program's and changes nothing of a Direct3D 11 context.
+uint32_t mast_native_short(uint32_t number) {
+    const Native *n = native(number & ~NATIVE_BIT);
+    if (!n || !n->types->direct || n->quiet != QUIET || n->types->count > 8) return 0;
+    uint32_t how = 1u << 31 | (n->types->count > 4 ? EC_SHORT_STACK : 0) | (n->types->result == 'i' || n->types->result == 'I' ? EC_SHORT_WORD : 0);
+    for (int i = 0; i < n->types->count; i++) {
+        if (n->types->a[i].structure) return 0;
+        if (n->types->a[i].kind == 'O') { if (i != 1) return 0; how |= EC_SHORT_OBJECT; }
+    }
+    return how;
 }
 #endif
 
@@ -2453,7 +2467,8 @@ static void start(void) {
     if (wanted && *wanted) bridge_level = atoi(wanted);
 #if !defined(__x86_64__) && !defined(MAST_IOS)
     struct sigaction act = { .sa_sigaction = on_fault, .sa_flags = SA_SIGINFO | SA_ONSTACK };
-    sigemptyset(&act.sa_mask);
+    // A signal that wants the thread to stop waits until this is over, or it would find Mast's own code where the program's was.
+    sigfillset(&act.sa_mask);
     sigaction(SIGSEGV, &act, NULL);
     sigaction(SIGBUS, &act, NULL);
 #endif

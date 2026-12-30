@@ -46,6 +46,13 @@
 // What mast_ec_crosses and mast_ec_next give when the program's code goes on behind a thunk's call. No stop has this number.
 #define EC_CROSSED 0x100
 
+// The functions that take the short way, see _mast_ec_call: 1 << this many places of 32 bytes. Each has the function's address, where its stub
+// goes on behind its system call, its number, and what of the arguments and the result has to be seen to.
+#define EC_SHORT_BITS 12
+#define EC_SHORT_STACK 1
+#define EC_SHORT_OBJECT 2
+#define EC_SHORT_WORD 4
+
 // The marks of real numbers' arithmetic, as FPSR has them, that FPSR is known to have still from when the thread left such code, or
 // EC_UNSURE once other code may have run.
 #define E_HAS 0x11E8

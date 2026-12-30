@@ -173,6 +173,10 @@ typedef NSString *NSErrorDomain, *NSErrorUserInfoKey;
 @interface NSValue : NSObject <NSCopying>
 + (NSValue *)valueWithPointer:(const void *)pointer;
 @end
+@interface NSNull : NSObject <NSCopying>
++ (NSNull *)null;
+@end
+
 @interface NSNumber : NSValue
 + (NSNumber *)numberWithInt:(int)value;
 + (NSNumber *)numberWithUnsignedInt:(unsigned)value;

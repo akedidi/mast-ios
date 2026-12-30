@@ -46,6 +46,7 @@ IMPORT double AsWindows(double (*)(int32_t, double, uint8_t, float, int64_t, dou
 IMPORT double Mixed(int32_t, double, float, int64_t, float, double, int32_t, double, float, double, double, double, float);
 IMPORT float Half(float);
 IMPORT int64_t Structures(Two, Three, Twelve, Sixteen, Large, Two, Sixteen);
+IMPORT int64_t Eights(Two, uint32_t, Two, const Two *, Two, uint64_t, Two);
 IMPORT float Reals(Vector, Pair, float, Vector);
 IMPORT int8_t Small(int32_t);
 IMPORT void Nothing(void);
@@ -133,6 +134,8 @@ int main(void) {
     Nothing();
     int64_t s = Structures((Two){ 1, 2 }, THREE(1, 2, 3), (Twelve){ 1, 2, 3 }, (Sixteen){ 1, 2 }, (Large){ 1, 2, 3 }, (Two){ 3, 4 }, (Sixteen){ 2, 3 });
     CHECK(s == 21 + 600 + 6000 + 300000 + 60000000 + 7000000000 + 500000000000, "%lld", (long long)s);
+    int64_t eights = Eights((Two){ 1, 2 }, 3, (Two){ 4, 5 }, &(Two){ 6, 7 }, (Two){ 8, 9 }, 1, (Two){ 2, 3 });
+    CHECK(eights == 321987654321, "%lld", (long long)eights);
     float r = Reals((Vector){ 1, 2, 3, 4 }, (Pair){ 5, 6 }, 7, (Vector){ 8, 9, 10, 11 });
     CHECK(r == 1 + 4 + 9 + 16 + 25 + 36 + 49 + 64 + 81 + 100 + 121, "%g", r);
 

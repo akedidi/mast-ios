@@ -204,6 +204,7 @@ static inline MTLTextureSwizzleChannels MTLTextureSwizzleChannelsMake(MTLTexture
     return (MTLTextureSwizzleChannels){ r, g, b, a };
 }
 extern NSErrorDomain const MTL4CommandQueueErrorDomain;
+extern NSErrorDomain const MTLLibraryErrorDomain;
 '''
 def sort(given):
     """enumerations first, and each structure after those it has in it"""
