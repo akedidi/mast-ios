@@ -20,7 +20,7 @@ out=build/ios
 mkdir -p "$out"
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?the folder with any-darwin-any and libSystem.tbd}"
 compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 ${IOS_SDK:+-isysroot "$IOS_SDK"} "$@"; }
-c() { compile -DMAST_IOS -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
+c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
 
 # The last step of Rattle's writes LLVM's language for the Mac, build/NAME/arm64.ll, and the same makes iOS's object.
 core() {
@@ -57,7 +57,7 @@ readers() {
     --emit-header "$here/build/readers/readers.h" -o "$here/$out/libreaders.a")
 }
 host() {
-  local part own=() mac=() held=() asks=()
+  local part own=() mac=() held=() asks=() locale=()
   # What a program gets from the system is given back at its end, see ios/held.c, and its threads are stopped. Its environment is its own.
   for part in open openat fcntl ioctl mmap munmap getenv; do held+=("-D_$part=_mast_ios_$part"); done
   held+=(-D_pthread_create=_mast_ios_thread -D__exit=_mast_ios_exit)
@@ -70,7 +70,7 @@ host() {
   # The runtime asks the system through this file, and where iOS wants another way it asks ios/.
   for part in mmap mprotect msync; do own+=("-D$part=mast_ios_$part"); done
   c "${own[@]}" -include ios/tape.h -Dpthread_create=mast_ios_thread -D_exit=mast_ios_exit -Dx86_host_clock_page=mast_mac_clock_page -c host/tape.c -o "$out/tape.o"
-  for part in lock priority logs; do c -c "host/$part.c" -o "$out/$part.o"; done
+  for part in lock priority logs translations; do c -c "host/$part.c" -o "$out/$part.o"; done
   c -Dmast_share_word=mast_mac_share_word -c host/share.c -o "$out/share.o"
   c -Dcalloc=mast_ios_calloc -Dfree=mast_ios_free -c host/readers.c -o "$out/readers.o"
   # Bridges: what these call of native code's and of the runtime's goes by ios/bridges.c, and their state is the program's too.
@@ -84,11 +84,19 @@ host() {
   # iOS doesn't tell which roots it trusts, so mast_trusted is one of ios/stubs.c's.
   c -Dmast_trusted=mast_mac_trusted -fblocks -c host/secure.c -o "$out/secure.o"
   for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
+  if [ -n "${IOS_SDK:-}" ]; then
+    compile -DMAST_IOS -Dgetenv=mast_ios_getenv -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/locale.m -o "$out/locale.o"
+    compile -Wall -Werror -Wno-deprecated-declarations -c ios/cache-key.c -o "$out/cache-key.o"
+    locale+=("$out/locale.o" "$out/cache-key.o")
+  fi
   rm -f "$out/libmast.a"
-  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o
+  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o "${locale[@]}"
 }
 resources() {
-  rm -rf "$out/resources"
+  # Bridge descriptors belong to the separately built native libraries. Keep
+  # them when rebuilding the system image, or a resources-only update silently
+  # removes graphics, audio and input from the next app package.
+  rm -rf "$out/resources/system" "$out/resources/upstream-reference"
   mkdir -p "$out/resources"
   python3 tools/hive.py resources/registry.txt build/resources/system.hive
   python3 tools/hive.py resources/zones.txt build/resources/zones.hive
@@ -96,6 +104,7 @@ resources() {
   cp -R resources/files/. "$out/resources/system/"
   # Tools that sign an app leave its empty folders out, so ios/entry.c makes them again from this list.
   grep -v '^#' resources/folders > "$out/resources/folders"
+  python3 ios/tools/resources.py --assemble --out "$out"
 }
 
 # A library in name alone, with those of Apple's functions that the program needs.
@@ -109,7 +118,7 @@ link() { # link TO [OBJECT OR OPTION OF THE LINKER]...
   shift
   if [ -n "${IOS_SDK:-}" ]; then
     "$LLVM/ld64.lld" -arch arm64 -platform_version ios 17.4 27.3 -syslibroot "$IOS_SDK" -adhoc_codesign -dead_strip -no_fixup_chains -o "$to" \
-      "$@" "${parts[@]}" -lSystem -lcompression -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
+      "$@" "${parts[@]}" -lSystem -lobjc -lcompression -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
     return
   fi
   for part; do case $part in *.o) own+=("$part");; esac; done
@@ -344,7 +353,7 @@ app() {
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Haptics.m -o "$out/app/Haptics.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/MiniPlayer.m -o "$out/app/MiniPlayer.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$IOS_SDK" -target arm64-apple-ios17.4 -O -parse-as-library -whole-module-optimization \
-      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/ProgramImportView.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
+      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/MastStoreCore.swift ios/app/StoreIntegration.swift ios/app/ProgramImportView.swift ios/app/LauncherViews.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -sdk "$IOS_SDK" -target arm64-apple-ios17.4 \
       -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
       -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,Library}.o "$out"/{libmast,runtime,libreaders}.a \
@@ -377,6 +386,7 @@ path.write_bytes(plistlib.dumps(info))
 PY
   fi
   cp -R ios/app/Localizations/*.lproj "$folder/"
+  cp -R ios/app/LauncherIcons "$folder/"
   cp -R "$out/Frameworks" "$folder/"
   if [ -f "$out/fsr4/libmast-fsr4.dylib" ] && [ -d "$out/fsr4/resources/MastFSR4" ]; then
     cp "$out/fsr4/libmast-fsr4.dylib" "$folder/Frameworks/"
@@ -389,7 +399,7 @@ PY
   rm -rf "$folder/$resources_name/bridges/engine"
   mkdir -p "$folder/licences"
   cp LICENSE third_party_licensing.md "$folder/licences/"
-  cp ios/dev/ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
+  cp ../../ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
   cp -R readers/licences "$folder/licences/readers"
   [ ! -d "$out/licences" ] || cp -R "$out/licences/." "$folder/licences/"
   (cd "$out" && zip -qry Mast.ipa Payload)

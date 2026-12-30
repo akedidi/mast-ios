@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // UI-only simulator backend: no Windows runtime or measured game performance.
 #import "ui_mock.h"
-#import "../../app/MiniPlayer.h"
+#import "../upstream/mast/ios/app/MiniPlayer.h"
 static BOOL session;
 static MastMiniPlayerHost *miniHost;
 static UIView *miniParent;
@@ -23,6 +23,13 @@ int MastMockReleaseCount(void) { return releases; }
 @implementation MastFrontend
 + (NSDictionary *)graphicsCapabilities { return @{@"spatial": @YES, @"temporal": @YES, @"adaptiveRefresh": @YES, @"dlssCompatibility": @YES, @"nvidiaDLSSNative": @NO, @"frameInterpolationHardware": @YES, @"frameGenerationIntegrated": @YES, @"fsr4Integrated": @YES, @"hdr": @YES, @"rayTracing": @YES, @"maximumRefreshRate": @120}; }
 + (NSArray *)games {
+    const char *fixture = getenv("MAST_UI_LAUNCHER_FIXTURE");
+    if (fixture) {
+        NSDictionary *steam = @{@"id": @"steam/steam.exe", @"name": @"Steam installer", @"kind": @"installer", @"hidden": @NO, @"test": @NO, @"lastPlayed": @1, @"profile": @NO};
+        NSDictionary *gog = @{@"id": @"@windows/Program Files (x86)/GOG Galaxy/GalaxyClient.exe", @"name": @"GOG Galaxy", @"kind": @"application", @"hidden": @NO, @"test": @NO, @"lastPlayed": @1, @"profile": @NO};
+        NSDictionary *game = @{@"id": @"CONTROLResonant/CONTROLResonant.exe", @"name": @"CONTROL Resonant", @"kind": @"game", @"hidden": @NO, @"test": @NO, @"lastPlayed": @2, @"profile": @YES};
+        return strcmp(fixture, "steam") == 0 ? @[steam, game] : strcmp(fixture, "gog") == 0 ? @[gog, game] : @[steam, gog, game];
+    }
     return @[@{@"id": @"Notes/Notes.exe", @"name": @"Notes et documents", @"kind": @"application", @"hidden": @NO, @"test": @NO, @"lastPlayed": @3, @"profile": @NO},
              @{@"id": @"CONTROLResonant/CONTROLResonant.exe", @"name": @"CONTROL Resonant", @"kind": @"game", @"hidden": @NO, @"test": @NO, @"lastPlayed": @2, @"profile": @YES},
              @{@"id": @"Setup/setup.exe", @"name": @"Installateur d’une application Windows", @"kind": @"installer", @"hidden": @NO, @"test": @NO, @"lastPlayed": @1, @"profile": @NO}];
@@ -45,6 +52,9 @@ int MastMockReleaseCount(void) { return releases; }
 + (NSDictionary *)state { return @{@"running": @(session), @"program": session ? (gameSession ? @"CONTROLResonant/CONTROLResonant.exe" : @"Notes/Notes.exe") : @"", @"jitReady": @NO,
     @"consoleMode": @NO, @"hasWindow": @(session), @"miniPlayerActive": @(miniHost.active), @"controllers": controller ? @[@"Manette de test simulée"] : @[], @"width": @1024, @"height": @768, @"gpuName": @"Validation interface uniquement"}; }
 + (void)startGame:(NSString *)program { session = YES; }
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments {
+    (void)executable; (void)profile; (void)environment; (void)arguments; session = YES; return YES;
+}
 + (void)stopGame { session = NO; }
 + (BOOL)setMiniPlayer:(BOOL)enabled {
     if (enabled && !session) return NO;

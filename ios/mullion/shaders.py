@@ -45,18 +45,21 @@ layout = ('e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f6
 # of the finished code get theirs here, from those of the functions that Mullion's converter calls (this gives each one's
 # parameters) and of the values they come from.
 SPACES = {'thread': '', 'object': ' addrspace(6)', 'device': ' addrspace(1)', 'group': ' addrspace(3)', 'mesh': ' addrspace(7)'}
+KEPT = ('group', 'group', 'group') # what is kept of the vertices for the primitives: cull distances, layers, viewports
 TESSELLATION = {
-    **{f'generate_workload.{d}': ('thread', 'object', 'object', 'device') for d in ('quad', 'triangle', 'isoline')},
-    'get_domain_patch_index': ('object',), 'get_domain_location': ('object',), 'get_group_layout': ('object', 'device'),
-    'get_group_location': ('object', 'device'), 'get_domain_primitive_location': ('object',), 'get_domain_piece_location': ('object',),
-    'domain_generate_piece': ('object', 'mesh', 'group'),
-    **{f'domain_generate_primitives.{p}': ('object', 'mesh', 'group') for p in ('triangle', 'triangle_ccw', 'line', 'point')},
-    **{f'domain_generate_group.{p}': ('object', 'mesh', 'group', 'device') for p in ('triangle', 'triangle_ccw', 'line', 'point')},
+    **{f'write_patch.{d}': ('object', 'device') for d in ('quad', 'triangle', 'isoline')},
+    **{f'generate_workload.{d}': ('thread', 'object') for d in ('quad', 'triangle', 'isoline')},
+    'get_domain_patch_index': ('object',), 'get_domain_location': ('object',),
+    'get_domain_primitive_location': ('object',), 'get_domain_piece_location': ('object',),
+    'domain_generate_piece': ('object', 'mesh', *KEPT),
+    **{f'domain_generate_primitives.{p}': ('object', 'mesh', *KEPT) for p in ('triangle', 'triangle_ccw', 'line', 'point')},
+    'take_part': ('object', 'device', 'thread'), 'get_part_point': ('thread', 'device'),
+    'domain_generate_part': ('thread', 'mesh', 'device', *KEPT),
 }
 
 def tessellation(shader, ir, flags):
     text = shader.read_text()
-    text = text.replace('mesh.set_', 'mesh->set_')
+    text = re.sub(r'(\bmesh|\(mesh\)\s*)\.set_', r'\1->set_', text)
     # Its two constants as what they are, so that no memory of a third kind is copied from.
     text = re.sub(r'constexpr constant (tess_edge|tess_frame) (no_\w+) = (\{.*\});', r'#define \2 \1\3', text)
     text = re.sub(r'\b(short3|uint2) (\w+)\((0(?:, 0)+)\)', r'\1 \2 = \1(\3)', text)
@@ -140,7 +143,7 @@ def spaced(text):
     text = ''.join(out)
     text = re.sub(r'(?m)^declare .*@llvm\.(memcpy|memset|memmove|lifetime).*\n', '', text) + ''.join(d for n, d in declared.items() if 'lifetime' not in n)
     text = re.sub(r'(?m)^.*call void @llvm\.lifetime.*\n', '', text)
-    text = re.sub(r'(@air\.set_\w+_mesh\()ptr\b(?! addrspace)', r'\1ptr addrspace(7)', text)
+    text = re.sub(r'(@air\.set_\w+_mesh(?:\.i32)?\()ptr\b(?! addrspace)', r'\1ptr addrspace(7)', text)
     text = re.sub(r', ![\w.]+ !\d+', '', text)
     text = re.sub(r' (?:noundef|zeroext|signext|nofpclass\([^)]*\))(?=[ ,)])', '', text).replace('declare zeroext ', 'declare ')
     # A SIMD group's threads come to these together: they stay where they are.

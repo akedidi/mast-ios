@@ -18,9 +18,13 @@
 #define FAILS(name) uint64_t name(void) { errno = ENOTSUP; return ~0ull; }
 NO(mast_print)
 NO(mast_tls) // GnuTLS isn't there yet: a program with a TLS of Windows' own (Schannel) has none, and those of bridges/net have the system's
-NO(mast_changes) NO(mast_sockets) NO(mast_locale) NO(mast_signer)
-NO(mast_translations_room) NO(mast_translations_pack) NO(mast_own_code) NO(mast_keychain_quiet)
-FAILS(mast_own_key) FAILS(mast_events_start) FAILS(mast_embed_start)
+NO(mast_changes) NO(mast_sockets) NO(mast_signer)
+#ifndef MAST_IOS_LOCALE
+NO(mast_keychain_quiet) FAILS(mast_own_key)
+NO(mast_locale)
+#endif
+NO(mast_own_code)
+FAILS(mast_events_start) FAILS(mast_embed_start)
 // The apps that the Mac gets for programs, and its Dock.
 NO(mast_apps_update) NO(mast_apps_tell) NO(mast_app_add) NO(mast_out_of_dock)
 const char *mast_host_home(const char *root) { return root; }

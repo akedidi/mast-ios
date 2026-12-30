@@ -39,11 +39,11 @@ static void frontend_refresh_policy(void) {
         graphics_display_link.preferredFrameRateRange = next;
 }
 static void frontend_renderer(NSString *program, NSDictionary *settings) {
-    if (![program.lastPathComponent.lowercaseString isEqualToString:@"controlresonant.exe"] || ![settings[@"automaticProfile"] boolValue]) {
+    if (![settings[@"kind"] isEqual:@"game"] || ![program.lastPathComponent.lowercaseString isEqualToString:@"controlresonant.exe"] || ![settings[@"automaticProfile"] boolValue]) {
         profile_note = @"Affichage et commandes appliqués. Les réglages propres au programme restent dans ses préférences Windows.";
         return;
     }
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Windows/Users/User/AppData/Local/Remedy/CONTROLResonant/renderer.ini"];
+    NSString *path = [(launch_container_root ?: [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Windows"]) stringByAppendingPathComponent:@"Users/User/AppData/Local/Remedy/CONTROLResonant/renderer.ini"];
     NSData *old = [NSData dataWithContentsOfFile:path];
     id parsed = old ? [NSJSONSerialization JSONObjectWithData:old options:NSJSONReadingMutableContainers error:nil] : nil;
     if (![parsed isKindOfClass:NSMutableDictionary.class]) {
@@ -103,6 +103,16 @@ static void frontend_apply(NSString *program) {
     last_session_message = nil;
     mast_statistics_new_session();
     active_settings = [MastFrontend settingsForGame:program];
+    // Explicit benchmark override, never written to the user's saved profiles.
+    const char *testProfile = getenv("MAST_IOS_TEST_PROFILE_JSON");
+    if (getenv("MAST_IOS_TEST_TOKEN") && testProfile) {
+        NSData *data = [[NSString stringWithUTF8String:testProfile] dataUsingEncoding:NSUTF8StringEncoding];
+        id values = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if ([values isKindOfClass:NSDictionary.class]) {
+            NSMutableDictionary *test = [active_settings mutableCopy];
+            [test addEntriesFromDictionary:values]; active_settings = test;
+        }
+    }
     if (getenv("MAST_IOS_TEST_TOKEN") && (getenv("MAST_IOS_TEST_FSR4") || getenv("MAST_IOS_TEST_FRAMEGEN") || getenv("MAST_IOS_TEST_UPSCALE_QUALITY"))) {
         NSMutableDictionary *test = [active_settings mutableCopy];
         if (getenv("MAST_IOS_TEST_FSR4")) test[@"upscaler"] = @"fsr4-lite";
@@ -110,10 +120,12 @@ static void frontend_apply(NSString *program) {
         if (getenv("MAST_IOS_TEST_UPSCALE_QUALITY")) test[@"upscaleQuality"] = [NSString stringWithUTF8String:getenv("MAST_IOS_TEST_UPSCALE_QUALITY")];
         active_settings = test;
     }
+    NSString *environment = launch_request[@"environment"] ?: active_settings[@"windowsEnvironment"] ?: @"legacy";
+    launch_container_root = frontend_container_root(environment);
     mast_graphics_update_screen(controller.view.window.screen);
     mast_graphics_begin(active_settings);
     frontend_refresh_policy();
-    id arguments = active_settings[@"arguments"];
+    id arguments = launch_request[@"arguments"] ?: active_settings[@"arguments"];
     NSMutableArray *validated = [NSMutableArray array];
     NSUInteger bytes = 0;
     if ([arguments isKindOfClass:NSArray.class] && [arguments count] <= 57) {
@@ -127,7 +139,7 @@ static void frontend_apply(NSString *program) {
     launch_arguments = validated;
     [controller.view setNeedsLayout];
     frontend_routes(active_settings);
-    if (!getenv("MAST_IOS_TEST_PROGRAM") || shell_profile_launch) {
+    if (!getenv("MAST_IOS_TEST_PROGRAM") || shell_profile_launch || (getenv("MAST_IOS_TEST_TOKEN") && getenv("MAST_IOS_TEST_APPLY_PROFILE"))) {
         giver = [active_settings[@"executionMode"] intValue];
         across = [active_settings[@"width"] intValue]; down = [active_settings[@"height"] intValue];
         mast_ios_screen(across, down);
@@ -172,6 +184,7 @@ static void frontend_watch_controllers(void) {
     NSMutableArray *items = [NSMutableArray array];
     NSDictionary *recent = [NSUserDefaults.standardUserDefaults dictionaryForKey:@"mast.lastPlayed"] ?: @{};
     for (NSString *program in programs) {
+        if ([program hasPrefix:@"@system/"]) continue;
         NSString *name = program.lastPathComponent.stringByDeletingPathExtension;
         if ([name.lowercaseString isEqualToString:@"controlresonant"]) name = @"CONTROL Resonant";
         NSDictionary *settings = [self settingsForGame:program];
@@ -186,7 +199,7 @@ static void frontend_watch_controllers(void) {
 + (NSDictionary *)settingsForGame:(NSString *)program {
     BOOL game = [program.lastPathComponent.lowercaseString isEqualToString:@"controlresonant.exe"];
     NSString *name = program.lastPathComponent.lowercaseString;
-    BOOL installer = [name hasPrefix:@"setup"] || [name hasPrefix:@"install"];
+    BOOL installer = [name hasPrefix:@"setup"] || [name hasPrefix:@"install"] || [name hasSuffix:@".msi"];
     NSMutableDictionary *settings = [@{@"executionMode": @1, @"width": @960, @"height": @540, @"renderScale": @(2.0/3.0),
         @"graphicsPreset": @"Handheld", @"fpsLimit": @0, @"vsync": @NO, @"hdr": @NO, @"rayTracing": @NO, @"reduceMotionEffects": @NO,
         @"upscaler": @"game", @"upscaleQuality": @"game", @"adaptiveRefresh": @YES, @"frameGeneration": @NO, @"upscaleFactor": @1.5, @"textureLodBias": @0.0, @"drawableCount": @0,
@@ -253,6 +266,25 @@ static void frontend_watch_controllers(void) {
     shell_profile_launch = YES;
     [[[Menu alloc] init] chosen:choice];
     shell_profile_launch = NO;
+}
++ (BOOL)startProgram:(NSString *)executable profile:(NSString *)profile environment:(NSString *)environment arguments:(NSArray<NSString *> *)arguments {
+    if (running || ![profile isKindOfClass:NSString.class] || !profile.length || profile.length > 2048 || !frontend_container_root(environment)) return NO;
+    NSString *path = frontend_program_path(executable);
+    if (!path || !is_program(path.fileSystemRepresentation) || ![arguments isKindOfClass:NSArray.class] || arguments.count > 57) return NO;
+    NSUInteger bytes = 0;
+    for (id value in arguments) {
+        if (![value isKindOfClass:NSString.class] || [value rangeOfString:[NSString stringWithFormat:@"%C",(unichar)0]].location != NSNotFound) return NO;
+        bytes += [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding]; if (bytes > 8192) return NO;
+    }
+    launch_request = @{@"profile": profile, @"environment": environment, @"arguments": [arguments copy]};
+    [self startGame:executable];
+    launch_request = nil;
+    if (running) {
+        NSMutableDictionary *recent = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"mast.lastPlayed"] mutableCopy] ?: [NSMutableDictionary dictionary];
+        recent[profile] = @([NSDate.date timeIntervalSince1970]);
+        [NSUserDefaults.standardUserDefaults setObject:recent forKey:@"mast.lastPlayed"];
+    }
+    return running;
 }
 + (BOOL)setMiniPlayer:(BOOL)enabled {
     if (enabled && (!running || mast_ios_windows() == 0)) return NO;

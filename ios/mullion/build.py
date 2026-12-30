@@ -31,7 +31,7 @@ cpp += sources('d3d11') + [s for s in sources('d3d12') if not s.endswith('d3d12_
 cpp += [str(p) for p in sorted((mullion / 'libs/DXBCParser').glob('*.cpp'))]
 airconv = sources('airconv', end='airconv_cli_src')
 bridge = [s for s in sources('mast', "shared_library('mullion-bridge'", 'mast_tables ]')]
-bridge += [str(root / ("ios/dev/ports/amd-fidelityfx/" + part)) for part in ["MastFidelityFX.cpp", "MastFrameGeneration.cpp"]]
+bridge += [str(root.parent.parent / ("ports/amd-fidelityfx/" + part)) for part in ["MastFidelityFX.cpp", "MastFrameGeneration.cpp"]]
 objc = [str(src / s) for s in ('winemetal/winemetal_thunks.c', 'winemetal/winemetal_latency.c', 'winemetal/unix/airconv_bridge.c',
                                'winemetal/unix/diagnostics.c', 'winemetal/unix/dispatch.c', 'winemetal/unix/ipc_sync.c',
                                'winemetal/unix/metal_device.c', 'winemetal/unix/metal_encoders.c', 'winemetal/unix/metalfx.c',
@@ -88,7 +88,7 @@ def add(rule, items, extra=''):
         lines.append(f'build {o}: {rule} {s} || made' + (f'\n  extra = {extra}' if extra else ''))
         made.append(o)
 add('objc', objc)
-add('cpp', cpp + bridge + [str(out / 'made/mast_tables_made.cpp')], f'-DMULLION_BRIDGE_VERSION=\'"0.1"\'')
+add('cpp', cpp + bridge + [str(out / 'made/mast_tables_made.cpp')], f'-DMULLION_BRIDGE_VERSION=\'"0.1"\' -Wno-c++11-narrowing')
 llvm = f'-I{llvm_source}/llvm/include -I{llvm_built}/include'
 add('cpp', airconv, f'{llvm} -fno-exceptions -funwind-tables -fno-rtti -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS -Wno-unnecessary-virtual-specifier -Wno-unknown-warning-option')
 lines.append(f'build made: phony {" ".join(map(str, generated))}')

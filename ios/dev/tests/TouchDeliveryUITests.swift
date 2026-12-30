@@ -2,6 +2,128 @@
 import XCTest
 
 final class TouchDeliveryUITests: XCTestCase {
+    @MainActor func testLauncherAdaptiveLibrary() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "fr.aniskedidi.mast.layout")
+        app.launchEnvironment["MAST_UI_SETTINGS"] = "1"
+        app.launchEnvironment["MAST_UI_LAUNCHER_FIXTURE"] = "all"
+        app.launchEnvironment["MAST_UI_RESET_LAUNCHER_PROFILES"] = "1"
+        app.launch()
+        func item(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+        func selectStore(_ id: String) {
+            let button = item("launcherCard-" + id)
+            for _ in 0..<6 {
+                let rect = button.frame
+                if rect.minX >= app.frame.minX && rect.maxX <= app.frame.maxX { break }
+                let tabs = app.scrollViews["launcherStoreTabs"]
+                let start: CGFloat = rect.minX < app.frame.minX ? 0.15 : 0.85
+                tabs.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.85)).press(forDuration: 0.05,
+                    thenDragTo: tabs.coordinate(withNormalizedOffset: CGVector(dx: 1 - start, dy: 0.85)))
+            }
+            button.tap()
+        }
+        XCTAssertTrue(item("launcherCatalog").waitForExistence(timeout: 8)); item("launcherCatalog").tap()
+        selectStore("steam")
+        XCTAssertTrue(item("installLauncher-steam").waitForExistence(timeout: 5))
+        XCTAssertTrue(item("launcherPlay-CONTROLResonant/CONTROLResonant.exe").exists)
+        app.textFields["launcherGameSearch"].tap(); app.textFields["launcherGameSearch"].typeText("introuvable")
+        XCTAssertTrue(app.staticTexts["Aucun résultat"].waitForExistence(timeout: 5))
+        selectStore("gog")
+        XCTAssertTrue(item("openLauncher-gog").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "Changing store dismisses the game search keyboard")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        if app.frame.width >= 880 { XCTAssertTrue(app.staticTexts["BIBLIOTHÈQUE"].waitForExistence(timeout: 8)) }
+        let hittable = NSPredicate(format: "hittable == true")
+        expectation(for: hittable, evaluatedWith: item("openLauncher-gog"))
+        waitForExpectations(timeout: 8)
+        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "Refactored adaptive store library"; shot.lifetime = .keepAlways; add(shot)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(item("openLauncher-gog").waitForExistence(timeout: 8))
+        selectStore("epic"); item("setupLauncher-epic").tap()
+        XCTAssertTrue(item("downloadLauncher-epic").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["MSI · Windows Installer de Mast"].exists)
+        app.buttons["Fermer"].firstMatch.tap()
+        item("importLauncherGame-epic").tap()
+        XCTAssertTrue(app.navigationBars["Ajouter un programme"].waitForExistence(timeout: 5))
+        app.buttons["Fermer"].firstMatch.tap()
+        app.terminate()
+    }
+    @MainActor func testLauncherNavigation() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "fr.aniskedidi.mast.layout")
+        app.launchEnvironment["MAST_UI_SETTINGS"] = "1"
+        app.launchEnvironment["MAST_UI_LAUNCHER_FIXTURE"] = "all"
+        app.launchEnvironment["MAST_UI_RESET_LAUNCHER_PROFILES"] = "1"
+        app.launch()
+        let game = "CONTROLResonant/CONTROLResonant.exe"
+        func item(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+        func gameButton() -> XCUIElement { app.buttons["Jouer à CONTROL Resonant"].firstMatch }
+        func selectStore(_ id: String) {
+            let button = item("launcherCard-" + id)
+            for _ in 0..<6 {
+                let rect = button.frame
+                if rect.minX >= app.frame.minX && rect.maxX <= app.frame.maxX { break }
+                let tabs = app.scrollViews["launcherStoreTabs"]
+                let from: CGFloat = rect.minX < app.frame.minX ? 0.15 : 0.85
+                let to: CGFloat = 1 - from
+                tabs.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.85)).press(forDuration: 0.05,
+                    thenDragTo: tabs.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.85)))
+            }
+            XCTAssertTrue(button.isHittable, id); button.tap()
+        }
+        XCTAssertTrue(item("launcherCatalog").waitForExistence(timeout: 8)); item("launcherCatalog").tap()
+        selectStore("steam")
+        XCTAssertTrue(item("installLauncher-steam").waitForExistence(timeout: 5))
+        XCTAssertFalse(item("openLauncher-steam").exists, "An installer is not the installed client")
+        if !gameButton().waitForExistence(timeout: 5) {
+            let info = XCTAttachment(string: app.debugDescription); info.name = "Missing game accessibility tree"; info.lifetime = .keepAlways; add(info)
+            let screen = XCTAttachment(screenshot: app.screenshot()); screen.lifetime = .keepAlways; add(screen)
+        }
+        XCTAssertTrue(gameButton().exists)
+        let search = app.textFields["launcherGameSearch"]
+        search.tap(); search.typeText("introuvable")
+        XCTAssertTrue(app.staticTexts["Aucun résultat"].waitForExistence(timeout: 5))
+        app.buttons["Effacer la recherche"].tap()
+        selectStore("gog")
+        XCTAssertTrue(item("openLauncher-gog").waitForExistence(timeout: 5))
+        XCTAssertFalse(gameButton().exists, "Steam-assigned game is not automatically a GOG game")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        if app.frame.width >= 880 { XCTAssertTrue(app.staticTexts["BIBLIOTHÈQUE"].waitForExistence(timeout: 8)) }
+        let hittable = NSPredicate(format: "hittable == true")
+        expectation(for: hittable, evaluatedWith: item("openLauncher-gog"))
+        waitForExpectations(timeout: 8)
+        let wide = XCTAttachment(screenshot: app.screenshot()); wide.name = "Store library expanded"; wide.lifetime = .keepAlways; add(wide)
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(item("openLauncher-gog").waitForExistence(timeout: 8))
+        item("launcherAddMenu").tap()
+        app.buttons["Organiser les jeux existants"].tap()
+        let assignment = item("assignLauncher-" + game)
+        XCTAssertTrue(assignment.waitForExistence(timeout: 5)); assignment.tap()
+        app.buttons["GOG Galaxy"].firstMatch.tap()
+        app.buttons["Terminé"].firstMatch.tap()
+        XCTAssertTrue(gameButton().waitForExistence(timeout: 5))
+        let populated = XCTAttachment(screenshot: app.screenshot()); populated.name = "GOG local game library"; populated.lifetime = .keepAlways; add(populated)
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "MAST_UI_RESET_LAUNCHER_PROFILES")
+        app.launch()
+        XCTAssertTrue(item("launcherCatalog").waitForExistence(timeout: 8)); item("launcherCatalog").tap()
+        selectStore("gog")
+        XCTAssertTrue(gameButton().waitForExistence(timeout: 5), "Store assignment survives reopening")
+        selectStore("epic")
+        item("setupLauncher-epic").tap()
+        XCTAssertTrue(item("downloadLauncher-epic").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["MSI · Windows Installer de Mast"].exists)
+        let setup = XCTAttachment(screenshot: app.screenshot()); setup.name = "Epic secondary setup"; setup.lifetime = .keepAlways; add(setup)
+        app.buttons["Fermer"].firstMatch.tap()
+        item("importLauncherGame-epic").tap()
+        XCTAssertTrue(app.navigationBars["Ajouter un programme"].waitForExistence(timeout: 5))
+        XCTAssertFalse(item("launcherCatalog").exists)
+        app.buttons["Fermer"].firstMatch.tap()
+        XCTAssertTrue(item("setupLauncher-epic").waitForExistence(timeout: 5))
+        app.terminate()
+    }
     @MainActor func testUpscalingProfilesAndUnlimitedDefault() throws {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
@@ -108,22 +230,21 @@ final class TouchDeliveryUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Nom dans la bibliothèque"].waitForExistence(timeout: 5))
         displayTab.tap()
         XCTAssertTrue(fsr.isSelected)
-        let generation = app.switches["graphics.frameGeneration"].firstMatch
-        for _ in 0..<4 { if generation.isHittable { break }; app.swipeUp() }
+        for _ in 0..<5 { app.swipeDown() }
+        let generation = app.buttons["graphics.frameGeneration.true"]
         XCTAssertTrue(generation.isHittable)
-        let previous = generation.value as? String
-        // A Form switch's accessibility element spans its label and knob.
-        // Tap the native knob, rather than the non-interactive label's midpoint.
-        generation.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        XCTAssertNotEqual(previous, generation.value as? String)
-        let selectedGeneration = generation.value as? String
+        generation.tap()
+        XCTAssertTrue(generation.isSelected)
+        app.buttons["graphics.frameGeneration.false"].tap()
+        XCTAssertFalse(generation.isSelected)
+        generation.tap()
         app.buttons["Terminé"].tap()
         XCTAssertTrue(display.waitForExistence(timeout: 5))
         display.tap()
         XCTAssertTrue(displayTab.waitForExistence(timeout: 5))
         XCTAssertTrue(displayTab.isSelected)
         XCTAssertTrue(fsr.isSelected)
-        XCTAssertEqual(selectedGeneration, generation.value as? String)
+        XCTAssertTrue(generation.isSelected)
         XCTAssertFalse(app.buttons["Rubrique"].exists)
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "Display settings opened from library"; screenshot.lifetime = .keepAlways
@@ -141,6 +262,38 @@ final class TouchDeliveryUITests: XCTestCase {
         XCTAssertTrue(displayTab.waitForExistence(timeout: 8))
         XCTAssertTrue(displayTab.isSelected)
         XCTAssertTrue(generation.exists)
+    }
+    @MainActor func testApplicationDisplaySettings() throws {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication(bundleIdentifier: "fr.aniskedidi.mast.layout")
+        app.launchEnvironment["MAST_UI_SETTINGS"] = "1"
+        app.launchEnvironment["MAST_UI_RESET_PROFILE"] = "1"
+        app.launch()
+        func reveal(_ id: String) -> XCUIElement {
+            let element = app.descendants(matching: .any).matching(identifier: id).firstMatch
+            for _ in 0..<8 { if element.exists && element.isHittable { return element }; app.swipeUp() }
+            XCTAssertTrue(element.isHittable, id); return element
+        }
+        reveal("displaySettings.Notes/Notes.exe").tap()
+        XCTAssertTrue(app.staticTexts["Résolution Windows"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["graphics.frameGeneration.true"].exists)
+        XCTAssertFalse(app.buttons["graphics.upscaler.fsr4-lite"].exists)
+        app.buttons["Terminé"].tap()
+        reveal("displaySettings.CONTROLResonant/CONTROLResonant.exe").tap()
+        app.buttons["graphics.frameGeneration.true"].tap()
+        app.tabBars.buttons["Général"].tap()
+        reveal("program.kind").tap(); app.buttons["Application"].firstMatch.tap()
+        app.tabBars.buttons["Affichage"].tap()
+        XCTAssertTrue(app.staticTexts["Résolution Windows"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["graphics.frameGeneration.true"].exists)
+        XCTAssertFalse(app.buttons["graphics.upscaler.fsr4-lite"].exists)
+        app.tabBars.buttons["Général"].tap()
+        reveal("program.kind").tap(); app.buttons["Jeu"].firstMatch.tap()
+        app.tabBars.buttons["Affichage"].tap()
+        XCTAssertTrue(app.buttons["graphics.frameGeneration.true"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["graphics.frameGeneration.true"].isSelected)
+        app.terminate()
     }
     @MainActor func testRealStickGestures() throws {
         continueAfterFailure = false

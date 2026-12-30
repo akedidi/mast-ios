@@ -96,6 +96,9 @@ for compiler in x86_64 i686; do
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/fair.c -o "$out/fair-$compiler.exe"
   echo "a turn for everyone, $compiler"
   (cd "$out" && "$mast" run "fair-$compiler.exe") || failed=$((failed + 1))
+  $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/levels.c -o "$out/levels-$compiler.exe" -ld3d11 -ldxguid
+  echo "the priorities of a game's threads, $compiler"
+  "$mast" run "$out/levels-$compiler.exe" || failed=$((failed + 1))
   $compiler-w64-mingw32-gcc -O2 -Wall -static tests/threads/turns.c -o "$out/turns-$compiler.exe"
   echo "many threads that call at once, $compiler"
   (cd "$out" && "$mast" run "turns-$compiler.exe") || failed=$((failed + 1))

@@ -7,6 +7,9 @@
 #include <mach/mach_time.h>
 #include <mach/thread_policy.h>
 #include <mach-o/dyld.h>
+#ifndef MAST_IOS
+#include <libproc.h>
+#endif
 #include <pthread.h>
 #include <pthread/qos.h>
 #include <stdint.h>
@@ -14,6 +17,7 @@
 #include <string.h>
 #include <sys/resource.h>
 #include <time.h>
+#include <unistd.h>
 
 // Whether this is mast-host-game: a game's threads are work that someone looks at, where a console program's are not.
 static int game;
@@ -33,12 +37,23 @@ static void look(void) {
     game = !_NSGetExecutablePath(path, &size) && (strstr(path, "/mast-host-game.app/") || strstr(path, "/mast-host-own-game.app/"));
 }
 
+#ifndef MAST_IOS
+// Puts this thread of a game at a place among the Mac's priorities. It has no class of work from then on, and can't get one again.
+static void place(thread_port_t self, int at) {
+    // The kernel counts from the process's own priority, which isn't the same for all.
+    struct proc_taskinfo task;
+    int from = proc_pidinfo(getpid(), PROC_PIDTASKINFO, 0, &task, sizeof task) == sizeof task ? task.pti_priority : 31;
+    thread_precedence_policy_data_t p = { at - from };
+    thread_policy_set(self, THREAD_PRECEDENCE_POLICY, (thread_policy_t)&p, THREAD_PRECEDENCE_POLICY_COUNT);
+}
+#endif
+
 // This thread's level: THREAD_PRIORITY_IDLE (-15) to THREAD_PRIORITY_TIME_CRITICAL (15), or 0x100 for a thread that
 // makes sound. That one is scheduled as Core Audio's own threads are: it runs at once when it is woken, for a part of each
 // 10 ms. One that takes more than its part is treated as the others by the kernel, so none can hold the Mac up.
 void mast_thread_level(uint64_t given) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
-    static _Thread_local int real;
+    static _Thread_local int real, placed;
     pthread_once(&once, look);
     int32_t level = (int32_t)given;
     thread_port_t self = pthread_mach_thread_np(pthread_self());
@@ -54,8 +69,23 @@ void mast_thread_level(uint64_t given) {
         // The kernel gives such a thread no class any more, only a place among the process's others.
         thread_standard_policy_data_t p = { 0 };
         thread_policy_set(self, THREAD_STANDARD_POLICY, (thread_policy_t)&p, THREAD_STANDARD_POLICY_COUNT);
-        real = 0;
+        real = 0, placed = 1;
     }
+#ifndef MAST_IOS
+    // The highest class is 37 in a process that the Mac didn't open as an app, where a game's usual threads are too. So the one that the
+    // others wait for, THREAD_PRIORITY_TIME_CRITICAL, gets a place above it instead, for which the Mac takes the fastest processors
+    // that it has, whatever those are. It is below 47, where the app that someone uses is, and sinks like any other while it works.
+    // Those above the usual alone stay with the usual: a game may have more of them than the Mac has such processors, and nothing else
+    // would run. Those below come a little after the usual, but not in the class for that, where they hardly run while others work.
+    if (game && !low) {
+        if (level >= 15 || placed) {
+            placed = 1;
+            place(self, level >= 15 ? 45 : level >= 0 ? 37 : level == -1 ? 34 : level > -15 ? 32 : 4);
+            return;
+        }
+        if (level < 0 && level > -15 && !pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, level == -1 ? -10 : -15)) return;
+    }
+#endif
     qos_class_t class = level <= -15 ? QOS_CLASS_BACKGROUND : level < 0 ? QOS_CLASS_UTILITY : level >= 15 || (game && level > 0) ? QOS_CLASS_USER_INTERACTIVE
         : level > 0 || game ? QOS_CLASS_USER_INITIATED : QOS_CLASS_DEFAULT;
 #ifdef MAST_IOS

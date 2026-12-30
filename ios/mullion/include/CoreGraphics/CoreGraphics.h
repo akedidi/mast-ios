@@ -28,6 +28,7 @@ typedef int32_t CGError;
 typedef struct CGDisplayMode *CGDisplayModeRef;
 enum { kCGErrorSuccess = 0, kCGNullDirectDisplay = 0, kCGDisplayBeginConfigurationFlag = 1 };
 static inline CGDirectDisplayID CGMainDisplayID(void) { return 1; }
+static inline bool CGDisplayIsMain(CGDirectDisplayID display) { return display == 1; }
 static inline CGError CGGetOnlineDisplayList(uint32_t most, CGDirectDisplayID *displays, uint32_t *count) {
     if (most && displays) *displays = 1;
     *count = 1;

@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import time
 
-from project_paths import ROOT, MAST
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(*args, **kwargs):
@@ -20,8 +20,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--settings-only", action="store_true", help="Exercise settings tabs, graphics choices, persistence and the in-game Display shortcut")
     parser.add_argument("--pip-only", action="store_true", help="Exercise the movable mini player and restore the existing session")
+    parser.add_argument("--launchers-only", action="store_true", help="Exercise launcher search, filtering, installer state, resizing and game import")
+    parser.add_argument("--launchers-quick", action="store_true", help="Check adaptive store navigation and search keyboard without the full organization path")
+    parser.add_argument("--simulator", help="Optional dedicated simulator UUID")
     args = parser.parse_args()
-    if args.settings_only and args.pip_only:
+    if sum([args.settings_only, args.pip_only, args.launchers_only]) > 1:
         parser.error("Choose one focused suite")
     # Both suites use the same isolated simulator and app container.
     lock_path = ROOT / "artifacts/.mast-ui-test.lock"
@@ -29,7 +32,7 @@ def main():
     simulator_lock = lock_path.open("a")
     fcntl.flock(simulator_lock, fcntl.LOCK_EX)
     (ROOT / "reports/graphics-port/touch-delivery-result.json").unlink(missing_ok=True)
-    simulator = (ROOT / "reports/mast-ui-simulator.txt").read_text().strip()
+    simulator = args.simulator or (ROOT / "reports/mast-ui-simulator.txt").read_text().strip()
     project = ROOT / "artifacts/gesture-tests/MastGestureTests.xcodeproj"
     project.mkdir(parents=True, exist_ok=True)
     source = ROOT / "tests/TouchDeliveryUITests.swift"
@@ -63,13 +66,27 @@ A00000000000000000000011 = {isa = XCBuildConfiguration; buildSettings = {CODE_SI
     if args.settings_only:
         results = ROOT / "reports/settings-ui" / ("navigation-" + str(time.time_ns()) + ".xcresult")
         results.parent.mkdir(parents=True, exist_ok=True)
-        selection = ["-only-testing:MastGestureTests/TouchDeliveryUITests/testDisplaySettingsNavigation", "-resultBundlePath", results]
+        selection = ["-only-testing:MastGestureTests/TouchDeliveryUITests/testDisplaySettingsNavigation", "-only-testing:MastGestureTests/TouchDeliveryUITests/testApplicationDisplaySettings", "-resultBundlePath", results]
     if args.pip_only:
         results = ROOT / "reports/pip" / ("navigation-" + str(time.time_ns()) + ".xcresult")
         results.parent.mkdir(parents=True, exist_ok=True)
         selection = ["-only-testing:MastGestureTests/TouchDeliveryUITests/testMiniPlayerNavigation", "-resultBundlePath", results]
+    if args.launchers_only:
+        results = ROOT / "reports/launchers" / ("navigation-" + str(time.time_ns()) + ".xcresult")
+        results.parent.mkdir(parents=True, exist_ok=True)
+        test_name = "testLauncherAdaptiveLibrary" if args.launchers_quick else "testLauncherNavigation"
+        selection = ["-only-testing:MastGestureTests/TouchDeliveryUITests/" + test_name, "-resultBundlePath", results]
     run("xcodebuild", "-project", project, "-scheme", "MastGestureTests", "-destination", "id=" + simulator,
         "-derivedDataPath", project.parent / "DerivedData", "-parallel-testing-enabled", "NO", *selection, "test")
+    if args.launchers_only:
+        result = dict(passed=True, resultBundle=str(results), scope="Real XCTest taps: store-library tabs/sidebar, Steam installer/client distinction, game search, rotation with store preservation, local game reassignment to GOG and persistence after relaunch, secondary Epic setup with MSI preflight, game import. Simulated Windows backend; no actual Windows launcher, manifest discovery or physical Duo validation.")
+        result["simulator"] = simulator
+        if args.launchers_quick:
+            result["scope"] = "XCTest: real store-tab gestures, game grid accessibility, search and empty state, keyboard dismissal on store selection, compact/expanded rotation with store preservation, secondary Epic MSI setup and game import. Mock Windows runtime; no native launcher execution."
+        suffix = "-quick" if args.launchers_quick else ""
+        (ROOT / "reports/launchers" / ("navigation-" + simulator + suffix + ".json")).write_text(json.dumps(result, indent=2) + "\n")
+        print(json.dumps(result))
+        return
     if args.pip_only:
         result = dict(passed=True, resultBundle=str(results), scope="Real XCTest taps: enter mini player from menu, browse library, hide touch controls, drag, resize, rotate and restore twice. Simulated Windows backend; no system PiP or game performance claim.")
         (ROOT / "reports/pip/navigation-result.json").write_text(json.dumps(result, indent=2) + "\n")

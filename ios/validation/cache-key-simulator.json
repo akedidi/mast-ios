@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "runs": [
+    {
+      "passed": 1,
+      "scope": "Real iOS Keychain: repeat read, relaunch persistence, concurrent creation, malformed item rejection, thread-local quiet mode; original translation pack/unpack and quota on temporary files. No Windows runtime or persistent JIT cache execution claim.",
+      "verifiedLaunches": 9,
+      "error": ""
+    },
+    {
+      "passed": 1,
+      "scope": "Real iOS Keychain: repeat read, relaunch persistence, concurrent creation, malformed item rejection, thread-local quiet mode; original translation pack/unpack and quota on temporary files. No Windows runtime or persistent JIT cache execution claim.",
+      "verifiedLaunches": 10,
+      "error": ""
+    }
+  ],
+  "sourceSHA256": "5d7da173a7d084f601ec311d45cb0c581e79601bb4a5572407ffedb25ab675d9",
+  "translationSourceSHA256": "a48d9af3b28f9bb73144177d260bc8668978f9da648ab9169dd0d4ea738000eb",
+  "translationTestSHA256": "9631c550895f4251dd4fef8c0a4f6a0f7dae088a44bd21a35a0780eb6fc4e7c6",
+  "testSHA256": "dcab476df09694ca4bc750a78768ba2f21f5b666a0d637fe4fe0ddb0140b976c"
+}

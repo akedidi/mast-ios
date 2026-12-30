@@ -13,7 +13,13 @@
 #include <compression.h>
 #include <dirent.h>
 #include <fcntl.h>
+#ifndef MAST_IOS
 #include <libproc.h>
+#else
+#include "ios/held.h"
+#include <time.h>
+#define getenv mast_ios_getenv
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,13 +50,25 @@ static uint64_t limit(void) {
     return (mb < 1 << 20 ? mb : 1 << 20) << 20;
 }
 
+#ifdef MAST_IOS
+// Runtime copies live in one app process. Preserve anything used since that
+// copy was loaded, including by earlier sessions, instead of querying libproc.
+static uint64_t app_started;
+#endif
 static uint64_t began(void) {
+#ifdef MAST_IOS
+    return app_started;
+#else
     struct proc_bsdinfo info;
     return proc_pidinfo(getpid(), PROC_PIDTBSDINFO, 0, &info, sizeof info) == sizeof info ? info.pbi_start_tvsec : 0;
+#endif
 }
 
 // Makes room for `need` bytes more for the image `mine`. Gives whether there is room. The caller holds the folder's lock.
 uint64_t mast_translations_room(uint64_t folder, const char *mine, uint64_t need) {
+#ifdef MAST_IOS
+    folder = (uint64_t)mast_ios_real((int)folder);
+#endif
     size_t length = key(mine);
     if (!length) return 0;
     const char *version = mine + HASH;
@@ -113,7 +131,12 @@ static uint64_t unpack(uint8_t *to, uint64_t size, const uint8_t *from, uint64_t
     return compression_decode_buffer(to, size, from, packed, work, COMPRESSION_LZFSE);
 }
 extern uint64_t (*x86_unpacker)(uint8_t *, uint64_t, const uint8_t *, uint64_t);
-__attribute__((constructor)) static void set(void) { x86_unpacker = unpack; }
+__attribute__((constructor)) static void set(void) {
+#ifdef MAST_IOS
+    app_started = (uint64_t)time(NULL);
+#endif
+    x86_unpacker = unpack;
+}
 
 // Packs what x86_ahead wrote, `size` bytes at `at`, in its place, and gives its new size. What doesn't get smaller stays as it was.
 uint64_t mast_translations_pack(uint8_t *at, uint64_t size) {

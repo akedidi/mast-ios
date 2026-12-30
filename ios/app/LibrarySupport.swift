@@ -24,8 +24,99 @@ enum ProgramKind: String, CaseIterable, Identifiable {
     static func suggested(for path: String) -> Self {
         let name = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent.lowercased()
         if name == "controlresonant" { return .game }
+        if URL(fileURLWithPath: path).pathExtension.lowercased() == "msi" || Launcher.allCases.contains(where: { $0.installerFilename.lowercased() == URL(fileURLWithPath: path).lastPathComponent.lowercased() }) { return .installer }
         if name.hasPrefix("setup") || name.hasPrefix("install") { return .installer }
         return .application
+    }
+}
+
+// Reuse the original MastKit launcher catalogue and command routes.
+typealias IOSLauncher = Launcher
+extension Launcher {
+    var installerFilename: String {
+        switch self {
+        case .steam: return "SteamSetup.exe"
+        case .ubisoft: return "UbisoftConnectInstaller.exe"
+        case .ea: return "EAappInstaller.exe"
+        case .epic: return "EpicGamesLauncherInstaller.msi"
+        case .battlenet: return "Battle.net-Setup.exe"
+        case .rockstar: return "Rockstar-Games-Launcher.exe"
+        case .gog: return "GOG_Galaxy_2.0.exe"
+        }
+    }
+    func isClient(_ path: String, kind: ProgramKind) -> Bool { kind != .installer && matches(path) }
+    func isInstaller(_ path: String, kind: ProgramKind) -> Bool {
+        guard kind == .installer else { return false }
+        let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        // The first iOS catalogue used <store>.exe for its downloaded installers.
+        return name == installerFilename.lowercased() || name == rawValue + ".exe"
+    }
+    var installedSuffixes: [String] {
+        switch self {
+        case .steam: return ["/steam.exe"]
+        case .ubisoft: return ["/ubisoftconnect.exe", "/upc.exe"]
+        case .ea: return ["/ealauncher.exe", "/eadesktop.exe"]
+        case .epic: return ["/epicgameslauncher.exe"]
+        case .battlenet: return ["/battle.net launcher.exe", "/battle.net.exe"]
+        case .rockstar: return ["/rockstar games/launcher/launcher.exe"]
+        case .gog: return ["/galaxyclient.exe"]
+        }
+    }
+    func matches(_ path: String) -> Bool {
+        let path = "/" + path.replacingOccurrences(of: "\\", with: "/").lowercased()
+        return installedSuffixes.contains { path.hasSuffix($0) }
+    }
+}
+
+enum LauncherLayout {
+    static func usesSplit(width: Double, largeText: Bool) -> Bool { width >= 760 && !largeText }
+    static func columns(width: Double, largeText: Bool, sidebar: Bool) -> Int {
+        sidebar || largeText || width < 370 ? 1 : 2
+    }
+}
+
+enum LauncherInstallerFormat: String, Sendable {
+    case x64, x86, msi, unknown
+    var canImport: Bool { self == .x64 || self == .msi }
+    var title: String {
+        switch self {
+        case .x64: return L10n.text("Installateur x64")
+        case .x86: return L10n.text("Installateur 32 bits")
+        case .msi: return L10n.text("Installateur MSI")
+        case .unknown: return L10n.text("Format non reconnu")
+        }
+    }
+    static func inspect(_ file: URL) -> Self {
+        if let machine = ProgramImport.peMachine(file) {
+            return machine == 0x8664 ? .x64 : machine == 0x14c ? .x86 : .unknown
+        }
+        if file.pathExtension.lowercased() == "msi", let handle = try? FileHandle(forReadingFrom: file) {
+            defer { try? handle.close() }
+            if let bytes = try? handle.read(upToCount: 8), Array(bytes) == [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] { return .msi }
+        }
+        return .unknown
+    }
+}
+
+struct LauncherSavedDownload: Equatable {
+    let file: URL
+    let format: LauncherInstallerFormat
+    static func latest(for launcher: IOSLauncher, documents: URL) -> Self? {
+        let root = documents.appendingPathComponent("Launchers/" + launcher.rawValue, isDirectory: true)
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        let folders = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
+        var files: [(URL, Date)] = []
+        for folder in folders {
+            guard (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { continue }
+            for file in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? [] {
+                guard ["exe", "msi"].contains(file.pathExtension.lowercased()),
+                      let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
+                      values.isSymbolicLink != true else { continue }
+                files.append((file, values.contentModificationDate ?? .distantPast))
+            }
+        }
+        return files.max { $0.1 < $1.1 }.map { Self(file: $0.0, format: .inspect($0.0)) }
     }
 }
 
@@ -71,34 +162,37 @@ struct ProgramImportProgress: Sendable {
 
 enum ProgramImport {
     private struct Item { let url: URL; let relative: String; let directory: Bool; let size: Int64 }
-    static func isX64(_ url: URL) -> Bool {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+    static func isX64(_ url: URL) -> Bool { peMachine(url) == 0x8664 }
+    static func peMachine(_ url: URL) -> UInt16? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         guard let header = try? file.read(upToCount: 64), header.count == 64,
-              header[0] == 0x4d, header[1] == 0x5a else { return false }
+              header[0] == 0x4d, header[1] == 0x5a else { return nil }
         let offset = header[60..<64].enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << ($1.offset * 8) }
-        guard offset >= 64, offset < 16 * 1024 * 1024 else { return false }
+        guard offset >= 64, offset < 16 * 1024 * 1024 else { return nil }
         do {
             try file.seek(toOffset: offset)
-            guard let pe = try file.read(upToCount: 6), pe.count == 6 else { return false }
-            return Array(pe) == [0x50, 0x45, 0, 0, 0x64, 0x86]
-        } catch { return false }
+            guard let pe = try file.read(upToCount: 6), pe.count == 6,
+                  Array(pe.prefix(4)) == [0x50, 0x45, 0, 0] else { return nil }
+            return UInt16(pe[4]) | UInt16(pe[5]) << 8
+        } catch { return nil }
     }
     static func relativeID(_ url: URL, documents: URL) -> String? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
-        for (folder, prefix) in [("Programs", ""), ("Windows", "@windows/")] {
+        for (folder, prefix) in [("Programs", ""), ("Windows", "@windows/"), ("Containers", "@container/")] {
             let root = documents.appendingPathComponent(folder).standardizedFileURL.resolvingSymlinksInPath().path + "/"
             if path.hasPrefix(root) { return prefix + path.dropFirst(root.count) }
         }
         return nil
     }
+    static func admissible(_ url: URL) -> Bool { isX64(url) || (url.pathExtension.lowercased() == "msi" && LauncherInstallerFormat.inspect(url) == .msi) }
     private static func inventory(_ source: URL) throws -> [Item] {
         let keys: [URLResourceKey] = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         let values = try source.resourceValues(forKeys: Set(keys))
         guard values.isSymbolicLink != true else { throw LibraryFailure(L10n.text("Choisissez le dossier original, sans lien symbolique.")) }
         if values.isDirectory != true {
-            guard values.isRegularFile == true, source.pathExtension.lowercased() == "exe", isX64(source) else {
-                throw LibraryFailure(L10n.text("Choisissez un dossier complet ou un fichier Windows .exe 64 bits (x64). Les .msi, archives et programmes 32 bits ne sont pas importés par cet assistant."))
+            guard values.isRegularFile == true, admissible(source) else {
+                throw LibraryFailure(L10n.text("Choisissez un dossier complet, un exécutable x64 ou un installateur MSI. Décompressez les archives avant l’import."))
             }
             return [Item(url: source, relative: source.lastPathComponent, directory: false, size: Int64(values.fileSize ?? 0))]
         }
@@ -120,8 +214,8 @@ enum ProgramImport {
             items.append(Item(url: url, relative: String(canonical.dropFirst(prefix.count)), directory: v.isDirectory == true, size: Int64(v.fileSize ?? 0)))
         }
         if let enumerationError { throw enumerationError }
-        guard items.contains(where: { !$0.directory && $0.url.pathExtension.lowercased() == "exe" && isX64($0.url) }) else {
-            throw LibraryFailure(L10n.text("Aucun exécutable Windows x64 trouvé dans ce dossier. Mast iOS ne lance pas encore les programmes 32 bits."))
+        guard items.contains(where: { !$0.directory && admissible($0.url) }) else {
+            throw LibraryFailure(L10n.text("Aucun exécutable x64 ni installateur MSI trouvé dans ce dossier. Les exécutables 32 bits ne sont pas encore disponibles sur iOS."))
         }
         return items
     }
@@ -141,7 +235,7 @@ enum ProgramImport {
                              progress: @escaping @Sendable (ProgramImportProgress) -> Void) throws -> ProgramImportResult {
         let fm = FileManager.default
         let items = try inventory(source)
-        let executables = items.filter { !$0.directory && $0.url.pathExtension.lowercased() == "exe" && isX64($0.url) }
+        let executables = items.filter { !$0.directory && admissible($0.url) }
         if let first = executables.first, relativeID(first.url, documents: documents) != nil {
             return ProgramImportResult(entries: executables.compactMap { item in
                 relativeID(item.url, documents: documents).map { ImportedProgram(id: $0, name: item.url.lastPathComponent) }

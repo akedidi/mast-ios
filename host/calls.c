@@ -177,6 +177,7 @@ uint8_t calls_sight(const char *module, const char *name) {
 // command list, and views and their handles. Nothing of the program's is called from there. An object of the program's own as an argument is
 // another matter, see call_direct in bridge.c, and so the types have to say where one could be. Direct3D 12's lists hold no references, so
 // nothing goes away in these either, as in Direct3D 11's setters, whose last reference may be to something that tells the program of its end.
+// AddRef only counts, while Release may end an object and what it holds.
 // What a debug layer has to say could go to the program from anywhere, once it asked for that: QUIET_ENDS.
 static const char *const quiet_lists[] = {
     "DrawInstanced", "DrawIndexedInstanced", "Dispatch", "IASetPrimitiveTopology", "IASetIndexBuffer", "IASetVertexBuffers", "RSSetViewports", "RSSetScissorRects",
@@ -190,6 +191,7 @@ static const char *const quiet_devices_objects[] = { "CreateShaderResourceView",
 uint8_t calls_quiet(const char *module, const char *name, const Types *types) {
     if (!module || !name) return QUIET_NOT;
     if (!strcmp(name, "RegisterMessageCallback")) return QUIET_ENDS;
+    if (begins(module, "ID3D12") && !strcmp(name, "AddRef")) return QUIET;
     int object = types->count > 1 && types->a[1].kind == 'O';
     if (begins(module, "ID3D12GraphicsCommandList")) return among(name, quiet_lists) || (object && among(name, quiet_lists_objects)) ? QUIET : QUIET_NOT;
     if (begins(module, "ID3D12Device")) return among(name, quiet_devices) || (object && among(name, quiet_devices_objects)) ? QUIET : QUIET_NOT;

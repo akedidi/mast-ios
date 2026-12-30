@@ -299,12 +299,206 @@ _mast_ec_again:
     str x17, [x16, #E_FPSR]
 .endm
 
+// FPCR as the MXCSR in the records in x16 has it, to `to`: control_of in ec.c. It changes `from`.
+.macro control to, from
+    ldr \from, [x16, #CPU_MXCSR]
+    lsr \from, \from, #13
+    ubfx \to, \from, #2, #1
+    lsl \to, \to, #24
+    bfi \to, \from, #23, #1
+    lsr \from, \from, #1
+    bfi \to, \from, #22, #1
+.endm
+
 // __os_arm64x_dispatch_call_no_redirect: a thunk calls the x86-64 function at x9, with its arguments in place. The function returns
 // behind the thunk's `blr x16`. __os_arm64x_x64_jump goes to a function at x9 of either kind, whose arguments are
 // where x86-64 has them, and which returns to where x30 says. Both are one: who is called finds the return address on the stack.
 .globl _mast_ec_call
 _mast_ec_call:
     ldr x16, [x18, #EC_TEB_THREAD]
+    // The short way, for a quiet function that came by before: mast_ec_shorts has it. All that x86-64 code would see is in the records, as
+    // mast_ec_crosses leaves it, for who stops the thread meanwhile. But nothing of them is loaded again: the thunk that called expects
+    // no more than what the Mac's own convention keeps. FPSR stays as it is, since on x64 no call keeps MXCSR's marks.
+    adrp x17, _mast_ec_shorts@PAGE
+    add x17, x17, _mast_ec_shorts@PAGEOFF
+    lsr x10, x9, #2
+    eor x10, x10, x9, lsr #14
+    ubfiz x10, x10, #5, #EC_SHORT_BITS
+    add x17, x17, x10
+    ldr x10, [x17]
+    cmp x10, x9
+    b.ne Llong
+    // 0, so that the rest is read after it.
+    sub x10, x10, x9
+    add x17, x17, x10
+    ldp x11, x12, [x17, #8]
+    // What may have changed since: a function that ends all quiet, doors, draws of Direct3D 11 that wait and what is known of its context, a
+    // tape, a trace, and a run that a jump left.
+    adrp x6, _quiet_over@PAGE
+    ldr w6, [x6, _quiet_over@PAGEOFF]
+    adrp x7, _doors_in@PAGE
+    ldr w7, [x7, _doors_in@PAGEOFF]
+    orr w6, w6, w7
+    adrp x7, _calls_rings@PAGE
+    ldr w7, [x7, _calls_rings@PAGEOFF]
+    orr w6, w6, w7
+    adrp x7, _calls_on@PAGE
+    ldr w7, [x7, _calls_on@PAGEOFF]
+    orr w6, w6, w7
+    adrp x7, _mast_tape@PAGE
+    ldr w7, [x7, _mast_tape@PAGEOFF]
+    orr w6, w6, w7
+    ldr x7, [x16, #THREAD_PROCESS]
+    ldr x7, [x7, #PROCESS_TRACE]
+    orr x6, x6, x7
+    // How the program rounds is all that FPCR may say, and the records have to know of it.
+    control x17, x15
+    mrs x7, fpcr
+    eor x7, x7, x17
+    orr x6, x6, x7
+    ldr x7, [x16, #E_ONE]
+    orr x6, x6, x7
+    cbnz x6, Llong
+    // Its page has the thunk's frame, but the one below may not be there yet.
+    mov x15, sp
+    tst x15, #0xFFF
+    b.eq Llong
+    ldr x7, [x16, #THREAD_FRAME]
+    ldr x7, [x7, #8]
+    add x7, x7, #16
+    cmp x15, x7
+    b.hi Llong
+    ldur w7, [x30, #-4]
+    movz w6, #0x0200
+    movk w6, #0xD63F, lsl #16
+    cmp w7, w6
+    b.ne Llong
+    // An object of the program's own may be the second argument: `guests` in bridge.c has the same places.
+    tbz x12, #(32 + 1), 1f
+    cbz x1, 1f
+    lsr x7, x1, #28
+    cmp x7, #0x11
+    b.lo Llong
+    sub x6, x7, #0x14
+    cmp x6, #2
+    b.lo Llong
+    lsr x7, x1, #39
+    cbnz x7, Llong
+1:
+    str x1, [x16, #RDX]
+    stp x2, x3, [x16, #0x40]
+    ldr x7, [x16, #CPU_FLAGS]
+    stp x0, x7, [x16, #R10]
+    str x11, [x16, #RIP]
+    mov w7, w12
+    stp x7, x11, [x16, #RAX]
+    str x27, [x16, #0x18]
+    str x7, [x16, #THREAD_EXPORT]
+    str x30, [x15, #-8]!
+    stp x15, x29, [x16, #RSP]
+    stp x25, x26, [x16, #0x30]
+    stp x19, x20, [x16, #0x60]
+    stp x21, x22, [x16, #0x70]
+    stp q0, q1, [x16, #(XMM0 + 32 * 0)]
+    stp q2, q3, [x16, #(XMM0 + 32 * 1)]
+    stp q4, q5, [x16, #(XMM0 + 32 * 2)]
+    stp q6, q7, [x16, #(XMM0 + 32 * 3)]
+    stp q8, q9, [x16, #(XMM0 + 32 * 4)]
+    stp q10, q11, [x16, #(XMM0 + 32 * 5)]
+    stp q12, q13, [x16, #(XMM0 + 32 * 6)]
+    stp q14, q15, [x16, #(XMM0 + 32 * 7)]
+    str x17, [x16, #E_FPCR]
+    str x30, [x16, #E_RETURN]
+    str xzr, [x16, #THREAD_ARM_HOW]
+    // x19 is the thread, x20 the place in the table, x21 the program's stack, and x22 where it goes on. All four are in the records too.
+    mov x19, x16
+    mov x20, x12
+    mov x21, x15
+    mov x22, x30
+    str xzr, [x19, #E_RUNS]
+    ldr x10, [x19, #E_HOST]
+    mov x29, x10
+    sub sp, x10, #64
+    stp x0, x1, [sp]
+    stp x2, x3, [sp, #16]
+    str x9, [sp, #32]
+    // Small numbers may stay flushed to zero, as in a call on Windows: FPCR takes longer to write than all of the rest.
+    tst x17, #0xC00000
+    b.eq 1f
+    msr fpcr, xzr
+1:  add x10, x19, #THREAD_IN_GUEST
+    stlr xzr, [x10]
+    mov w0, #0
+    bl _os_set_custom_x18_abi_enabled
+    ldp x0, x1, [sp]
+    ldp x2, x3, [sp, #16]
+    ldr x9, [sp, #32]
+    tbz x20, #32, 1f
+    ldp x4, x5, [x21, #(8 + 32)]
+    ldp x6, x7, [x21, #(8 + 48)]
+1:  blr x9
+    mov w9, w0
+    tst x20, #(EC_SHORT_WORD << 32)
+    csel x20, x0, x9, eq
+    str x20, [x19, #RAX]
+    mov w0, #1
+    bl _os_set_custom_x18_abi_enabled
+    ldr x18, [x19, #0x308]
+    mov x16, x19
+    // As in runs_again of ec.c. Only after that nobody else writes to the records, and what they say now counts: who stopped the thread meanwhile
+    // may have given it another place, or have it return to one.
+    mov x9, #1
+    str x9, [x16, #THREAD_IN_GUEST]
+    dmb ish
+    control x12, x9
+    str x12, [x16, #E_FPCR]
+    mrs x9, fpcr
+    cmp x9, x12
+    b.eq 1f
+    msr fpcr, x12
+1:  ldr x9, [x16, #THREAD_SAFEPOINT]
+    cbnz x9, _mast_ec_short_entered
+    ldp x17, x29, [x16, #RSP]
+    ldr x8, [x16, #RAX]
+    ldr x9, [x16, #RIP]
+    ldr x10, [x16, #RCX]
+    ldr x11, [x16, #THREAD_ARM_HOW]
+    ldr x12, [x16, #E_ONE]
+    ldr x30, [x21]
+    sub x9, x9, x10
+    sub x10, x17, x21
+    sub x15, x30, x22
+    orr x9, x9, x10
+    orr x11, x11, x12
+    orr x9, x9, x11
+    orr x9, x9, x15
+    cbnz x9, _mast_ec_short_entered
+    ldp x19, x20, [x16, #0x60]
+    ldp x21, x22, [x16, #0x70]
+    ldp x25, x26, [x16, #0x30]
+    ldr x27, [x16, #0x18]
+    add sp, x17, #8
+    mov x9, #1
+    str x9, [x16, #E_RUNS]
+// From here on a signal that wants the thread to stop sends it to the end of this, where the records still are those of the stub's system
+// call. One that came before did nothing, but what it is about can be seen.
+.globl _mast_ec_short_enters
+_mast_ec_short_enters:
+    ldr x9, [x16, #THREAD_SAFEPOINT]
+    cbnz x9, _mast_ec_short_entered
+    ret
+.globl _mast_ec_short_entered
+_mast_ec_short_entered:
+    mrs x9, fpsr
+    str x9, [x16, #E_FPSR]
+    mov x19, x16
+    // Without a safepoint it goes on where the records say.
+    ldr x9, [x16, #THREAD_SAFEPOINT]
+    mov x0, #STOP_SAFEPOINT
+    cmp x9, #0
+    csel x0, x0, xzr, ne
+    b _mast_ec_left
+Llong:
     spill
     str x30, [x16, #E_RETURN]
     str x9, [x16, #RIP]

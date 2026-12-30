@@ -4,9 +4,9 @@
 from pathlib import Path
 import json
 
-from project_paths import ROOT, MAST
-APP = MAST / "ios/app"
-FILES = ["Library.swift", "LibrarySupport.swift", "ProgramImportView.swift", "DesktopControls.swift", "Artwork.swift", "ArtworkSupport.swift", "MiniPlayer.swift"]
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / "upstream/mast/ios/app"
+FILES = ["Library.swift", "LibrarySupport.swift", "StoreIntegration.swift", "ProgramImportView.swift", "LauncherViews.swift", "DesktopControls.swift", "Artwork.swift", "ArtworkSupport.swift", "MiniPlayer.swift"]
 
 
 def literal(source, start):

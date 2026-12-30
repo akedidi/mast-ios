@@ -11,8 +11,18 @@ final class LayoutHarnessController: UIViewController {
             if ProcessInfo.processInfo.environment["MAST_UI_RESET_PROFILE"] != nil {
                 UserDefaults.standard.removeObject(forKey: "CONTROLResonant/CONTROLResonant.exe")
             }
+            if ProcessInfo.processInfo.environment["MAST_UI_LAUNCHER_FIXTURE"] != nil {
+                let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                let client = documents.appendingPathComponent("Windows/Program Files (x86)/GOG Galaxy/GalaxyClient.exe")
+                try? FileManager.default.createDirectory(at: client.deletingLastPathComponent(), withIntermediateDirectories: true)
+                var header = Data(repeating: 0, count: 70); header[0] = 0x4d; header[1] = 0x5a; header[60] = 64
+                header.replaceSubrange(64..<70, with: [0x50,0x45,0,0,0x64,0x86]); try? header.write(to: client)
+            }
             LibraryArtwork.shared.automatic = false
             LibraryLanguage.shared.selection = "fr"
+            if ProcessInfo.processInfo.environment["MAST_UI_RESET_LAUNCHER_PROFILES"] != nil {
+                UserDefaults.standard.set(["launcherStore": "steam"], forKey: "CONTROLResonant/CONTROLResonant.exe")
+            }
             UserDefaults.standard.set("all", forKey: "mast.libraryFilter")
             UserDefaults.standard.set(false, forKey: "mast.libraryList")
             UserDefaults.standard.set(false, forKey: "mast.consoleMode")
@@ -55,7 +65,7 @@ final class LayoutHarnessController: UIViewController {
             return
         }
         LibraryArtwork.shared.automatic = false
-        let cases: [(String, CGFloat, CGFloat, String, DynamicTypeSize)] = [
+        var cases: [(String, CGFloat, CGFloat, String, DynamicTypeSize)] = [
             ("compact-portrait", 320, 568, "library", .large),
             ("iphone-portrait", 393, 852, "library", .large),
             ("iphone-landscape", 852, 393, "library", .large),
@@ -63,6 +73,9 @@ final class LayoutHarnessController: UIViewController {
             ("duo-portrait", 673, 956, "library", .large),
             ("large-text", 375, 812, "library", .accessibility3),
             ("import-compact", 320, 568, "import", .large),
+            ("launchers-compact", 320, 568, "launchers", .large),
+            ("launchers-duo", 956, 673, "launchers", .large),
+            ("launchers-large-text", 375, 812, "launchers", .accessibility3),
             ("settings-compact", 320, 568, "settings", .large),
             ("artwork-compact", 320, 568, "artwork", .large),
             ("artwork-duo", 956, 673, "artwork", .large),
@@ -77,10 +90,23 @@ final class LayoutHarnessController: UIViewController {
             ("game-controller", 956, 673, "game-controller", .large),
             ("graphics-compact", 320, 568, "graphics", .large),
             ("graphics-duo", 956, 673, "graphics", .large),
+            ("application-display", 393, 852, "application-display", .large),
             ("graphics-large-text", 375, 812, "graphics", .accessibility3),
             ("pip-compact", 320, 568, "pip", .large),
             ("pip-duo", 956, 673, "pip", .large)
         ]
+        cases.append(("launchers-duo-portrait", 673, 956, "launchers", .large))
+        cases.append(("launchers-landscape", 852, 393, "launchers", .large))
+        for launcher in IOSLauncher.allCases {
+            cases.append(("launcher-" + launcher.rawValue + "-compact", 393, 852, "launcher-" + launcher.rawValue, .large))
+            cases.append(("launcher-" + launcher.rawValue + "-duo", 956, 673, "launcher-" + launcher.rawValue, .large))
+        }
+        cases.append(("launcher-gog-detected", 956, 673, "launcher-detected", .large))
+        cases.append(("launcher-steam-installer", 393, 852, "launcher-installer", .large))
+        cases.append(("launcher-epic-msi", 393, 852, "launcher-msi", .large))
+        cases.append(("launcher-steam-x86", 393, 852, "launcher-x86", .large))
+        cases.append(("launcher-steam-large-text", 375, 812, "launcher-steam", .accessibility3))
+        if ProcessInfo.processInfo.environment["MAST_UI_LAUNCHERS_ONLY"] != nil { cases = cases.filter { $0.3.hasPrefix("launcher") } }
         var recorded: [[String: Any]] = []
         for code in ["fr", "es", "en"] {
         LibraryLanguage.shared.selection = code
@@ -90,6 +116,12 @@ final class LayoutHarnessController: UIViewController {
             MastMockControllers(scenario == "game-controller")
             if scenario.hasPrefix("game") { MastMockGameSession(true) }
             if scenario == "pip" { MastMockGameSession(true) }
+            if scenario == "launcher-detected" { setenv("MAST_UI_LAUNCHER_FIXTURE", "gog", 1) }
+            else if scenario == "launcher-installer" { setenv("MAST_UI_LAUNCHER_FIXTURE", "steam", 1) }
+            else { unsetenv("MAST_UI_LAUNCHER_FIXTURE") }
+            if scenario.hasPrefix("launcher") {
+                UserDefaults.standard.set(["launcherStore": scenario == "launcher-detected" ? "gog" : "steam"], forKey: "CONTROLResonant/CONTROLResonant.exe")
+            }
             let model = ShellModel()
             if scenario == "pip" { model.enterMiniPlayer() }
             if scenario.hasPrefix("game") {
@@ -98,14 +130,42 @@ final class LayoutHarnessController: UIViewController {
                 model.profile.touchScale = scenario == "game-max" ? 1.25 : 1
                 model.profile.showStatistics = true
             }
+            var selection: IOSLauncher?
+            var fixture: URL?
+            if scenario.hasPrefix("launcher-") { selection = IOSLauncher(rawValue: String(scenario.dropFirst(9))) }
+            if scenario == "launcher-detected" {
+                selection = .gog
+
+            }
+            if scenario == "launcher-installer" {
+                selection = .steam
+
+            }
+            if scenario == "launcher-msi" || scenario == "launcher-x86" {
+                selection = scenario == "launcher-msi" ? .epic : .steam
+                let folder = documents.appendingPathComponent("Launchers/" + selection!.rawValue + "/layout-fixture")
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                fixture = folder
+                let file = folder.appendingPathComponent(selection!.installerFilename)
+                var bytes = Data([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+                if scenario == "launcher-x86" {
+                    bytes = Data(repeating: 0, count: 70); bytes[0] = 0x4d; bytes[1] = 0x5a; bytes[60] = 64
+                    bytes.replaceSubrange(64..<70, with: [0x50, 0x45, 0, 0, 0x4c, 0x01])
+                }
+                try? bytes.write(to: file)
+            }
             let content: AnyView
-            if scenario.hasPrefix("game") {
+            if let selection {
+                content = AnyView(NavigationStack { LauncherCatalogView(model: model, initialSelection: selection) })
+            } else if scenario.hasPrefix("game") {
                 content = AnyView(ZStack { Color(red: 0.07, green: 0.10, blue: 0.14); Text("Aperçu des commandes\nMoteur Windows simulé").multilineTextAlignment(.center).foregroundStyle(.secondary); PlayerOverlay(model: model) })
             } else { switch scenario {
             case "pip": content = AnyView(ZStack { LibraryView(model: model); MiniPlayer(model: model) })
             case "artwork": content = AnyView(ArtworkPickerView(game: model.games[1]))
+            case "launchers": content = AnyView(NavigationStack { LauncherCatalogView(model: model) })
             case "import": content = AnyView(ProgramImportView(model: model))
             case "settings": content = AnyView(GameSettingsView(model: model, game: model.games[0]))
+            case "application-display": content = AnyView(GameSettingsView(model: model, game: model.games[0], initialPage: 1))
             case "graphics": content = AnyView(GameSettingsView(model: model, game: model.games[1], initialPage: 1))
             case "session": content = AnyView(ZStack { Color(red: 0.07, green: 0.10, blue: 0.14); Text("Écran Windows\nValidation de la mise en page").multilineTextAlignment(.center).foregroundStyle(.secondary); PlayerOverlay(model: model) })
             default: content = AnyView(LibraryView(model: model))
@@ -122,6 +182,7 @@ final class LayoutHarnessController: UIViewController {
             try? image.pngData()?.write(to: documents.appendingPathComponent(name + ".png"))
             recorded.append(["name": name, "language": code, "width": width, "height": height, "scenario": scenario, "scope": "Real SwiftUI views, mock runtime; layout only"])
             host.willMove(toParent: nil); host.view.removeFromSuperview(); host.removeFromParent()
+            if let fixture { try? FileManager.default.removeItem(at: fixture) }
         }
         }
         let data = try? JSONSerialization.data(withJSONObject: recorded, options: [.prettyPrinted, .sortedKeys])

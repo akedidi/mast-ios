@@ -9,7 +9,9 @@
 // A layout is what the Mac's keyboard types, asked of UCKeyTranslate, and the virtual keys that Windows gives the
 // keys of such a keyboard, from tables here. The US layout has no part in it: everything about it is as it was, in
 // ui.m and in the runtime.
+#ifndef MAST_IOS
 #import <Carbon/Carbon.h>
+#endif
 #import <Foundation/Foundation.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -332,7 +334,9 @@ static NSString *known_fact(NSString *name, uint64_t what, NSString *ui) {
     return t;
 }
 
-// Keyboard layouts.
+#ifndef MAST_IOS
+// Keyboard layouts. Carbon's input-source services are macOS-only; iOS keeps
+// the runtime's existing keyboard fallback and UIKit's text input instead.
 
 /// Windows' virtual keys of the keys that aren't letters or digits everywhere, by their scan codes, in pairs up to a 0.
 /// A layout's letters have the virtual key of the letter; what isn't here has the US keyboard's.
@@ -584,6 +588,7 @@ uint64_t mast_layout_typed(uint64_t scan, uint64_t m) {
 }
 
 static const Layout *layout_of(uint64_t number) { Layouts *l = ready(); return &l->all[number < (uint64_t)l->count ? number : 0]; }
+#endif
 
 // One call for all, by the numbers above.
 //   REGION, LANGUAGES: a: where the text goes, UTF-8, b: how much there is. It gives the bytes without the zero.
@@ -608,6 +613,7 @@ uint64_t mast_locale(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t
                 [t getCharacters:(unichar *)c range:NSMakeRange(0, n)];
                 return n;
             }
+#ifndef MAST_IOS
             case LAYOUT: { Layouts *l = ready(); return a < (uint64_t)l->count ? l->all[a].hkl | (uint64_t)l->all[a].klid << 32 : MISSING; }
             case LAYOUT_LANGUAGE: { Layouts *l = ready(); return a < (uint64_t)l->count ? give([NSString stringWithUTF8String:l->all[a].language], (char *)b, c) : 0; }
             case LAYOUT_KEY: { const Layout *l = layout_of(a); return b < 128 ? l->vk[b] : 0; }
@@ -620,6 +626,7 @@ uint64_t mast_locale(uint64_t what, uint64_t a, uint64_t b, uint64_t c, uint64_t
                 memcpy((void *)(d + 4), u, 8);
                 return (uint64_t)n | (dead ? 0x100 : 0);
             }
+#endif
         }
     }
     return MISSING;

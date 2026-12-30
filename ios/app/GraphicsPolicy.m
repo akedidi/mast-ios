@@ -7,7 +7,16 @@ static double bounded(id value, double fallback, double low, double high) {
     double number = [value doubleValue];
     return isfinite(number) ? fmax(low, fmin(high, number)) : fallback;
 }
+NSDictionary *mast_graphics_settings(NSDictionary *settings) {
+    if ([settings[@"kind"] isEqual:@"game"]) return settings;
+    NSMutableDictionary *effective = [settings mutableCopy];
+    [effective addEntriesFromDictionary:@{@"upscaler": @"game", @"upscaleQuality": @"game",
+        @"frameGeneration": @NO, @"textureLodBias": @0, @"drawableCount": @0,
+        @"rayTracing": @NO, @"reduceMotionEffects": @NO}];
+    return effective;
+}
 CAFrameRateRange mast_graphics_refresh_policy(NSDictionary *settings, NSDictionary *caps) {
+    settings = mast_graphics_settings(settings);
     int maximum = (int)bounded(caps[@"maximumRefreshRate"], 60, 30, 240);
     BOOL adaptive = [(settings[@"adaptiveRefresh"] ?: @YES) boolValue] && maximum > 60;
     if (adaptive) {
@@ -28,6 +37,7 @@ int mast_graphics_link_rate(double timestamp, double targetTimestamp, int maximu
     return MAX(1, MIN(maximum, (int)lrint(hz)));
 }
 NSString *mast_graphics_config(NSDictionary *settings, NSDictionary *caps) {
+    settings = mast_graphics_settings(settings);
     BOOL spatial = [settings[@"upscaler"] isEqual:@"metalfx-spatial"] && [caps[@"spatial"] boolValue];
     BOOL hdr = [settings[@"hdr"] boolValue] && [caps[@"hdr"] boolValue];
     int cap = (int)bounded(settings[@"fpsLimit"], 0, 0, 120);

@@ -384,3 +384,257 @@
 "Génération d’images gérée par le jeu" = "Frame generation managed by the game";
 "Réduire les effets de mouvement" = "Reduce motion effects";
 "Désactive le flou de mouvement, la profondeur de champ, le grain et la distorsion. S’applique au prochain lancement avec le profil automatique." = "Disables motion blur, depth of field, grain and distortion. Applies on next launch with the automatic profile.";
+
+"Launchers et boutiques" = "Launchers and stores";
+
+"Les sept launchers du Mast d’origine. Téléchargez leur installateur Windows officiel ou importez un dossier déjà installé." = "The seven launchers from the original Mast. Download their official Windows installer or import an already installed folder.";
+
+"Compatibilité iOS non validée : seuls les exécutables x64 peuvent être ajoutés. Les installateurs 32 bits et MSI sont conservés dans Fichiers, sans être lancés." = "iOS compatibility is unverified: only x64 executables can be added. 32-bit and MSI installers are kept in Files without being launched.";
+
+"Ouvrir {0}" = "Open {0}";
+
+"Téléchargement…" = "Downloading…";
+
+"Télécharger l’installateur officiel" = "Download official installer";
+
+"Adresse officielle du téléchargement" = "Official download address";
+
+"Le serveur n’a pas fourni l’installateur. Réessayez plus tard." = "The server did not provide the installer. Try again later.";
+
+"Installateur ajouté à la bibliothèque. Ouvrez-le pour commencer l’installation. Aucun programme n’a été lancé automatiquement." = "Installer added to the library. Open it to start installation. No program was launched automatically.";
+
+"Installateur conservé dans Fichiers → Mast iOS → Launchers. Son format n’est pas exécutable par l’interface iOS actuelle (32 bits, MSI ou fichier non reconnu)." = "Installer saved in Files → Mast iOS → Launchers. Its format cannot be run by the current iOS interface (32-bit, MSI or unrecognized file).";
+
+"Téléchargement annulé." = "Download canceled.";
+
+"Aide pour les launchers" = "Launcher help";
+
+"Ajout à la bibliothèque…" = "Adding to library…";
+
+"Ajouter le launcher" = "Add the launcher";
+
+"Ajouter l’installateur" = "Add installer";
+
+"Ajouter un jeu installé" = "Add an installed game";
+
+"Ajoutez le dossier d’un jeu déjà installé. La synchronisation automatique des bibliothèques n’est pas disponible." = "Add the folder of an installed game. Automatic library synchronization is not available.";
+
+"Aucune boutique trouvée" = "No stores found";
+
+"Boutiques" = "Stores";
+
+"Client Windows non testé sur iOS. Un fichier détecté ne garantit pas son fonctionnement." = "Windows client untested on iOS. Detecting a file does not guarantee it will run.";
+
+"Client détecté" = "Client detected";
+
+"Clients Windows : compatibilité à vérifier" = "Windows clients: compatibility unverified";
+
+"Confort sur iPhone et Duo" = "Using iPhone and Duo";
+
+"Connectez-vous dans Galaxy, ou importez un jeu GOG x64 déjà installé depuis vos installateurs hors ligne." = "Sign in to Galaxy, or import a GOG x64 game already installed using your offline installers.";
+
+"Connectez-vous dans Steam et validez Steam Guard si nécessaire." = "Sign in to Steam and approve Steam Guard if requested.";
+
+"Connectez-vous dans le client Epic Games. L’installateur MSI ne s’ouvre pas encore dans Mast iOS." = "Sign in to the Epic Games client. The MSI installer cannot yet be opened in Mast iOS.";
+
+"Connectez-vous dans le client officiel et validez la double authentification si nécessaire." = "Sign in to the official client and approve two-factor authentication if requested.";
+
+"Détectés" = "Detected";
+
+"EXE · format vérifié après téléchargement" = "EXE · format checked after download";
+
+"Fichier conservé. L’interface iOS actuelle ne peut pas exécuter ce format." = "File saved. The current iOS interface cannot run this format.";
+
+"Fichier enregistré dans Fichiers → Mast iOS → Launchers. Importez un client x64 déjà installé pour poursuivre." = "File saved in Files → Mast iOS → Launchers. Import an installed x64 client to continue.";
+
+"Filtrer les boutiques" = "Filter stores";
+
+"Format non pris en charge" = "Unsupported format";
+
+"Format non reconnu" = "Unrecognized format";
+
+"Importer un client installé" = "Import an installed client";
+
+"Installateur 32 bits" = "32-bit installer";
+
+"Installateur MSI" = "MSI installer";
+
+"Installateur prêt" = "Installer ready";
+
+"Installateur prêt. Ouvrez-le quand vous le souhaitez ; rien n’a été lancé automatiquement." = "Installer ready. Open it whenever you like; nothing has been launched automatically.";
+
+"Installateur x64" = "x64 installer";
+
+"Installer vos jeux" = "Install your games";
+
+"Installer {0}" = "Install {0}";
+
+"MSI : téléchargement possible, installation directe indisponible. Importez un client x64 déjà installé." = "MSI: download available, direct installation unavailable. Import an installed x64 client.";
+
+"MSI · installation directe indisponible" = "MSI · direct installation unavailable";
+
+"Modifiez la recherche ou le filtre. Aucun fichier n’a été supprimé." = "Change your search or filter. No files have been deleted.";
+
+"Ouvrir la boutique web" = "Open store website";
+
+"Ouvrir l’installateur" = "Open installer";
+
+"Partager le fichier" = "Share file";
+
+"Pavé tactile, clic droit, clavier et orientation restent accessibles pendant l’exécution. Réglez l’affichage avant d’ouvrir le client." = "Trackpad, right-click, keyboard and rotation remain available while running. Adjust display settings before opening the client.";
+
+"Rechercher une boutique" = "Search stores";
+
+"Réessayer" = "Try again";
+
+"Réglages" = "Settings";
+
+"Se connecter" = "Sign in";
+
+"Si le client fonctionne, utilisez sa bibliothèque pour installer vos jeux, puis ajoutez leurs dossiers dans Mast." = "If the client runs, use its library to install your games, then add their folders to Mast.";
+
+"Sur cet iPhone" = "On this iPhone";
+
+"Tous vos launchers, un même espace." = "All your launchers in one place.";
+
+"Téléchargement annulé. Les fichiers déjà enregistrés sont conservés." = "Download canceled. Previously saved files are kept.";
+
+"Télécharger à nouveau" = "Download again";
+
+"Téléchargez le client officiel ou importez son dossier complet. Seuls les exécutables x64 peuvent être ouverts." = "Download the official client or import its complete folder. Only x64 executables can be opened.";
+
+"Vos boutiques" = "Your stores";
+
+"Vos identifiants se saisissent dans le client officiel. Mast ne propose pas de connexion native à ces comptes." = "Enter your credentials in the official client. Mast does not offer native sign-in to these accounts.";
+
+"Vos jeux" = "Your games";
+
+"Votre parcours" = "Getting started";
+
+"À ajouter" = "Not added";
+
+"Ajouter ou gérer une boutique" = "Add or manage a store";
+
+"Ajouter un jeu" = "Add a game";
+
+"Ajoutez un jeu installé ou classez ceux déjà présents dans Mast." = "Add an installed game or organize the games already in Mast.";
+
+"Autres jeux" = "Other games";
+
+"BIBLIOTHÈQUE" = "LIBRARY";
+
+"BOUTIQUES" = "STORES";
+
+"Ce classement organise les jeux déjà présents. Aucun fichier n’est déplacé." = "Organize games already on your device. No files are moved.";
+
+"Changer la présentation des jeux" = "Change game layout";
+
+"Choisir dans Mast" = "Choose from Mast";
+
+"Classer dans une boutique" = "Assign to a store";
+
+"Configurer" = "Set up";
+
+"Essayez un autre nom." = "Try another name.";
+
+"Fichier téléchargé" = "Downloaded file";
+
+"Gérer {0}" = "Manage {0}";
+
+"Installation et connexion" = "Installation and sign-in";
+
+"Jeux et boutiques" = "Games and stores";
+
+"Jouer à {0}" = "Play {0}";
+
+"Le classement de cette bibliothèque est local. La découverte automatique par manifestes et le démarrage des jeux via leur launcher ne sont pas encore portés de Mast macOS." = "This library is organized locally. Automatic manifest discovery and launching games through their store client have not yet been ported from Mast for macOS.";
+
+"Non installé" = "Not installed";
+
+"Organiser les jeux existants" = "Organize existing games";
+
+"Rechercher un jeu" = "Search games";
+
+"Tous les jeux" = "All games";
+
+"Vos jeux prennent place ici" = "Your games belong here";
+
+"{0} jeux sur cet iPhone" = "{0} games on this iPhone";
+
+"État" = "Status";
+
+"{0} jeu sur cet iPhone" = "{0} game on this iPhone";
+
+"Désactivée" = "Disabled";
+
+"Activée · ×2" = "Enabled · ×2";
+
+"Génération d’images" = "Frame generation";
+
+"MetalFX ajoute une image intermédiaire. Les FPS rendus et affichés restent distincts ; cette option utilise aussi le GPU." = "MetalFX adds an intermediate frame. Rendered and displayed FPS remain distinct; this option also uses the GPU.";
+
+"Chaque image affichée est rendue par le jeu. Aucune image intermédiaire n’est ajoutée." = "Every displayed frame is rendered by the game. No intermediate frame is added.";
+
+"Indépendant du moteur FSR 4 ou MetalFX choisi ci-dessous. Nécessite les données de profondeur et de mouvement d’un jeu compatible." = "Independent of the FSR 4 or MetalFX engine selected below. Requires depth and motion data from a compatible game.";
+
+"Pour une application, la résolution règle la lisibilité. La reconstruction et la génération d’images sont réservées aux jeux." = "For an application, resolution controls readability. Reconstruction and frame generation are reserved for games.";
+
+"Aucun exécutable x64 ni installateur MSI trouvé dans ce dossier. Les exécutables 32 bits ne sont pas encore disponibles sur iOS." = "No x64 executable or MSI installer was found. 32-bit executables are not yet available on iOS.";
+
+"Boutique" = "Store";
+
+"Ce client ou programme est en 32 bits. Le moteur iOS ne peut pas encore l’exécuter." = "This client or program is 32-bit. The iOS runtime cannot run it yet.";
+
+"Chaque environnement conserve ses installations, son registre et ses sauvegardes. Les données existantes ne sont pas déplacées." = "Each environment keeps its own installations, registry and saves. Existing data is not moved.";
+
+"Choisir un fichier .exe ou .msi" = "Choose an .exe or .msi file";
+
+"Choisissez l’exécutable de ce jeu dans ses réglages." = "Choose this game's executable in its settings.";
+
+"Choisissez un dossier complet, un exécutable x64 ou un installateur MSI. Décompressez les archives avant l’import." = "Choose a complete folder, an x64 executable or an MSI installer. Extract archives before importing.";
+
+"Client 32 bits détecté" = "32-bit client detected";
+
+"Connectez-vous dans le client Epic Games. L’installateur MSI passe par Windows Installer de Mast ; certains composants peuvent rester incompatibles." = "Sign in to the Epic Games client. Its MSI runs through Mast's Windows Installer; some components may remain incompatible.";
+
+"Créer un environnement séparé" = "Create a separate environment";
+
+"Détecté via {0}" = "Detected using {0}";
+
+"Environnement" = "Environment";
+
+"Environnement Windows" = "Windows environment";
+
+"Environnement existant" = "Existing environment";
+
+"Identifiant d’environnement invalide." = "Invalid environment identifier.";
+
+"Importez un exécutable Windows x64 ou un MSI. Les MSI passent par Windows Installer de Mast ; leurs composants 32 bits peuvent rester incompatibles. Décompressez les archives dans Fichiers avant l’import." = "Import a Windows x64 executable or an MSI. MSI files run through Mast's Windows Installer; their 32-bit components may remain incompatible. Extract archives in Files before importing.";
+
+"Installez {0} dans l’environnement de ce jeu avant de le lancer." = "Install {0} in this game's environment before launching it.";
+
+"Lancer via le client de la boutique" = "Launch through the store client";
+
+"Le dossier sort de Mast." = "The folder is outside Mast.";
+
+"Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés." = "The runtime did not accept this launch. Files and settings are kept.";
+
+"Le programme à ouvrir est introuvable." = "The program to open could not be found.";
+
+"Le service Windows Installer x64 de Mast est indisponible." = "Mast's x64 Windows Installer is unavailable.";
+
+"Les MSI utilisent Windows Installer de Mast. Un environnement séparé conserve son propre registre et ses sauvegardes ; les raccourcis .lnk ne sont pas importés directement." = "MSI files use Mast's Windows Installer. A separate environment keeps its own registry and saves; .lnk shortcuts are not imported directly.";
+
+"Les arguments de lancement sont invalides." = "Invalid launch arguments.";
+
+"Les jeux installés dans cet environnement apparaissent automatiquement. Vous pouvez aussi importer un dossier existant." = "Games installed in this environment appear automatically. You can also import an existing folder.";
+
+"Les manifestes Steam et Epic et le registre des autres boutiques sont lus par les mêmes composants que Mast d’origine. Les jeux utilisent leur client quand un protocole de lancement est disponible. La compatibilité du client lui-même dépend du moteur iOS." = "Steam and Epic manifests and the other stores' registry entries use the same readers as the original Mast. Games use their client when a launch protocol is available. Client compatibility depends on the iOS runtime.";
+
+"Les programmes d’un même environnement partagent leurs composants Windows. Dans la gestion d’une boutique, choisissez son environnement ou créez-en un autre. L’environnement existant et ses sauvegardes sont conservés." = "Programs in the same environment share Windows components. Choose or create an environment in the store settings. The existing environment and its saves are preserved.";
+
+"L’environnement Windows est introuvable." = "The Windows environment could not be found.";
+
+"L’installation de ce jeu est absente ou incomplète. Terminez-la dans son launcher." = "This game is missing or not fully installed. Complete its installation in its launcher.";
+
+"MSI · Windows Installer de Mast" = "MSI · Mast Windows Installer";

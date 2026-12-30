@@ -64,9 +64,11 @@ def main():
     parser.add_argument("--output", type=Path, default=ROOT / "reports/component-audit")
     parser.add_argument("--require-complete", action="store_true")
     parser.add_argument("--mac-framework", type=Path, default=MAC, help="macOS framework Versions/A reference folder")
+    parser.add_argument("--artifact-root", type=Path, default=ROOT / "artifacts", help="IPA/framework/support output folder to audit")
     args = parser.parse_args()
     out = args.output.resolve()
     mac = args.mac_framework.resolve()
+    artifacts = args.artifact_root.resolve()
     out.mkdir(parents=True, exist_ok=True)
     subprocess.run(["python3", str(ROOT / "scripts/audit_libraries.py"), "--output", str(out / "libraries"), "--mac-framework", str(mac)], check=True,
                    stdout=subprocess.DEVNULL)
@@ -120,6 +122,7 @@ def main():
     resources = IOS / "MastResources"
     expected = tree(MAST / "build/resources/system")
     expected.update(tree(MAST / "resources/files"))
+    expected.update(tree(MAST / "build/ios/system-extras/system"))
     system = compare(expected, tree(resources / "system"))
     if system["missing"] or system["changed"]:
         issues.append("Windows system resources missing or changed")
@@ -146,6 +149,10 @@ def main():
     stub_text = (MAST / "ios/stubs.c").read_text()
     stubs = [s for s in re.findall(r"\b(?:NO|FAILS)\((\w+)\)", stub_text) if s != "name"]
     members = set(subprocess.check_output(["xcrun", "ar", "-t", str(MAST / "build/ios/libmast.a")], text=True).splitlines())
+    if "locale.o" in members:
+        stubs = [name for name in stubs if name != "mast_locale"]
+    if "cache-key.o" in members:
+        stubs = [name for name in stubs if name not in ("mast_own_key", "mast_keychain_quiet")]
     replacements = {
         "bridge-ui.m": "ios/layers.c et ios/desktop.c : surfaces et objets natifs adaptés",
         "entry.s": "ios/entry.c : exécution sur threads et remise à zéro, pas un processus macOS",
@@ -157,7 +164,7 @@ def main():
         "remote.m": "ios/shared.h et ios/layers.c : écran partagé par slots dans le même processus ; pas la voie IOSurface inter-processus macOS",
         "sockets.c": "ios/sockets.c pour les sockets locaux ; mast_sockets/mast_network restent vides",
         "ui.m": "ios/desktop.c et ios/app : bureau et interface UIKit/SwiftUI distincts",
-        "launchers.m": "LibrarySupport.swift : découverte limitée des programmes, sans équivalent complet aux intégrations Steam/Epic macOS",
+        "launchers.m": "lecteurs de boutiques Mast partagés via MastStoreCore.swift, routage StoreIntegration.swift ; clients Windows officiels non validés",
         "confine.c": "sandbox de l’app iOS ; mast_confine/mast_offline ne fournissent pas la même isolation par programme",
         "frame.m": "outils iOS de capture distincts ; commande frames/scripts macOS non portée",
         "leftovers.c": "libération iOS via held/entry/broker ; nettoyeur périodique des sessions macOS non repris",
@@ -184,7 +191,9 @@ def main():
     for path in sorted((MAST / "host").iterdir()):
         if path.suffix not in (".c", ".m", ".s"):
             continue
-        if path.stem + ".o" in members:
+        if path.name == "locale.m" and "locale.o" in members:
+            status, note = "adapted-partial", "Foundation : région, langues et faits NLS ; dispositions Carbon non portées, repli clavier existant"
+        elif path.stem + ".o" in members:
             status, note = "shared", "Unité commune compilée dans libmast.a avec adaptations iOS ; présence ne signifie pas parité fonctionnelle"
         elif path.name in replacements:
             status, note = "adapted-partial", replacements[path.name]
@@ -199,7 +208,7 @@ def main():
     header = re.sub(r"/\*.*?\*/|//[^\n]*", "", (MAST / "include/mast.h").read_text(), flags=re.S)
     api = sorted(set(re.findall(r"\b(mast_[a-z_]+)\s*\(", header)))
     nm = subprocess.run([str(args.nm), "--defined-only", "--extern-only", "--just-symbol-name",
-                         str(ROOT / "artifacts/MastRuntime.framework/MastRuntime")], text=True, capture_output=True)
+                         str(artifacts / "MastRuntime.framework/MastRuntime")], text=True, capture_output=True)
     (out / "nm.log").write_text(nm.stderr)
     nm.check_returncode()
     symbols = set(nm.stdout.splitlines())
@@ -212,7 +221,7 @@ def main():
     public_api["headerMatchesOfficialMacOS"] = sha(MAST / "include/mast.h") == sha(mac / "Headers/mast.h")
     (out / "public-api.json").write_text(json.dumps(public_api, indent=2) + "\n")
 
-    support = ROOT / "artifacts/MastRuntimeSupport"
+    support = artifacts / "MastRuntimeSupport"
     packaged_support = compare(tree(resources), tree(support / "MastResources"))
     if packaged_support["missing"] or packaged_support["changed"]:
         issues.append("Framework support resources differ from app")
@@ -230,7 +239,7 @@ def main():
     if fsr["missing"] or fsr["changed"]:
         issues.append("FSR4 support resources differ from app")
     ipa_issues = []
-    with zipfile.ZipFile(ROOT / "artifacts/Mast-iOS-development.ipa") as package:
+    with zipfile.ZipFile(artifacts / "Mast-iOS-development.ipa") as package:
         app_files = tree(IOS)
         expected_names = {"Payload/Mast.app/" + name for name in app_files}
         extra_ipa = sorted({p.filename for p in package.infolist() if not p.is_dir()} - expected_names)
@@ -255,7 +264,7 @@ def main():
     if not libraries["complete"]:
         gaps.append("5 moteurs macOS non portés : OpenGL/GLU, Vulkan, OpenCL et voies alternatives D3DMetal/DXVK ; Direct3D 3–8 absent")
     if stubs:
-        gaps.append(f"{len(stubs)} définitions NO/FAILS dans ios/stubs.c, incluant impression, TLS Schannel, locale, notifications, ARM/ARM64EC et fonctions d’intégration macOS")
+        gaps.append(f"{len(stubs)} définitions NO/FAILS actives dans ios/stubs.c, incluant impression, TLS Schannel, notifications, ARM/ARM64EC et fonctions d’intégration macOS")
     if public_api["absentFromIOSStaticArchive"]:
         gaps.append(f"{len(public_api['absentFromIOSStaticArchive'])} fonctions de l’API publique macOS absentes de l’archive iOS, et des symboles présents mais vides")
     if omitted:
@@ -265,6 +274,7 @@ def main():
     gaps += ["Optimisations d’appels Direct3D 11 et cache persistant du code traduit désactivés/non portés",
              "Webviews, accessibilité du contenu Windows et sélecteurs natifs de fichiers Windows non transposés intégralement"]
     gaps += ["Windows x86 32 bits, ARM64 et ARM64EC non pris en charge par le lanceur iOS",
+             "Mono et SDL Windows : présence de l’image distincte d’une validation d’exécution sur iOS ; dispositions clavier Carbon non portées",
              "Microphone, synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets/absents",
              "GStreamer/plugins et gestion macOS des composants additionnels remplacés partiellement ou absents",
              "Isolation, sous-processus, UI, notifications d’hôte et durée de vie des ponts adaptés à iOS, sans parité générale établie"]

@@ -12,7 +12,7 @@ import struct
 import subprocess
 import time
 
-from project_paths import ROOT, MAST
+ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = "fr.aniskedidi.mast.layout"
 
 
@@ -27,6 +27,7 @@ def main():
     simulator_lock = lock_path.open("a")
     fcntl.flock(simulator_lock, fcntl.LOCK_EX)
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--launchers-only", action="store_true", help="Render only the launcher/library scenarios")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--build-only", action="store_true")
     args = parser.parse_args()
@@ -36,13 +37,13 @@ def main():
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
         run("xcrun", "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios17.4-simulator", "-isysroot", sdk,
             "-fobjc-arc", "-c", "tests/ui_mock.m", "-o", app / "mock.o")
-        source = MAST / "ios/app"
+        source = ROOT / "upstream/mast/ios/app"
         for file, name in [(source / "GraphicsPolicy.m", "graphics"), (ROOT / "tests/ios_graphics.m", "graphics-tests"), (source / "MiniPlayer.m", "mini-player")]:
             run("xcrun", "--sdk", "iphonesimulator", "clang", "-target", "arm64-apple-ios17.4-simulator", "-isysroot", sdk,
                 "-fobjc-arc", "-fblocks", "-c", file, "-o", app / (name + ".o"))
         run("xcrun", "--sdk", "iphonesimulator", "swiftc", "-sdk", sdk, "-target", "arm64-apple-ios17.4-simulator",
             "-swift-version", "5", "-O", "-import-objc-header", "tests/ui_mock.h",
-            *[source / p for p in ["Library.swift", "LibrarySupport.swift", "ProgramImportView.swift", "DesktopControls.swift", "TouchController.swift", "ChromeControls.swift", "Localization.swift", "ArtworkSupport.swift", "Artwork.swift", "MiniPlayer.swift"]],
+            *[source / p for p in ["Library.swift", "LibrarySupport.swift", "MastStoreCore.swift", "StoreIntegration.swift", "ProgramImportView.swift", "LauncherViews.swift", "DesktopControls.swift", "TouchController.swift", "ChromeControls.swift", "Localization.swift", "ArtworkSupport.swift", "Artwork.swift", "MiniPlayer.swift"]],
             "tests/ios_ui_layout.swift", "tests/ios_artwork.swift", "tests/ios_touch_controls.swift", "tests/ios_mini_player.swift", app / "mock.o", app / "graphics.o", app / "graphics-tests.o", app / "mini-player.o", "-framework", "Metal", "-framework", "QuartzCore", "-framework", "SwiftUI", "-framework", "UIKit", "-framework", "GameController",
             "-o", app / "MastUILayout", env=dict(os.environ, SDKROOT=sdk))
         info = dict(CFBundleIdentifier=BUNDLE, CFBundleExecutable="MastUILayout", CFBundleName="Mast Layout", CFBundlePackageType="APPL",
@@ -51,11 +52,10 @@ def main():
         (app / "Info.plist").write_bytes(plistlib.dumps(info))
         for code in ("fr", "es", "en"):
             shutil.copytree(source / "Localizations" / (code + ".lproj"), app / (code + ".lproj"), dirs_exist_ok=True)
+        shutil.copytree(source / "LauncherIcons", app / "LauncherIcons", dirs_exist_ok=True)
         run("codesign", "--force", "--sign", "-", app)
     if args.build_only:
         return
-    (ROOT / "reports").mkdir(parents=True, exist_ok=True)
-    (ROOT / "reports/graphics").mkdir(parents=True, exist_ok=True)
     simulator_file = ROOT / "reports/mast-ui-simulator.txt"
     if not simulator_file.exists():
         simulator_file.write_text(subprocess.check_output(["xcrun", "simctl", "create", "Mast — UI adaptative", "com.apple.CoreSimulator.SimDeviceType.iPhone-17e", "com.apple.CoreSimulator.SimRuntime.iOS-27-3"], text=True))
@@ -73,8 +73,10 @@ def main():
     (data / "touch-controls-results.json").unlink(missing_ok=True)
     (data / "graphics-results.json").unlink(missing_ok=True)
     (data / "mini-player-results.json").unlink(missing_ok=True)
-    run("xcrun", "simctl", "launch", simulator, BUNDLE)
-    deadline = time.monotonic() + 90
+    launch_env = dict(os.environ)
+    if args.launchers_only: launch_env["SIMCTL_CHILD_MAST_UI_LAUNCHERS_ONLY"] = "1"
+    run("xcrun", "simctl", "launch", simulator, BUNDLE, env=launch_env)
+    deadline = time.monotonic() + 180
     while not (data / "layout-results.json").exists():
         for name in ("artwork-results.json", "touch-controls-results.json", "graphics-results.json"):
             checks = data / name
@@ -84,7 +86,7 @@ def main():
             raise TimeoutError("UI rendering did not finish on the dedicated Mast simulator")
         time.sleep(0.25)
     results = json.loads((data / "layout-results.json").read_text())
-    assert len(results) == 72 and {r["language"] for r in results} == {"fr", "es", "en"}
+    assert len(results) == (72 if args.launchers_only else 147) and {r["language"] for r in results} == {"fr", "es", "en"}
     out = ROOT / "reports/adaptive-ui"
     out.mkdir(parents=True, exist_ok=True)
     for result in results:

@@ -36,8 +36,6 @@ final class TouchControllerView: UIView {
     private var frames: [String: CGRect] = [:]
     private var contacts: [AnyHashable: String] = [:]
     private var offsets: [String: CGSize] = [:]
-    private var highlights: [String: CAShapeLayer] = [:]
-    private var knobs: [String: CAShapeLayer] = [:]
     private var requestedScale = 1.0
     private var laidOutSize = CGSize.zero
     var sendAxis: (Int32, Float) -> Void = { MastFrontend.axis($0, value: $1) }
@@ -46,9 +44,6 @@ final class TouchControllerView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false; backgroundColor = .clear
-        // Apply transparency per element instead of compositing a full-screen
-        // offscreen group whenever a thumb moves.
-        layer.allowsGroupOpacity = false
         isMultipleTouchEnabled = true; isExclusiveTouch = false
         accessibilityIdentifier = "touchControllerOverlay"
         Self.instances.add(self)
@@ -75,43 +70,7 @@ final class TouchControllerView: UIView {
             element.accessibilityFrameInContainerSpace = rect
             return element
         }
-        rebuildFeedbackLayers()
         setNeedsDisplay()
-    }
-    private func rebuildFeedbackLayers() {
-        highlights.values.forEach { $0.removeFromSuperlayer() }
-        knobs.values.forEach { $0.removeFromSuperlayer() }
-        highlights.removeAll(); knobs.removeAll()
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        for control in Self.controls {
-            guard let frame = frames[control.id] else { continue }
-            let s = frame.width / (control.stick ? 112 : control.rectangular ? 62 : 48)
-            let held = CAShapeLayer(); held.frame = frame; held.opacity = 0; held.contentsScale = contentScaleFactor
-            held.path = UIBezierPath(roundedRect: CGRect(origin: .zero, size: frame.size).insetBy(dx: 1.5 * s, dy: 1.5 * s),
-                                    cornerRadius: control.stick ? frame.width / 2 : (control.rectangular ? 11 : 24) * s).cgPath
-            held.fillColor = UIColor.white.withAlphaComponent(0.36).cgColor
-            layer.addSublayer(held); highlights[control.id] = held
-            if control.stick {
-                let knob = CAShapeLayer(); knob.contentsScale = contentScaleFactor
-                knob.bounds = CGRect(x: 0, y: 0, width: 44 * s, height: 44 * s)
-                knob.position = CGPoint(x: frame.midX, y: frame.midY)
-                knob.path = UIBezierPath(ovalIn: knob.bounds).cgPath
-                knob.fillColor = UIColor.white.withAlphaComponent(0.18).cgColor
-                knob.strokeColor = UIColor.white.withAlphaComponent(0.8).cgColor; knob.lineWidth = 1.5 * s
-                layer.addSublayer(knob); knobs[control.id] = knob
-            }
-        }
-        CATransaction.commit()
-    }
-    private func updateFeedback(_ id: String) {
-        guard let frame = frames[id] else { return }
-        // The static artwork stays cached. Finger motion only moves a small
-        // compositor layer; do not rasterize the full Duo overlay each event.
-        CATransaction.begin(); CATransaction.setDisableActions(true)
-        highlights[id]?.opacity = contacts.values.contains(id) ? 1 : 0
-        let offset = offsets[id] ?? .zero
-        knobs[id]?.position = CGPoint(x: frame.midX + offset.width, y: frame.midY + offset.height)
-        CATransaction.commit()
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         !isHidden && alpha > 0.01 && frames.values.contains { $0.contains(point) }
@@ -128,7 +87,7 @@ final class TouchControllerView: UIView {
         if control.stick { moveContact(identity, to: point) }
         else if let axis = control.axis { sendAxis(axis, 1) }
         else { sendButton(control.mask, true) }
-        updateFeedback(control.id); return true
+        setNeedsDisplay(); return true
     }
     func moveContact(_ identity: AnyHashable, to point: CGPoint) {
         guard let id = contacts[identity], id == "leftStick" || id == "rightStick", let frame = frames[id] else { return }
@@ -137,7 +96,7 @@ final class TouchControllerView: UIView {
         let length = max(1, hypot(x, y)); x /= length; y /= length
         offsets[id] = CGSize(width: x * radius, height: -y * radius)
         let axis: Int32 = id == "rightStick" ? 2 : 0
-        sendAxis(axis, Float(x)); sendAxis(axis + 1, Float(y)); updateFeedback(id)
+        sendAxis(axis, Float(x)); sendAxis(axis + 1, Float(y)); setNeedsDisplay()
     }
     func endContact(_ identity: AnyHashable) {
         guard let id = contacts.removeValue(forKey: identity), let control = Self.controls.first(where: { $0.id == id }) else { return }
@@ -146,7 +105,7 @@ final class TouchControllerView: UIView {
             sendAxis(axis, 0); sendAxis(axis + 1, 0); offsets[id] = nil
         } else if let axis = control.axis { sendAxis(axis, 0) }
         else { sendButton(control.mask, false) }
-        updateFeedback(id)
+        setNeedsDisplay()
     }
     @objc func cancelContacts() { for identity in Array(contacts.keys) { endContact(identity) } }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { for touch in touches { beginContact(ObjectIdentifier(touch), at: touch.location(in: self)) } }
@@ -157,13 +116,17 @@ final class TouchControllerView: UIView {
     override func draw(_ rect: CGRect) {
         for control in Self.controls {
             guard let frame = frames[control.id] else { continue }
+            let held = contacts.values.contains(control.id)
             let s = frame.width / (control.stick ? 112 : control.rectangular ? 62 : 48)
             let shape = UIBezierPath(roundedRect: frame, cornerRadius: control.stick ? frame.width / 2 : (control.rectangular ? 11 : 24) * s)
-            UIColor.black.withAlphaComponent(0.14).setFill(); shape.fill()
+            (held ? UIColor.white.withAlphaComponent(0.36) : UIColor.black.withAlphaComponent(0.14)).setFill(); shape.fill()
             UIColor.white.withAlphaComponent(control.stick ? 0.65 : 0.85).setStroke(); shape.lineWidth = 1.5 * s; shape.stroke()
             if control.stick {
                 let inner = UIBezierPath(ovalIn: frame.insetBy(dx: 14 * s, dy: 14 * s))
                 UIColor.white.withAlphaComponent(0.15).setStroke(); inner.lineWidth = s; inner.stroke()
+                let offset = offsets[control.id] ?? .zero
+                let knob = UIBezierPath(ovalIn: CGRect(x: frame.midX - 22 * s + offset.width, y: frame.midY - 22 * s + offset.height, width: 44 * s, height: 44 * s))
+                UIColor.white.withAlphaComponent(0.18).setFill(); knob.fill(); UIColor.white.withAlphaComponent(0.8).setStroke(); knob.stroke()
             }
             let font = UIFont.systemFont(ofSize: (control.stick ? 10 : control.title.count == 1 ? 27 : control.title.count > 5 ? 10 : 14) * s, weight: .semibold)
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
@@ -179,9 +142,4 @@ public func observeMastTouchEvent(_ pointer: UnsafeMutableRawPointer) {
     for touch in event.allTouches ?? [] where touch.phase == .ended || touch.phase == .cancelled {
         for view in TouchControllerView.instances.allObjects { view.endContact(ObjectIdentifier(touch)) }
     }
-}
-
-@_cdecl("MastCancelTouchContacts")
-public func cancelMastTouchContacts() {
-    for view in TouchControllerView.instances.allObjects { view.cancelContacts() }
 }

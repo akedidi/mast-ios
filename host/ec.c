@@ -32,10 +32,11 @@ extern uint64_t mast_span_quick(uint64_t thread, uint64_t at, uint64_t size, uin
 extern int mast_arm_replace(uint64_t at, uint64_t size);
 extern uint32_t *mast_arm_unfit(uint32_t *w, uint32_t *p, uint32_t *end, uint32_t *instead);
 extern char mast_ec_enters[], mast_ec_filled[], mast_ec_entered[], mast_ec_helpers[], mast_ec_looks[], mast_ec_looked[], mast_ec_plain[],
-    mast_ec_again[], mast_ec_left[], mast_ec_end[];
+    mast_ec_again[], mast_ec_left[], mast_ec_end[], mast_ec_short_enters[], mast_ec_short_entered[];
 extern char mast_ec_thunk_begins[], mast_ec_thunk_returns[], mast_ec_thunk_ends[];
 extern char mast_ec_check[], mast_ec_return[], mast_ec_information[];
 extern uint64_t mast_counter_rate(void);
+extern __thread uint64_t bridge_current;       // host/bridge.c
 // What ECQ of ec-quick.h made: the functions, and a record of each.
 extern char mast_ec_slow[], mast_ec_slow_ends[], mast_ec_finish[];
 extern char quick_begins[] __asm("section$start$__TEXT$__mast_ecq"), quick_ends[] __asm("section$end$__TEXT$__mast_ecq");
@@ -99,6 +100,7 @@ void mast_ec_ready(uint64_t t) {
     stack_t s = { .ss_sp = (char *)p + 4096, .ss_size = ALTERNATE };
     sigaltstack(&s, NULL);
     F(F(t, 0x308), EC_TEB_THREAD) = t;
+    bridge_current = t;
     mast_ec_pages = F(t, CPU_PAGES);
     F(t, E_READY) = 1;
 }
@@ -343,6 +345,7 @@ extern uint32_t mast_tape;
 extern uint64_t mast_native_free(uint64_t thread, uint32_t number);
 // The number of the function that native code has at an address, and where its stub's system call returns to. 0 if that isn't known yet.
 extern uint64_t mast_native_at(uint64_t function, uint32_t *number);
+extern uint32_t mast_native_short(uint32_t number);
 extern uint64_t mast_heap(uint64_t thread, uint32_t what);
 extern uint64_t mast_ec_real(uint64_t thread, uint64_t function);
 extern void mast_yield(void);
@@ -374,8 +377,23 @@ static int runs_again(uint64_t t) {
 // as `Lfree` in dispatch.s does for translated code, and with the same answers to who stops the thread or looks at its registers meanwhile:
 // they are those that x86-64 code has at the stub's system call. It gives EC_CROSSED once the program's code can go on,
 // 0 if mast_ec_next is to see to it, or a stop.
+typedef struct { uint64_t function, back; uint32_t number, how; uint64_t none; } Short;
+Short mast_ec_shorts[1 << EC_SHORT_BITS];
+static pthread_mutex_t shorts_lock = PTHREAD_MUTEX_INITIALIZER;
+// From now on this function takes the short way. A place that has one keeps it, so what goes with an address never changes.
+static void shorten(uint64_t t, uint64_t function, uint64_t back, uint32_t number) {
+    Short *s = &mast_ec_shorts[(function >> 2 ^ function >> 14) & ((1 << EC_SHORT_BITS) - 1)];
+    if (__atomic_load_n(&s->function, __ATOMIC_RELAXED)) return;
+    uint32_t how = mast_native_short(number);
+    // A stub is in the program's memory, which may write something else there.
+    if (!how || mast_span_quick(t, function, 4, 1)) return;
+    pthread_mutex_lock(&shorts_lock);
+    if (!s->function) { s->back = back; s->number = number; s->how = how; __atomic_store_n(&s->function, function, __ATOMIC_RELEASE); }
+    pthread_mutex_unlock(&shorts_lock);
+}
 uint64_t mast_ec_crosses(uint64_t t) {
     mast_ec_took(t);
+    uint64_t function = F(t, RIP);
     uint64_t rsp = F(t, RSP) - 8, to = F(t, E_RETURN);
     uint32_t number;
     uint64_t rip = stub_at(t, F(t, RIP), &number);
@@ -401,7 +419,10 @@ uint64_t mast_ec_crosses(uint64_t t) {
     F(t, THREAD_EXPORT) = number;
     // Of a bridge's function nobody knows how long it takes. The others take a moment, and who wants the registers waits for the result.
     __atomic_store_n((uint64_t *)(t + THREAD_IN_GUEST), row ? 2 : 0, __ATOMIC_RELEASE);
-    if (!row) { if (mast_native_free(t, number & ~NATIVE_BIT)) return STOP_SYSCALL; }
+    if (!row) {
+        if (mast_native_free(t, number & ~NATIVE_BIT)) return STOP_SYSCALL;
+        shorten(t, function, rip, number);
+    }
     else {
         uint32_t what = (uint32_t)row->what;
         if (what < 3) {
@@ -511,6 +532,10 @@ int mast_ec_signal(int number, siginfo_t *info, void *context) {
         else if (number == SIGILL && pc == (uint64_t)mast_ec_filled) fill(t, u);
         else return 0;
         return 1;
+    }
+    if (pc >= (uint64_t)mast_ec_short_enters && pc < (uint64_t)mast_ec_short_entered) {
+        if (number == SIGEMT) u->uc_mcontext->__ss.__pc = (uint64_t)mast_ec_short_entered;
+        return number == SIGEMT;
     }
     // A fault that came together with SIGEMT, which sent the thread out first: the instruction runs again.
     if (pc == (uint64_t)mast_ec_left) return 1;
