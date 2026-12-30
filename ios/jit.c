@@ -123,6 +123,44 @@ uint64_t mast_ios_folded(uint64_t word) {
 // The processor's fault at one of those across 16 bytes, in the code of any program.
 static void put(uint64_t at, uint32_t word) { __atomic_store_n((uint32_t *)(at + other), word, __ATOMIC_RELAXED); }
 static struct sigaction before;
+// Only on an unhandled native fault, after the ordered-access repair was ruled
+// out. write(2) is signal-safe; these words identify our generated instruction
+// and the permission tables without attempting to repair a guest protection fault.
+static void fault_value(const char *name, uint64_t value) {
+    char line[100];
+    unsigned n = 0;
+    const char *prefix = "Mast native fault ";
+    while (*prefix) line[n++] = *prefix++;
+    while (*name) line[n++] = *name++;
+    line[n++] = '='; line[n++] = '0'; line[n++] = 'x';
+    for (int i = 60; i >= 0; i -= 4) line[n++] = "0123456789abcdef"[value >> i & 15];
+    line[n++] = '\n';
+    (void)write(STDERR_FILENO, line, n);
+}
+static void fault_details(siginfo_t *about, ucontext_t *context) {
+    const arm_thread_state64_t *s = &context->uc_mcontext->__ss;
+    fault_value("address", (uint64_t)about->si_addr);
+    fault_value("pc", s->__pc);
+    fault_value("lr", s->__lr);
+    fault_value("esr", context->uc_mcontext->__es.__esr);
+    if (!code || s->__pc - code >= SIZE || (s->__pc & 3)) return;
+    static const char *names[] = {"x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28"};
+    for (unsigned i = 0; i < 29; i++) fault_value(names[i], s->__x[i]);
+    fault_value("fp", s->__fp);
+    for (uint64_t at = s->__pc >= code + 48 ? s->__pc - 48 : code; at <= s->__pc + 32 && at < code + SIZE; at += 4) {
+        fault_value("instruction-at", at);
+        fault_value("instruction", *(const uint32_t *)at);
+    }
+    // These registers belong to Mast's own CPU state and plain-page table.
+    fault_value("guest-rip", *(const uint64_t *)(s->__x[28] + 0x80));
+    uint64_t at = (uint64_t)about->si_addr;
+    if (at < 0x8000000000ull) {
+        fault_value("plain", *(const uint8_t *)(s->__fp + (at >> 12)));
+        uint64_t pages = *(const uint64_t *)(s->__x[28] + 0xc0);
+        uint64_t part = *(const uint64_t *)(pages + ((at >> 32) << 3));
+        if (part) fault_value("allowed", *(const uint8_t *)(part + ((at >> 12) & 0xfffff)));
+    }
+}
 static void crossing(int number, siginfo_t *about, void *context) {
     uint64_t pc = ((ucontext_t *)context)->uc_mcontext->__ss.__pc;
     if (code && pc - code < SIZE && !(pc & 3)) {
@@ -150,11 +188,14 @@ static void crossing(int number, siginfo_t *about, void *context) {
         }
     }
     // Not ours: it happens again, without this.
+    fault_details(about, context);
     sigaction(number, &before, 0);
 }
 
 // StikDebug's breakpoint: x16 is what is wanted. Nobody there: `skipped` goes on after it, with x0 as 0.
-__attribute__((naked, noinline)) static uint64_t ask(uint64_t at, uint64_t size, uint64_t what) {
+// x3 additionally reports a tagged native VM page size. Older debugger helpers
+// ignore it; the allocation/write/remap protocol itself is unchanged.
+__attribute__((naked, noinline)) static uint64_t ask(uint64_t at, uint64_t size, uint64_t what, uint64_t page_size) {
     __asm__("mov x16, x2\n brk #0xf00d\n ret");
 }
 static void skipped(int number, siginfo_t *about, void *context) {
@@ -174,8 +215,8 @@ static int get(void) {
     if (!mast_ios_debugged()) return 1;
     struct sigaction ours = {.sa_sigaction = skipped, .sa_flags = SA_SIGINFO}, old;
     sigaction(SIGTRAP, &ours, &old);
-    uint64_t place = ask(0, SIZE, 1);
-    if (place) ask(0, 0, 0);
+    uint64_t place = ask(0, SIZE, 1, 0x4d53545000000000ull | (unsigned)getpagesize());
+    if (place) ask(0, 0, 0, 0);
     sigaction(SIGTRAP, &old, 0);
     if (!place) return 2;
     vm_address_t second = 0;
@@ -198,6 +239,7 @@ int mast_ios_get_jit(void) {
     if (answer < 0 || answer == 1 || answer == 2) answer = get();
     return answer;
 }
+int mast_ios_jit_ready(void) { return answer == 0; }
 
 // In the place of cpu/host.s's, see there.
 void *x86_host_jit_memory(uint64_t size) {

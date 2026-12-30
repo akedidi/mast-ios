@@ -9,7 +9,11 @@
 #include <fcntl.h>
 #include <ImageIO/ImageIO.h>
 #include <mach/mach.h>
+#ifdef MAST_IOS
+#include <mach/vm_map.h>
+#else
 #include <mach/mach_vm.h>
+#endif
 #include <set>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -37,9 +41,18 @@ FilePtr FileData::of(const void *start, size_t size) {
     // Less than this is quicker to copy.
     if (size >= 0x20000) {
         auto [from, end] = pages(start, size);
+#ifdef MAST_IOS
+        vm_address_t to = 0;
+#else
         mach_vm_address_t to = 0;
+#endif
         vm_prot_t now, most;
-        if (mach_vm_remap(mach_task_self(), &to, end - from, 0, VM_FLAGS_ANYWHERE, mach_task_self(), from, TRUE, &now, &most, VM_INHERIT_NONE) == KERN_SUCCESS) {
+#ifdef MAST_IOS
+        kern_return_t remapped = vm_remap(mach_task_self(), &to, end - from, 0, VM_FLAGS_ANYWHERE, mach_task_self(), from, TRUE, &now, &most, VM_INHERIT_NONE);
+#else
+        kern_return_t remapped = mach_vm_remap(mach_task_self(), &to, end - from, 0, VM_FLAGS_ANYWHERE, mach_task_self(), from, TRUE, &now, &most, VM_INHERIT_NONE);
+#endif
+        if (remapped == KERN_SUCCESS) {
             void *base = reinterpret_cast<void *>(to);
             if (now & VM_PROT_READ && !mprotect(base, end - from, PROT_READ) && host->expose(base, end - from, MBI_READ) == MBI_OK) {
                 d->at = reinterpret_cast<const uint8_t *>(to + (uintptr_t(start) - from));

@@ -12,6 +12,8 @@ here = Path(__file__).resolve().parent
 root = here.parent.parent
 env = lambda name: Path(os.environ[name])
 llvm_source, llvm_built, sdk, cxx = env('LLVM_SOURCE'), env('LLVM_BUILT'), env('SYSROOT'), env('LIBCXX')
+apple_sdk = os.environ.get('IOS_SDK')
+if apple_sdk: sdk = Path(apple_sdk)
 out.mkdir(parents=True, exist_ok=True)
 
 src = mullion / 'src'
@@ -43,6 +45,12 @@ base = f'-target arm64-apple-ios17.4 -mcpu=apple-a12 -isysroot {sdk} -O2 -fvisib
 defines = '-DNDEBUG -DMULLION_MAST=1 -DMULLION_NATIVE=1 -DMULLION_PAGE_SIZE=4096 -DMULLION_IOS=1'
 quiet = '-Wno-nullability-completeness -Wno-extern-c-compat -Wno-microsoft-exception-spec -Wno-unused-command-line-argument -Wno-unknown-pragmas -Wno-visibility -Wno-incompatible-pointer-types'
 library = f'-nostdinc++ -include {cxx}/libcxx/include/__config_site -isystem {cxx}/libcxx/include'
+if apple_sdk:
+    # Keep the C++ implementation in this image: its condition-variable waits
+    # must pass through ios/ends.c when a guest ends. The system dylib's waits
+    # cannot be intercepted here and can leave the graphics engine occupied.
+    library = f'-nostdinc++ -isystem {env("LIBCXX_BUILT")}/include/c++/v1'
+    cxxlib = []
 version = subprocess.run(['git', '-C', mullion, 'describe', '--always'], capture_output=True, text=True).stdout.strip() or 'unknown'
 inc = ' '.join(f'-I{i}' for i in includes)
 tools = os.environ.get('LLVM', '/usr/lib/llvm-18/bin')

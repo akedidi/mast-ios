@@ -22,6 +22,12 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef MAST_IOS_END_TRACE
+#include <stdio.h>
+#define END_NOTE(...) fprintf(stderr, "Mast engine cleanup: " __VA_ARGS__)
+#else
+#define END_NOTE(...) ((void)0)
+#endif
 
 #define REAL(name) ({ static __typeof__(&name) real; if (!real) real = (__typeof__(&name))dlsym(RTLD_DEFAULT, #name); real; })
 
@@ -356,21 +362,22 @@ __attribute__((visibility("default"))) int mast_engine_end(int ms) {
         if (!alive) for (int i = 0; i < 256; i++) if (all[i].state == DONE) { REAL(pthread_join)(all[i].thread, 0); all[i].state = FREE; }
         pthread_mutex_unlock(&lock);
         if (!alive) break;
-        if (left <= 0) return 0;
+        if (left <= 0) { END_NOTE("%d threads did not stop\n", alive); return 0; }
         struct timespec bit = {0, 5000000};
         REAL(nanosleep)(&bit, 0);
     }
-    if (uncounted || !mast_engine_over()) return 0;
+    if (uncounted) { END_NOTE("untracked threads remain\n"); return 0; }
+    if (!mast_engine_over()) { END_NOTE("the engine retained its resources\n"); return 0; }
     end_sources();
     for (int left = ms / 5; blocks; left--) {
-        if (left <= 0) return 0;
+        if (left <= 0) { END_NOTE("%d queued blocks remain\n", (int)blocks); return 0; }
         struct timespec bit = {0, 5000000};
         REAL(nanosleep)(&bit, 0);
     }
     // The next program's makes its own.
     pthread_once(&once, make);
     pthread_key_delete(key);
-    if (!mine.count) return 0;
+    if (!mine.count) { END_NOTE("initial state was not captured\n"); return 0; }
     mine.spent = 1;
     return 1;
 }

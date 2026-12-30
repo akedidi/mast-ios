@@ -1,6 +1,7 @@
 // Copyright 2026 MetalSharp
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+void mast_ios_quiesce_engines(int copy);
 
 // The graphics engines and Mast's other bridges on iOS: see ios/bridges.c, ios/faces.c and ios/ends.c.
 

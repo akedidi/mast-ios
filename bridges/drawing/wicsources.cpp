@@ -713,7 +713,15 @@ class ColorTransform final : public Derived<IWICColorTransform> {
             unpack(*from, b.data() + static_cast<size_t>(y) * s, w, in.data(), &colors);
             if (from->linear()) for (size_t i = 0; i < 4 * static_cast<size_t>(w); i++) if (i % 4 != 3) in[i] = to_srgb(in[i]);
             if (!info) out = in;                        // one space into itself
-            else if (!CGColorConversionInfoConvertData(info, w, 1, out.data(), f, in.data(), f, nullptr)) return WINCODEC_ERR_INTERNALERROR;
+            else {
+#ifdef MAST_IOS
+                if (__builtin_available(iOS 18.0, *)) {
+                    if (!CGColorConversionInfoConvertData(info, w, 1, out.data(), f, in.data(), f, nullptr)) return WINCODEC_ERR_INTERNALERROR;
+                } else return WINCODEC_ERR_UNSUPPORTEDOPERATION;
+#else
+                if (!CGColorConversionInfoConvertData(info, w, 1, out.data(), f, in.data(), f, nullptr)) return WINCODEC_ERR_INTERNALERROR;
+#endif
+            }
             for (size_t x = 0; x < w; x++) out[4 * x + 3] = in[4 * x + 3];
             if (format->linear()) for (size_t i = 0; i < 4 * static_cast<size_t>(w); i++) if (i % 4 != 3) out[i] = to_linear(out[i]);
             pack(*format, out.data(), w, to + static_cast<size_t>(y) * stride);

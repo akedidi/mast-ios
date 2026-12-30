@@ -14,6 +14,7 @@ typedef struct MastLayerKind {
     void (*keep)(void *layer);
     void (*let_go)(void *layer);
     uint64_t (*gpu)(void);                          // Metal's number for the GPU
+    void (*display)(mbi_display *display);           // optional native HDR characteristics; thread safe
 } MastLayerKind;
 void mast_ios_layer_kind(const MastLayerKind *kind);
 

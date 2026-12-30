@@ -14,3 +14,6 @@ int mast_ios_run(const char *container, const char *resources, const char *progr
 int mast_ios_others(void);
 // Whether the program is translated, if iOS lets it, which it is at first: see ios/jit.h. Those that it starts are as it is.
 void mast_ios_translate(int on);
+// End the app's Windows programs through their normal iOS runtime cleanup,
+// keeping the app process and its JIT allocation available for the library.
+void mast_ios_stop_all(void);

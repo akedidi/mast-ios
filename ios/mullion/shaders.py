@@ -28,6 +28,15 @@ if mode == 'source':
     write(shader.stem, flat(shader.resolve()).encode('ascii', 'replace'))
     sys.exit()
 
+if os.environ.get('IOS_SDK'):
+    # With Xcode, use Apple's compiler for the same helper bitcode as the Mac's
+    # build, targeting iOS. The portable LLVM conversion below is for no SDK.
+    with tempfile.TemporaryDirectory() as temporary:
+        air = Path(temporary) / (shader.stem + '.air')
+        subprocess.run(['xcrun', '--sdk', 'iphoneos', 'metal', '-std=metal3.1', '--target=air64-apple-ios17.4', '-c', str(shader), '-o', str(air)], check=True)
+        write(shader.stem, air.read_bytes())
+    sys.exit()
+
 # a target with address spaces like AIR's, whose IR differs from AIR's only in its header and its calling convention
 layout = ('e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v24:32:32-v32:32:32-v48:64:64-v64:64:64'
           '-v96:128:128-v128:128:128-v192:256:256-v256:256:256-v512:512:512-v1024:1024:1024-n8:16:32')

@@ -27,6 +27,7 @@ typedef struct {
     int copy;               // of Mast's, whose program has it, or one of these
     void *library;
     void (*begin)(void), (*leave)(void (*)(void));
+    void (*quiesce)(void);
     int (*end)(int);
 } Engine;
 enum { NOBODYS = -1, SPENT = -2 };
@@ -53,6 +54,7 @@ void *mast_ios_engine(int copy, const char *name) {
                 strcpy(e->name, name);
                 e->begin = (void (*)(void))dlsym(e->library, "mast_engine_begin");
                 e->leave = (void (*)(void (*)(void)))dlsym(e->library, "mast_engine_leave");
+                e->quiesce = (void (*)(void))dlsym(e->library, "mast_engine_quiesce");
                 e->end = (int (*)(int))dlsym(e->library, "mast_engine_end");
                 engine_count++;
             }
@@ -66,6 +68,14 @@ void *mast_ios_engine(int copy, const char *name) {
     pthread_mutex_unlock(&lock);
     return library;
 }
+void mast_ios_quiesce_engines(int copy) {
+    void (*callbacks[64])(void);
+    int count = 0;
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < engine_count; i++) if (engines[i].copy == copy && engines[i].quiesce) callbacks[count++] = engines[i].quiesce;
+    pthread_mutex_unlock(&lock);
+    for (int i = 0; i < count; i++) callbacks[i]();
+}
 void mast_ios_engines_leave(int copy, void (*end)(void)) {
     pthread_mutex_lock(&lock);
     for (int i = 0; i < engine_count; i++) if (engines[i].copy == copy && engines[i].leave) engines[i].leave(end);
@@ -73,7 +83,11 @@ void mast_ios_engines_leave(int copy, void (*end)(void)) {
 }
 void mast_ios_engines_back(int copy) {
     pthread_mutex_lock(&lock);
-    for (int i = 0; i < engine_count; i++) if (engines[i].copy == copy) engines[i].copy = engines[i].end && engines[i].end(2000) ? NOBODYS : SPENT;
+    for (int i = 0; i < engine_count; i++) if (engines[i].copy == copy) {
+        int reusable = engines[i].end && engines[i].end(2000);
+        fprintf(stderr, "Mast engine return: %s reusable=%d\n", engines[i].name, reusable);
+        engines[i].copy = reusable ? NOBODYS : SPENT;
+    }
     pthread_mutex_unlock(&lock);
 }
 

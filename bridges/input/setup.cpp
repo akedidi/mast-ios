@@ -821,6 +821,7 @@ std::map<uint64_t, Notice> notices;
 std::deque<Event> events;
 uint64_t next_notice = 0xC0F0000, calling = 0;
 pthread_t notice_thread;
+bool notice_stopping = false;
 std::string instance_of(const std::string &path) { auto id = upper(path.substr(4, path.rfind('#') - 4)); std::replace(id.begin(), id.end(), '#', '\\'); return id; }
 void call_back(uint64_t number, const Notice &n, DWORD action, const std::u16string &text) {
     const size_t head = n.type == INTERFACES_OF ? offsetof(EventData, interface.link) : offsetof(EventData, id);
@@ -864,13 +865,17 @@ void *notice_loop(void *) {
     host->thread_attach();
     std::unique_lock g(notice_lock);
     for (;;) {
-        notice_change.wait(g, [] { return !events.empty(); });
+        notice_change.wait(g, [] { return notice_stopping || !events.empty(); });
+        if (notice_stopping) break;
         auto e = std::move(events.front());
         events.pop_front();
         g.unlock();
         tell(e);
         g.lock();
     }
+    g.unlock();
+    host->thread_detach();
+    return nullptr;
 }
 DWORD CM_Register_Notification(const void *filter, void *context, Told callback, mbi::out<HANDLE> out) {
     constexpr DWORD ALL_CLASSES = 1, ALL_INSTANCES = 2;
@@ -895,6 +900,7 @@ DWORD CM_Register_Notification(const void *filter, void *context, Told callback,
     // From here on the devices are watched. What is there already isn't told: a program lists it after this.
     hid::devices();
     std::lock_guard g(notice_lock);
+    if (notice_stopping) return CR_FAILURE;
     if (!notice_thread) {
         pthread_attr_t a;
         pthread_attr_init(&a);
@@ -963,8 +969,22 @@ const mbi_export cfgmgr32[] = { CONFIG, E(CM_Get_DevNode_PropertyW), E(CM_Get_De
 
 } // namespace
 
+void setup_leave() {
+#ifdef MAST_IOS
+    pthread_t thread;
+    {
+        std::lock_guard g(notice_lock);
+        notice_stopping = true;
+        events.clear();
+        thread = notice_thread;
+        notice_thread = nullptr;
+    }
+    notice_change.notify_all();
+    if (thread && !pthread_equal(thread, pthread_self())) pthread_join(thread, nullptr);
+#endif
+}
 void device_told(const std::string &path, bool came) {
-    { std::lock_guard g(notice_lock); if (notices.empty()) return; events.push_back({ path, came }); }
+    { std::lock_guard g(notice_lock); if (notice_stopping || notices.empty()) return; events.push_back({ path, came }); }
     notice_change.notify_all();
 }
 std::vector<mbi_module> setup_modules() { return { { "setupapi.dll", setupapi, std::size(setupapi), "10.0.19041.1" }, { "cfgmgr32.dll", cfgmgr32, std::size(cfgmgr32), "10.0.19041.1" } }; }
