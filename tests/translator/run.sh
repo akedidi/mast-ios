@@ -132,6 +132,13 @@ MAST_TRANSLATIONS_SAY=1 "$mast" run "$out/moved/late.exe" > "$out/cached.txt" 2>
 grep -q "blocks from the translation cache for late.dll" "$out/said.txt" || { echo "late.exe: late.dll's translation wasn't taken"; cat "$out/said.txt"; exit 1; }
 cmp -s "$out/cached.txt" "$out/interpreted.txt" || { echo "late.exe: the output differs"; exit 1; }
 echo "translation cache: $(grep -o '[0-9]* blocks from the translation cache for late.dll[a-z, ]*' "$out/said.txt"), loaded by LoadLibrary, the same output"
+# One that is loaded and freed over and over before its translation is there: one process is started for it, not one each time.
+x86_64-w64-mingw32-gcc -O2 -DSALT=8 -shared "$here/shift.c" -o "$out/moved/again.dll"
+x86_64-w64-mingw32-gcc -O2 -Wall "$here/again.c" -o "$out/moved/again.exe"
+MAST_TRANSLATIONS_SAY=1 "$mast" run "$out/moved/again.exe" > "$out/again.txt" 2> "$out/said.txt" || { echo "again.exe failed"; cat "$out/again.txt"; exit 1; }
+asks=$(grep -c "a process to translate for again.dll" "$out/said.txt" || true)
+[ "$asks" = 1 ] || { echo "again.exe: $asks processes to translate one DLL"; exit 1; }
+echo "translation cache: again.dll loaded 40 times, and one process to translate it"
 # The same file with other code, of the same size and from the same time: what was kept for the old one isn't for it.
 x86_64-w64-mingw32-gcc -O2 -DSALT=9 -shared "$here/shift.c" -o "$out/moved/other.dll"
 [ "$(stat -f %z "$out/moved/other.dll")" = "$(stat -f %z "$out/moved/late.dll")" ] || { echo "the changed late.dll has another size, so it shows less"; exit 1; }

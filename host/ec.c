@@ -8,9 +8,12 @@
 // changed.
 
 #include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <pthread/introspection.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -518,6 +521,199 @@ static uint64_t meaning(uint64_t t, ucontext_t *u, int number) {
     return STOP_ILLEGAL;
 }
 
+// Translated code, the interpreter and the runtime look at the table of pages before they use the program's memory. Another thread may change
+// what a page allows right after that. In a process with ARM64EC code the Mac refuses the access then, where in others it is just made. Neither is
+// wrong: it came first, and what the page allows counts for the next one. But a block looks once for several accesses, so the program can't be
+// told of this one with the registers that x86 has there. So it is made here, in another view of the memory, and nobody else can use the page
+// meanwhile. These are the instructions that cpu/src/emit.rt has for memory, and those that the Mac's memcpy and memset have.
+typedef struct { uint8_t b[16]; } __attribute__((aligned(1))) Any16;
+typedef struct { uint16_t v; } __attribute__((packed)) Any2;
+typedef struct { uint32_t v; } __attribute__((packed)) Any4;
+typedef struct { uint64_t v; } __attribute__((packed)) Any8;
+static uint64_t get(uint64_t at, unsigned size) {
+    switch (size) {
+    case 0: return *(volatile uint8_t *)at;
+    case 1: return ((volatile Any2 *)at)->v;
+    case 2: return ((volatile Any4 *)at)->v;
+    }
+    return ((volatile Any8 *)at)->v;
+}
+static void put(uint64_t at, unsigned size, uint64_t value) {
+    switch (size) {
+    case 0: *(volatile uint8_t *)at = (uint8_t)value; return;
+    case 1: ((volatile Any2 *)at)->v = (uint16_t)value; return;
+    case 2: ((volatile Any4 *)at)->v = (uint32_t)value; return;
+    }
+    ((volatile Any8 *)at)->v = value;
+}
+// casal: what was there. The other atomic instructions are made of it.
+static uint64_t swap_if(uint64_t at, unsigned size, uint64_t old, uint64_t new) {
+    switch (size) {
+    case 0: __asm__ volatile("casalb %w0, %w1, [%2]" : "+r"(old) : "r"(new), "r"(at) : "memory"); break;
+    case 1: __asm__ volatile("casalh %w0, %w1, [%2]" : "+r"(old) : "r"(new), "r"(at) : "memory"); break;
+    case 2: __asm__ volatile("casal %w0, %w1, [%2]" : "+r"(old) : "r"(new), "r"(at) : "memory"); break;
+    default: __asm__ volatile("casal %0, %1, [%2]" : "+r"(old) : "r"(new), "r"(at) : "memory");
+    }
+    return old;
+}
+enum { COMMITTED = 32 };       // COMMITTED_PAGE in runtime/src/vm.rt
+// What went back to the Mac last. An access that came before that is made too: what it writes is lost with the memory, and it reads zeros.
+// Any other to memory that isn't there never looked at the table, and is a fault as ever.
+enum { GONE = 1024 };
+static struct { _Atomic uint64_t at, end; } gone[GONE];
+static _Atomic uint32_t gone_next;
+uint64_t mast_ec_gone(uint64_t at, uint64_t size) {
+    unsigned i = atomic_fetch_add(&gone_next, 1) % GONE;
+    atomic_store(&gone[i].end, 0);
+    atomic_store(&gone[i].at, at);
+    atomic_store(&gone[i].end, at + size);
+    return 0;
+}
+static int went(uint64_t page) {
+    for (unsigned i = 0; i < GONE; i++) if (atomic_load(&gone[i].end) > page && atomic_load(&gone[i].at) <= page) return 1;
+    return 0;
+}
+static int raced(ucontext_t *u) {
+    uint32_t esr = u->uc_mcontext->__es.__esr;
+    uint64_t far = u->uc_mcontext->__es.__far, pc = u->uc_mcontext->__ss.__pc;
+    // Only a refused access to data, and not one of the Mac's code that a bridge called: that never looked at the table.
+    if (esr >> 26 != 0x24 || side_now == EC_OUTSIDE || far >> 47 || !mast_ec_pages) return 0;
+    uint32_t w = *(uint32_t *)pc, n = w >> 5 & 31, d = w & 31, m = w >> 16 & 31, e = w >> 10 & 31;
+    uint64_t *x = u->uc_mcontext->__ss.__x, base = n == 31 ? u->uc_mcontext->__ss.__sp : x[n], at = base, after = base;
+    __uint128_t *v = u->uc_mcontext->__ns.__v;
+    unsigned size = w >> 30, what = w >> 22 & 3, bytes;
+    enum { ONE, PAIR, ATOMIC, SWAP, SWAPS, ORDERED, ZERO, LANES } kind;
+    int real = w >> 26 & 1;
+    if ((w & 0x3A000000) == 0x38000000) {
+        kind = ONE;
+        if (real && what > 1) { if (size) return 0; size = 4; }
+        if (w >> 24 & 1) at += (uint64_t)(w >> 10 & 0xFFF) << size;
+        else if (!(w >> 21 & 1)) {
+            int64_t by = (int64_t)((uint64_t)(w >> 12 & 0x1FF) << 55) >> 55;
+            unsigned how = w >> 10 & 3;
+            if (how == 2) return 0;
+            if (how != 1) at += (uint64_t)by;
+            if (how) after = base + (uint64_t)by;
+        } else if ((w >> 10 & 3) == 2) {
+            uint64_t by = m == 31 ? 0 : x[m];
+            switch (w >> 13 & 7) { case 2: by = (uint32_t)by; break; case 3: case 7: break; case 6: by = (uint64_t)(int32_t)by; break; default: return 0; }
+            at += by << (w >> 12 & 1 ? size : 0);
+        } else {
+            // ldadd, ldclr, ldeor, ldset and swp; the others aren't made by anybody here.
+            unsigned op = w >> 12 & 15;
+            if (real || w >> 10 & 3 || (op > 3 && op != 8)) return 0;
+            kind = ATOMIC;
+        }
+        // A hint of what comes next is no access.
+        if (kind == ONE && !real && size == 3 && what > 1) return 0;
+        bytes = 1u << size;
+    } else if ((w & 0x3A000000) == 0x28000000) {
+        kind = PAIR;
+        if (real ? size == 3 : size & 1) return 0;
+        size = real ? size + 2 : size ? 3 : 2;
+        int64_t by = (int64_t)((uint64_t)(w >> 15 & 127) << 57) >> 57 << size;
+        unsigned how = w >> 23 & 3;
+        if (how != 1) at += (uint64_t)by;
+        if (how & 1) after = base + (uint64_t)by;
+        bytes = 2u << size;
+    } else if ((w & 0x3FA07C00) == 0x08A07C00) { kind = SWAP; bytes = 1u << size; }
+    else if ((w & 0xBFA07C00) == 0x08207C00) { kind = SWAPS; size = size & 1 ? 3 : 2; bytes = 2u << size; if (d & 1 || m & 1 || size != 3) return 0; }
+    else if ((w & 0x3FBFFC00) == 0x089FFC00) { kind = ORDERED; bytes = 1u << size; }
+    else if ((w & 0xFFFFFFE0) == 0xD50B7420) { kind = ZERO; at = (d == 31 ? 0 : x[d]) & ~63ull; bytes = 64; after = base; n = 32; }
+    else if ((w & 0xBFFFF000) == 0x0D40C000) { kind = LANES; size = w >> 10 & 3; bytes = 1u << size; }
+    else return 0;
+    // It has to be this access, and each of its pages has to be there still, or to have been until just now.
+    if (far < at || far >= at + bytes || at >> 47) return 0;
+    uint64_t from = at & ~0xFFFull, length = ((at + bytes - 1) & ~0xFFFull) - from + 4096;
+    int lost = 0;
+    for (uint64_t p = from; p < from + length; p += 4096) {
+        const uint8_t *part = ((const uint8_t *const *)mast_ec_pages)[p >> 32];
+        uint8_t is = part ? part[p >> 12 & 0xFFFFF] : 0;
+        if (is & PAGE_CLOCKS || (!(is & COMMITTED) && !went(p))) return 0;
+        lost |= !(is & COMMITTED);
+    }
+    mach_vm_address_t view = 0;
+    vm_prot_t now, most;
+    if (!lost) { if (mach_vm_remap(mach_task_self(), &view, length, 0, VM_FLAGS_ANYWHERE, mach_task_self(), from, FALSE, &now, &most, VM_INHERIT_NONE)) return 0; }
+    else {
+        // Zeros where a page is gone, and the others over them.
+        if (mach_vm_allocate(mach_task_self(), &view, length, VM_FLAGS_ANYWHERE)) return 0;
+        for (uint64_t p = from; p < from + length; p += 4096) {
+            const uint8_t *part = ((const uint8_t *const *)mast_ec_pages)[p >> 32];
+            mach_vm_address_t to = view + (p - from);
+            if (part && part[p >> 12 & 0xFFFFF] & COMMITTED) mach_vm_remap(mach_task_self(), &to, 4096, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(), p, FALSE, &now, &most, VM_INHERIT_NONE);
+        }
+    }
+    // Where a page can't be read either, an atomic instruction is refused as one that reads.
+    int writes = esr >> 6 & 1 || kind == ATOMIC || kind == SWAP || kind == SWAPS, done = !mach_vm_protect(mach_task_self(), view, length, FALSE, VM_PROT_READ | (writes ? VM_PROT_WRITE : 0));
+    if (done) {
+        at = view + (at - from);
+        uint64_t given = d == 31 ? 0 : x[d], got = 0;
+        switch (kind) {
+        case ONE:
+            if (real) {
+                if (!(what & 1)) { if (size == 4) *(volatile Any16 *)at = *(Any16 *)&v[d]; else put(at, size, (uint64_t)v[d]); }
+                else if (size == 4) { __uint128_t all; memcpy(&all, (void *)at, 16); v[d] = all; }
+                else v[d] = get(at, size);
+            } else if (!what) put(at, size, given);
+            else {
+                got = get(at, size);
+                if (what > 1 && size < 3) { unsigned by = 64 - (8u << size); got = (uint64_t)((int64_t)(got << by) >> by); if (what == 3) got = (uint32_t)got; }
+                if (d != 31) x[d] = got;
+            }
+            break;
+        case PAIR:
+            for (unsigned i = 0; i < 2; i++) {
+                uint32_t r = i ? e : d;
+                uint64_t place = at + (i << size);
+                if (w >> 22 & 1) {
+                    if (real) { __uint128_t all = 0; memcpy(&all, (void *)place, 1u << size); v[r] = all; }
+                    // ldpsw has 1 in its upper two bits, which was refused above.
+                    else if (r != 31) x[r] = get(place, size);
+                } else if (real) memcpy((void *)place, &v[r], 1u << size);
+                else put(place, size, r == 31 ? 0 : x[r]);
+            }
+            break;
+        case ATOMIC: {
+            uint64_t by = m == 31 ? 0 : x[m], mask = size == 3 ? ~0ull : (1ull << (8u << size)) - 1, seen = get(at, size);
+            for (;;) {
+                uint64_t new;
+                switch (w >> 12 & 15) { case 0: new = seen + by; break; case 1: new = seen & ~by; break; case 2: new = seen ^ by; break; case 3: new = seen | by; break; default: new = by; }
+                got = swap_if(at, size, seen, new & mask) & mask;
+                if (got == seen) break;
+                seen = got;
+            }
+            if (d != 31) x[d] = got;
+            break;
+        }
+        case SWAP: got = swap_if(at, size, m == 31 ? 0 : x[m], given); if (m != 31) x[m] = got; break;
+        case SWAPS: {
+            register uint64_t a __asm("x0") = x[m], b __asm("x1") = x[m + 1], c __asm("x2") = x[d], f __asm("x3") = d + 1 == 31 ? 0 : x[d + 1];
+            __asm__ volatile("caspal x0, x1, x2, x3, [%4]" : "+r"(a), "+r"(b) : "r"(c), "r"(f), "r"(at) : "memory");
+            x[m] = a;
+            if (m + 1 != 31) x[m + 1] = b;
+            break;
+        }
+        case ORDERED:
+            if (w >> 22 & 1) { got = get(at, size); __asm__ volatile("dmb ish" ::: "memory"); if (d != 31) x[d] = got; }
+            else { __asm__ volatile("dmb ish" ::: "memory"); put(at, size, given); __asm__ volatile("dmb ish" ::: "memory"); }
+            break;
+        case ZERO: memset((void *)at, 0, 64); break;
+        case LANES: {
+            uint64_t one = get(at, size);
+            for (unsigned i = 8u << size; i < 64; i *= 2) one |= one << i;
+            v[d] = w >> 30 & 1 ? (__uint128_t)one << 64 | one : one;
+            break;
+        }
+        }
+        // Where it moves its address on. No instruction here loads the register that it does that to.
+        if (after != base) { if (n == 31) u->uc_mcontext->__ss.__sp = after; else x[n] = after; }
+        u->uc_mcontext->__ss.__pc = pc + 4;
+    }
+    mach_vm_deallocate(mach_task_self(), view, length);
+    return done;
+}
+
 int mast_ec_signal(int number, siginfo_t *info, void *context) {
     if (!key) return 0;
     ucontext_t *u = context;
@@ -525,7 +721,7 @@ int mast_ec_signal(int number, siginfo_t *info, void *context) {
     if (!t || !F(t, E_RUNS)) {
         // Native code called an ARM64EC function, which has no TEB there: the thunk's call is for mast_ec_from_native.
         if (number != SIGEMT && in_quick(pc) && u->uc_mcontext->__ss.__x[9]) { to_thunk(u); return 1; }
-        return number == SIGEMT;
+        return number == SIGEMT || ((number == SIGSEGV || number == SIGBUS) && raced(u));
     }
     if (pc >= (uint64_t)mast_ec_enters && pc < (uint64_t)mast_ec_entered) {
         if (number == SIGEMT) u->uc_mcontext->__ss.__pc = (uint64_t)mast_ec_again;

@@ -89,6 +89,9 @@ fn metadata<S: Sys>(s: &S, i: Image) -> Result<Option<u64>, u64> {
     Ok(Some(m))
 }
 
+/// Whether an image has such code, or says so and is damaged.
+pub fn is_mixed<S: Sys>(s: &S, i: Image) -> bool { match metadata(s, i) { Ok(None) => false, _ => true } }
+
 /// An image is where it will be, and all of it can still be written: its ARM64EC code gets known, and it gets the helpers' addresses.
 /// `h` is of a file for x86-64.
 pub fn prepare<S: Sys>(s: &S, base: u64, h: &Headers) -> Result<(), u64> {

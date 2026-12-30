@@ -39,8 +39,9 @@ struct GamePage: View {
         Page(title: nil, back: (L("games.back"), { model.open(.games) })) {
             hero(choice)
             Honest()
+            if let shared = game.own?.shared { FolderPrograms(game: game, shared: shared) }
             Part(title: L("graphics.engine"), text: L("graphics.this.text")) { engines(choice) }
-            VStack(spacing: 10) { ForEach(Group.allCases.filter { !Group.experts.contains($0) }, id: \.self) { box($0, choice) } }
+            VStack(spacing: 10) { ForEach(Group.allCases.filter { !Group.experts.contains($0) && ($0 != .start || game.own?.shared == nil) }, id: \.self) { box($0, choice) } }
             Part(title: L("group.experts")) {
                 if let container {
                     Table {
@@ -53,7 +54,7 @@ struct GamePage: View {
             }
         }
         .task { await model.countCaches(of: game) }
-        .task(id: choice) { container = await model.container(of: game) }
+        .task(id: Asked(choice: choice, own: game.own)) { container = await model.container(of: game) }
         .task {
             let folder = game.folder
             files = try? await Command.aside { GameFiles(in: folder) }
@@ -62,6 +63,9 @@ struct GamePage: View {
             #endif
         }
     }
+
+    /// What decides which container the game has.
+    private struct Asked: Equatable { let choice: GameChoice; let own: OwnGame? }
 
     private func hero(_ choice: GameChoice) -> some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -85,6 +89,7 @@ struct GamePage: View {
                     Button(L("library.add")) { model.addToSteam(library) }.buttonStyle(SkeletonButton())
                 }
             }
+            FolderGone(game: game)
             if let next = model.settings.nextEngine { Note(title: L("once.waits", model.name(next)), text: L("once.waits.text")) }
             if model.settings.nextWatch != nil { Note(title: L("watch.waits"), text: L("watch.waits.text")) }
             if let rule = model.rule(game) {

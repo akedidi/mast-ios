@@ -303,7 +303,7 @@ memory of their own, and only putting a block into the cache takes the lock.
   whether much new code was made. If not, the oldest generation goes, and its memory is the Mac's again, as is that of the decoded instructions. What is wanted
   after all comes back from the translations on disk; if much does, the looks come half as often. A process that draws in a window of its own with the graphics
   processor, as a game does, keeps all.
-- **The table of addresses grows.** It has 65,536 places of 16 bytes at first, and twice as many each time that half are taken, up to 4 million; and half as many once
+- **The table of addresses grows.** It has 65,536 places of 16 bytes at first, and twice as many each time that a quarter are taken, up to 4 million; and half as many once
   old code went. Threads have its size in their record, which translated code looks at.
 - **`MAST_ALWAYS_CALM`** drops all code at each wait, for tests.
 
@@ -1367,6 +1367,10 @@ they needed, and what else gains from it:
   run and read, as Windows' does for debuggers. `FindResourceExW` and `LoadResource` go through ntdll's `LdrFindResource_U` and
   `LdrAccessResource` once a program has put its own code there: packed programs keep their resources so.
   `tests/narrow/patched.c`.
+- **Programs with DLLs inside themselves.** Once a program has put its own code before `NtQueryAttributesFile`, `NtOpenFile`,
+  `NtCreateSection` or `NtMapViewOfSection`, the loader finds and maps DLLs through these, `NtClose` and `NtUnmapViewOfSection`, and takes what
+  they map as the module. Mast's own DLLs don't go that way. An export may lead to the program's code outside its DLL. `patched.rt`,
+  `tests/dlls/inside.c`.
 - **`ReservedForOle` in the thread's block.** Chromium reads a thread's COM apartment there without a call, and stops itself
   if a thread of its pool isn't in the multithreaded one.
 - `RtlGetDeviceFamilyInfoEnum`, `LoadString` in kernelbase, `dbgcore.dll`, `SHGetPropertyStoreFromParsingName`, the 32-bit
@@ -1817,6 +1821,7 @@ no entitlement for it.
 | `mast_lacks`, `mast_lacks_free`, `mast_lacks_answer`, `mast_lack_install`, `mast_lack_fetch`, `mast_addon_name` | [What a game lacks](launching.md#a-game-that-brings-its-own-installers), and has an installer for or [can get one](launching.md#a-game-that-brings-none) |
 | `mast_app_add`, `mast_apps_update` | [Mac apps](launching.md) for programs and games |
 | `mast_container_for`, `_open`, `_list`, `_id`, `_name`, `_path`, `_grant`, `_delete`, `_free`, `_list_free` | Containers |
+| `mast_folder_container` | The container of a program in [a game folder that was added](containers.md#a-game-with-several-programs) |
 | `mast_capabilities`, `mast_version`, `mast_strerror` | What this Mac and this Mast can do |
 
 `mast_options` has the folder, environment, container, input and output, a view to draw in, and a function that hears of events: ended,
@@ -1947,6 +1952,7 @@ from the user's files. With it macOS does too, so that a program that breaks out
 | --- | --- |
 | Its container, its own folder, the folder it was started in | Read and write |
 | Folders that the user granted it before | Read and write, or read alone as they were granted |
+| Mast itself, and the apps that programs run in, which may be [a copy](../host/home.c) in the user's Library | Read and start, never change |
 | Other files in `/Users`, on other disks, and temporary ones of others | Refused |
 | Writing anywhere else on the Mac | Refused |
 | Starting programs of the Mac's, opening apps and links, signals to other processes, Apple events | Refused |

@@ -18,7 +18,9 @@ public struct Game: Sendable, Identifiable, Equatable {
     public var program: String?
     /// A launcher in Mast installed it, so that launcher knows it.
     public var byLauncher = false
-    public var id: String { folder.path }
+    /// The person's own entry for it: two of them may lie in one folder, as in Downloads.
+    public var own: OwnGame?
+    public var id: String { own?.id ?? folder.path }
     public var isSteams: Bool { store == .steam }
 }
 
@@ -31,7 +33,7 @@ extension Game {
     /// One that the person added or took over.
     public init(_ own: OwnGame) {
         let folder = URL(filePath: own.folder)
-        self.init(app: own.id, name: own.name, folder: folder, size: 0, state: Files.isFolder(folder) ? .installed : .missing, store: own.store, number: own.number, program: own.program)
+        self.init(app: own.id, name: own.name, folder: folder, size: 0, state: Files.isFolder(folder) ? .installed : .missing, store: own.store, number: own.number, program: own.program, own: own)
     }
 }
 

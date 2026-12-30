@@ -68,4 +68,6 @@ public struct Places: Sendable, Equatable {
         if let given = ProcessInfo.processInfo.environment["MAST_CONTAINERS"], !given.isEmpty { return URL(filePath: given) }
         return support.appending(path: "Containers")
     }
+    /// The game folders with several programs, where the core looks for them.
+    public var folders: URL { containers.deletingLastPathComponent().appending(path: "folders.conf") }
 }

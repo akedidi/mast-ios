@@ -30,6 +30,7 @@
 extern mast_status mast_lacking(const char *path, const char *place, const char *more, char **to);
 // From host/confine.c: how much of a program's path is its game's folder, and the folder over one, which is 0 where many programs lie.
 extern size_t mast_game_folder(const char *program);
+extern uint64_t mast_folder_find(const char *program, uint64_t *to, uint64_t size); // host/folders.c
 extern size_t mast_folder_above(const char *path, size_t size);
 
 // The packages.
@@ -205,7 +206,7 @@ static NSArray<NSString *> *folders_beside(NSString *program) {
     NSFileManager *files = [NSFileManager defaultManager];
     NSMutableArray *found = [NSMutableArray array];
     const char *path = [program fileSystemRepresentation];
-    size_t size = mast_game_folder(path);
+    size_t added = path ? mast_folder_find(path, NULL, 0) : 0, size = added ? added + 1 : mast_game_folder(path);
     for (int up = 0; up < 3 && size; up++, size = mast_folder_above(path, size)) {
         NSString *base = [files stringWithFileSystemRepresentation:path length:size];
         for (NSString *name in [files contentsOfDirectoryAtPath:base error:nil]) {

@@ -12,13 +12,18 @@ GAMES = [("9000101", "Frostline"), ("9000102", "Kitebound"), ("1245620", "ELDEN 
 LAUNCHERS = {"steam": "Program Files (x86)/Steam/steam.exe", "epic": "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe"}
 # A page's name, the section it is in, and what is done there: a game to open, or another state of Main.swift's.
 PAGES = {"welcome": ("games", ""), "games": ("games", ""), "grid": ("games", ""), "epic": ("games", ""), "ubisoft": ("games", ""), "ubisoft-fetched": ("games", "fetched"), "other": ("games", ""),
+         "other-folder": ("games", "folder"), "other-options": ("games", "folder options"), "other-wide": ("games", "folder wide"), "other-programs": ("games", "own-kite"), "other-gone": ("games", "own-gone"),
          "games-looking": ("games", "looking"), "games-starting": ("games", "starting"), "games-signin": ("games", "waiting"), "games-trouble": ("games", "trouble"),
          "game": ("games", "1245620"), **{"game-" + g: ("games", "1245620") for g in ("graphics", "mullion", "screen", "system", "start", "this", "dlls", "variables", "caches")},
+         "big": ("games", "big right,right"), "big-options": ("games", "big right,options,down"), "big-menu": ("games", "big menu,down"), "big-epic": ("games", "big next,next"),
+         "big-starting": ("games", "big down,starting"), "big-trouble": ("games", "big trouble"), "big-none": ("games", "big"),
          "graphics": ("graphics", ""), "graphics-open": ("graphics", "folds"), "engines": ("engines", ""), "toolkit": ("toolkit", ""), "vr": ("vr", ""),
          "updates": ("updates", ""), **{"updates-" + u: ("updates", u) for u in ("newest", "found", "loading", "ready", "held", "installing", "updated", "none", "unsigned", "space")},
          "storage": ("storage", ""), "logs": ("logs", ""), "logs-watch": ("logs", "watch"), "settings": ("settings", ""), "settings-open": ("settings", "folds")}
 # The pages of a person who has only just begun: no launcher, no engine of Apple's.
 NEW = {"welcome", "ubisoft", "ubisoft-fetched"}
+# The pages with more games, as many as a person has.
+MANY = [(str(9000200 + n), name) for n, name in enumerate(("Salt and Sail", "Night Tram", "Glasshouse", "Copper Sky", "Wolves of Ashford", "Tidewater", "Last Signal", "Moss Kingdom", "Rail Baron 1899", "Drift Season", "A Very Long Name of a Game: The Definitive Anniversary Edition", "Zero Harbour"))]
 
 def put(path, text=""):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -29,7 +34,7 @@ def stand(root, page, o):
     shutil.rmtree(root, ignore_errors=True)
     drive = root / "Volumes/Games/SteamLibrary/steamapps"
     put(drive.parent / "libraryfolder.vdf", '"libraryfolder"\n{\n}\n')
-    for number, name in GAMES:
+    for number, name in ([] if page == "big-none" else GAMES + MANY if page.startswith("big") else GAMES):
         put(drive / f"appmanifest_{number}.acf", f'"AppState"\n{{\n"appid" "{number}"\n"name" "{name}"\n"StateFlags" "4"\n"installdir" "{name}"\n"SizeOnDisk" "{(int(number) % 97 + 3) << 29}"\n}}\n')
         put(drive / f"common/{name}/{name}.exe", "MZ")
     support = root / "Support"
@@ -41,8 +46,11 @@ def stand(root, page, o):
         put(support / "Containers/made-up-too/Users/User/AppData/Local/Notes/notes.ini", "x")
         put(support / "Containers/empty/.mast.registry")
         for name, folder in (("Notes", "made-up-too"), ("setup.exe", "empty")): subprocess.run(["/usr/bin/xattr", "-w", "framework.mast.name", name, support / "Containers" / folder], check=True)
+    # A folder with several programs that is no game yet, one that is, and one whose drive is away.
+    for path in ("Launcher.exe", "bin/Harbour.exe", "tools/Settings.exe", "_Redist/VC_redist.x64.exe", "unins000.exe"): put(root / "Volumes/Games/Harbour Tales" / path, "MZ" * (4000000 if path.startswith("bin") else 300000))
+    for path in ("Launcher.exe", "bin/Kite.exe", "tools/Settings.exe"): put(root / "Volumes/Games/Kite Racer" / path, "MZ")
     framework = root / "mast.framework"
-    put(framework / "Helpers/mast", "#!/bin/sh\n[ \"$1\" = version ] && echo mast 0.1\nexit 0\n")
+    put(framework / "Helpers/mast", "#!/bin/sh\n[ \"$1\" = version ] && echo mast 0.1\n[ \"$1 $2\" = \"folders check\" ] && case \"$3\" in */Volumes/Games) echo wide;; *) echo yes;; esac\nexit 0\n")
     (framework / "Helpers/mast").chmod(0o755)
     for bridge in ("Mullion", "DXVK", "MetalVulkan", "WineMetalGL", "D3DMetal"): put(framework / "Bridges" / bridge / "x")
     for file in ("features", "games.conf"): shutil.copy(APP.parents[5] / "resources" / file, (framework / "Resources").mkdir(exist_ok=True) or framework / "Resources")
@@ -59,6 +67,9 @@ def stand(root, page, o):
         put(support / "Logs/ELDEN RING.exe-display.log", "06:30:00.120 a window of 1920x1080\n")
     settings = {"framework": str(framework), "started": page != "welcome", "openingAnimation": False, "automaticUpdates": False, "loadPictures": False, "appearance": "dark" if o.dark else "light", "theme": o.theme,
                 "language": o.language, "layout": "grid" if page == "grid" else "list", "shelf": page.split("-")[0] if page.split("-")[0] in ("epic", "ubisoft", "other") else "steam", "vr": {"on": False, "headset": o.headset, "client": ""}}
+    if page.startswith("other-") or page in ("big", "big-options", "big-menu"):
+        shared = {"container": "0123456789abcdef0123456789abcdef", "programs": [{"path": "Launcher.exe"}, {"path": "bin/Kite.exe", "arguments": "-windowed"}, {"path": "tools/Settings.exe"}]}
+        settings["own"] = [{"id": "own-" + i, "name": n, "folder": str(root / "Volumes" / f), "program": "Launcher.exe", "number": "", "shared": shared} for i, n, f in (("kite", "Kite Racer", "Games/Kite Racer"), ("gone", "Paper Fleet", "Backup/Paper Fleet"))]
     put(support / "App/settings.json", json.dumps(settings))
     return support
 

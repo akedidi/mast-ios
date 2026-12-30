@@ -133,13 +133,15 @@ public enum Stores {
 
     /// All that could start it, the largest first.
     static func programs(in folder: URL) -> [String] {
-        let helpers = ["setup", "install", "unins", "crash", "report", "redist", "vcredist", "dxsetup", "dotnet", "easyanticheat", "battleye", "beservice", "helper", "updater", "webhelper", "cefprocess"]
-        let all = GameFiles(in: folder).programs.filter { path in
-            let path = path.lowercased()
-            return GameFiles.canStart(path) && !helpers.contains { path.contains($0) }
-        }
+        let all = GameFiles(in: folder).programs.filter { GameFiles.canStart($0) && !isHelper($0) }
         func size(_ path: String) -> Int { (try? folder.appending(path: path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
         return all.map { ($0, size($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// Whether a program is a setup or a helper by its name, or by that of a folder that it is in.
+    static func isHelper(_ path: String) -> Bool {
+        let path = path.lowercased()
+        return ["setup", "install", "unins", "crash", "report", "redist", "vcredist", "dxsetup", "dotnet", "easyanticheat", "battleye", "beservice", "helper", "updater", "webhelper", "cefprocess"].contains { path.contains($0) }
     }
 
     /// Programs that keep a game fair and refuse to run where they can't look into the system. By the names of what they install.

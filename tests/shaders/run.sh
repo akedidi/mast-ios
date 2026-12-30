@@ -4,7 +4,8 @@
 #
 # tests/shaders/run.sh: what d3dcompiler_47.dll says of the shaders that make.py makes, see program.cpp: reflection,
 # disassembly, parts, and what it refuses; and of its compiler, see draw.cpp: what Direct3D 9 and 11 draw with what it
-# makes; and what D3DCompiler_33.dll to D3DCompiler_43.dll answer, see older.cpp. Both widths run side by side, and both must say what shaders.txt says.
+# makes; what Direct3D 9 draws with every instruction of its shader models, see tokens.cpp; and what D3DCompiler_33.dll
+# to D3DCompiler_43.dll answer, see older.cpp. Both widths run side by side, and both must say what shaders.txt says.
 # `host/build.sh` comes first. MAST_FRAMEWORK names another framework than build's, MAST_OUT another place for what this
 # makes. WRITE=1 writes shaders.txt from what the 64-bit one says.
 set -uo pipefail
@@ -19,6 +20,7 @@ width() {
   $kind-w64-mingw32-g++ -std=c++17 -O1 -w -static "$here/program.cpp" -o "$d/program.exe" -ldxguid || return 1
   $kind-w64-mingw32-g++ -std=c++17 -O1 -w -static "$here/older.cpp" -o "$d/older.exe" || return 1
   $kind-w64-mingw32-g++ -std=c++17 -O1 -w -static "$here/draw.cpp" -o "$d/draw.exe" -ld3d11 -ld3d9 -ld3dcompiler_47 -ldxguid || return 1
+  $kind-w64-mingw32-g++ -std=c++17 -O1 -w -static "$here/tokens.cpp" -o "$d/tokens.exe" -ld3d9 || return 1
   export MAST_CONTAINERS="$d/c" MAST_BUNDLES="$d/bundles" MAST_ALERT_LOG="$d/alerts.log"
   cd "$d"
   one() { timeout 60 "$mast" run program.exe "$@" 2>> errors.txt < /dev/null | tr -d '\r'; }
@@ -31,6 +33,8 @@ width() {
   local what each=(words); [ ! -d "${mast%/Helpers/mast}/Bridges/Mullion" ] || each=(words 9 11)
   for what in "${each[@]}"; do timeout 110 "$mast" run draw.exe $what > "draw-$what.txt" 2> "draw-$what.err" < /dev/null & done; wait
   for what in "${each[@]}"; do tr -d '\r' < "draw-$what.txt" | tail -4 | sed "s/^/$kind $what: /"; grep -q ' 0 wrong: done' "draw-$what.txt" || { bad=1; tail -3 "draw-$what.err"; }; done
+  [ ${#each[@]} = 1 ] || { timeout 110 "$mast" run tokens.exe 2> tokens.err < /dev/null | tr -d '\r' > tokens.txt
+    tail -8 tokens.txt | sed "s/^/$kind /"; grep -q ' 0 wrong: done' tokens.txt || { bad=1; tail -3 tokens.err; }; }
   return $bad
 }
 ( width x86_64 ) > "$out/x86_64.log" 2>&1 & a=$!

@@ -21,6 +21,12 @@ public struct Start: Sendable, Equatable {
     /// is started itself, beside its launcher if that is in Mast. The core leaves the options `start` and `arguments` out for a
     /// program that a person names, so they are put in here. `nil` if there is no program to start.
     public init?(_ game: Game, choice: GameChoice, launchers: [Launcher.Installed]) {
+        // The core knows the container and the arguments of each program of a folder that has several.
+        if game.own?.shared != nil {
+            guard let program = game.program.map({ game.folder.appending(path: $0) }), Files.isFile(program) else { return nil }
+            self.init(program: program, container: nil, arguments: [])
+            return
+        }
         let launcher = launchers.first { $0.launcher == game.store }
         if let launcher, game.byLauncher, choice.start == nil, let own = launcher.launcher.startArguments(game.number) {
             self.init(launcher, arguments: own)

@@ -63,6 +63,10 @@ const NO_CODE: u64 = 32; // a program that another loaded, or a file loaded as d
 const DATA: u64 = 64; // which no name leads to
 pub const ONLY_IL: u64 = 128; // a program or a DLL of .NET's code alone, which Mono runs
 pub const SYSTEM: u64 = 16;
+/// The program mapped it with its own versions of NT's functions, and takes it away with them, see `patched`.
+const PATCHED: u64 = 512;
+/// It is in no file that Mast can read: only the program has it.
+pub const NO_FILE: u64 = 1024;
 /// A debugger was told of it.
 const TOLD: u64 = 256;
 /// Whether a debugger is still to be told of it, which it counts as from now on. With `all` one that another debugger knew too.
@@ -158,6 +162,7 @@ fn join<S: Sys>(s: &S, folder: Wide, name: Wide) -> Wide {
 }
 
 fn exists<S: Sys>(s: &S, at: Wide) -> bool {
+    if let Some(there) = crate::patched::there(s, at) { return there; }
     match path::resolve(s, at) { Ok(spot) => spot.drive > path::CONSOLE && file::find(s, spot.drive, spot.path).is_ok(), Err(_) => false }
 }
 /// Whether there is such a DLL that this process can load. One for the other kind of process is passed over, as Windows' loader
@@ -165,7 +170,10 @@ fn exists<S: Sys>(s: &S, at: Wide) -> bool {
 fn fits<S: Sys>(s: &S, at: Wide, wrong: &mut Option<Wide>) -> bool {
     let Ok(spot) = path::resolve(s, at) else { return false; };
     if spot.drive <= path::CONSOLE { return false; }
-    let Ok(found) = file::find(s, spot.drive, spot.path) else { return false; };
+    // A program may have DLLs that are in no file, and say so itself.
+    let there = crate::patched::there(s, at);
+    if there == Some(false) { return false; }
+    let Ok(found) = file::find(s, spot.drive, spot.path) else { return there == Some(true); };
     let Ok(file) = s.open(found.root, found.path, O_READ) else { return true; };
     let mark = s.t(crate::own::SCRATCH);
     let b = scratch(s, 1024);
@@ -324,7 +332,16 @@ pub fn look<S: Sys>(s: &S, wanted: Wide, flags: u64) -> Look {
 fn folders<S: Sys>(s: &S, look: Look) -> (u64, u64) {
     let mut b = Buffer::new(s);
     let exe = full_path(nth(s, 0));
-    let mut add = |w: Wide| { if w.count != 0 { b.u64(w.at); b.u64(w.count); } };
+    // Code of the program's that is asked about each of them may change what they are, and other threads run meanwhile.
+    let apart = crate::patched::any(s);
+    let mut add = |w: Wide| {
+        if w.count != 0 {
+            let at = if apart { scratch(s, 2 * w.count) } else { w.at };
+            if apart { copy(at, w.at, 2 * w.count); }
+            b.u64(at);
+            b.u64(w.count);
+        }
+    };
     if look.in_folder(APPLICATION) { add(exe.first(exe.after_last(92))); }
     // AddDllDirectory's folders are for loads with flags alone, as SetDefaultDllDirectories' page says.
     let mut k = 0u64;
@@ -435,7 +452,10 @@ const NONE: Wide = Wide { at: 0, count: 0 };
 /// `native` says that a person wants the installed file.
 fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
     let spot = path::resolve(s, at)?;
-    let found = file::find(s, spot.drive, spot.path)?;
+    let patched = crate::patched::any(s);
+    let looked = file::find(s, spot.drive, spot.path);
+    if patched && looked.is_err() { return enter_patched(s, at, None, false); }
+    let found = looked?;
     // What shows in the system's folder as a bridge's DLL is there to be looked at: its functions do nothing, and calling them ends badly.
     // The DLL itself comes from the bridge, see `from_bridge`, or not at all.
     if s.p(ROOT_FONTS) != 0 && found.root == s.p(ROOT_FONTS) { return Err(DLL_NOT_FOUND); }
@@ -448,33 +468,9 @@ fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
     let name = at.from(at.after_last(92));
     let over = !native && spot.drive == 67 && found.root != layer && !mono && !shipped_runtime(s, name) && !older_compiler(name.at, name.count) && s.stat(layer, spot.path).is_ok();
     let own = over || (found.root == layer && !mono);
+    if patched && !own && !mono { return enter_patched(s, at, Some(found), false); }
     let file = if over { s.open(layer, spot.path, O_READ) } else { s.open(found.root, found.path, O_READ) }.map_err(from_host)?;
-    let mut il = false;
-    let mut mixed = false;
-    match pe::read_headers(s, file) {
-        Ok((h, b)) => {
-            il = pe::only_il(s, file, &h, b);
-            mixed = pe::is_mixed(s, file, &h, b);
-            let why: &[u8] = match h.machine {
-                0x8664 | 0x14C | 0xAA64 if il => b"",
-                0xAA64 if s.arm() => b"",
-                0x8664 | 0x14C if s.arm() => b" is for x86 programs, and this process is an ARM64 one",
-                0x8664 if s.narrow() => b" is for 64-bit programs, and this process is a 32-bit one",
-                0x14C if s.narrow() => b"",
-                0x14C => b" is for 32-bit programs, and this process is a 64-bit one",
-                0x8664 if mixed => crate::ec::refusal(s),
-                0x8664 => b"",
-                0xAA64 => b" is for ARM64 programs, and this process is an x86 one",
-                _ => b" is for a processor that Mast doesn't run",
-            };
-            if why.len() != 0 {
-                s.close(file);
-                say(s, &[(b"", at), (why, NONE)]);
-                return Err(INVALID_IMAGE_FORMAT);
-            }
-        }
-        Err(_) => {}
-    }
+    let (il, mixed) = match kind_of(s, at, file) { Ok(kind) => kind, Err(e) => { s.close(file); return Err(e); } };
     let m = match enter_file(s, at, file, own) {
         Ok(m) => m,
         Err(e) => { if mixed && e == INVALID_IMAGE_FORMAT { say(s, &[(b"", at), (crate::ec::DAMAGED, NONE)]); } return Err(e); }
@@ -483,6 +479,76 @@ fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
     if il { poke(m + STATE, peek(m + STATE) | ONLY_IL); poke(m + ENTRY, 0); }
     // One of Mast's own, also when it is named by its whole path.
     if own { poke(m + STATE, peek(m + STATE) | SYSTEM); if s.mixed() { s.ec_library(peek(m + BASE)); } }
+    Ok(m)
+}
+
+/// Whether an open file has only .NET's code, and whether it has ARM64 code for x86-64 programs. An error if this process can't run it.
+fn kind_of<S: Sys>(s: &S, at: Wide, file: u64) -> Result<(bool, bool), u64> {
+    let Ok((h, b)) = pe::read_headers(s, file) else { return Ok((false, false)); };
+    let (il, mixed) = (pe::only_il(s, file, &h, b), pe::is_mixed(s, file, &h, b));
+    runs_here(s, at, h.machine, il, mixed)?;
+    Ok((il, mixed))
+}
+fn runs_here<S: Sys>(s: &S, at: Wide, machine: u64, il: bool, mixed: bool) -> Result<(), u64> {
+    let why: &[u8] = match machine {
+        0x8664 | 0x14C | 0xAA64 if il => b"",
+        0xAA64 if s.arm() => b"",
+        0x8664 | 0x14C if s.arm() => b" is for x86 programs, and this process is an ARM64 one",
+        0x8664 if s.narrow() => b" is for 64-bit programs, and this process is a 32-bit one",
+        0x14C if s.narrow() => b"",
+        0x14C => b" is for 32-bit programs, and this process is a 64-bit one",
+        0x8664 if mixed => crate::ec::refusal(s),
+        0x8664 => b"",
+        0xAA64 => b" is for ARM64 programs, and this process is an x86 one",
+        _ => b" is for a processor that Mast doesn't run",
+    };
+    if why.len() == 0 { return Ok(()); }
+    say(s, &[(b"", at), (why, NONE)]);
+    Err(INVALID_IMAGE_FORMAT)
+}
+
+/// The same as `enter` by way of the program's own versions of NT's functions, see `patched`. `found` is what the disk has at that path,
+/// if anything. `data` says that none of its code will run. It may give a module that was there before, which then has references.
+fn enter_patched<S: Sys>(s: &S, at: Wide, found: Option<file::Found>, data: bool) -> Result<u64, u64> {
+    let (id, volume) = match found { Some(f) => (f.stat.id, f.stat.volume), None => (0, 0) };
+    let mapped = crate::patched::map(s, at, id, volume)?;
+    // The program's code may have loaded it itself, or another thread while that code ran, or it gives one place again and again.
+    if let Some(m) = at_base(s, mapped.base) { return Ok(m); }
+    let made = match if data { None } else { loaded(s, at) } {
+        Some(m) => { crate::patched::unmap(s, mapped.base); return Ok(m); }
+        None => record_patched(s, at, found, mapped, data),
+    };
+    if made.is_err() { crate::patched::unmap(s, mapped.base); }
+    made
+}
+fn record_patched<S: Sys>(s: &S, at: Wide, found: Option<file::Found>, mapped: crate::patched::Mapped, data: bool) -> Result<u64, u64> {
+    if containing(s, mapped.base).is_some() { return Err(INVALID_IMAGE_FORMAT); }
+    if mapped.own != 0 {
+        let Some(f) = found else { return Err(INVALID_IMAGE_FORMAT); };
+        // They only passed it on: it is as if nobody had been asked.
+        let file = s.open(f.root, f.path, O_READ).map_err(from_host)?;
+        let kind = if data { Ok((false, false)) } else { kind_of(s, at, file) };
+        let headers = pe::read_headers(s, file);
+        s.close(file);
+        let (il, _) = kind?;
+        let (h, _) = headers?;
+        let m = record(s, at, mapped.base, &h, (f.stat.id, f.stat.volume), mapped.own)?;
+        poke(m + STATE, peek(m + STATE) | PATCHED | if il { ONLY_IL } else { 0 });
+        if il { poke(m + ENTRY, 0); }
+        return Ok(m);
+    }
+    let h = crate::patched::headers(s, mapped.base)?;
+    let il = crate::patched::only_il(s, mapped.base, &h);
+    if !data {
+        runs_here(s, at, h.machine, il, false)?;
+        if crate::patched::is_mixed(s, mapped.base, &h) { say(s, &[(b"", at), (b" has ARM64 code for x86-64 programs and is in no file, which Mast can't run", NONE)]); return Err(INVALID_IMAGE_FORMAT); }
+        if mapped.moves { crate::patched::relocate(s, mapped.base, &h)?; }
+    }
+    let hash = scratch(s, NATIVE - HASH);
+    fill(hash, 0, NATIVE - HASH);
+    let m = record(s, at, mapped.base, &h, (0, 0), hash)?;
+    poke(m + STATE, peek(m + STATE) | PATCHED | NO_FILE | if il { ONLY_IL } else { 0 });
+    if il { poke(m + ENTRY, 0); }
     Ok(m)
 }
 
@@ -498,6 +564,11 @@ fn enter_file<S: Sys>(s: &S, at: Wide, file: u64, own: bool) -> Result<u64, u64>
     let mapped = pe::map(s, file, if own { 0 } else { hash });
     s.close(file);
     let (base, h) = mapped?;
+    record(s, at, base, &h, (id, volume), hash)
+}
+/// Enters the image at `base` among the modules. `of` is its file's number and volume, and `hash` what `pe::map` told of it.
+fn record<S: Sys>(s: &S, at: Wide, base: u64, h: &pe::Headers, of: (u64, u64), hash: u64) -> Result<u64, u64> {
+    let (id, volume) = of;
     if s.p(MODULE_COUNT) + 1 >= MOST { return Err(NO_MEMORY); }
     if s.p(MODULES) == 0 { s.set_p(MODULES, keep(8 * MOST)); }
     let m = keep(RECORD);
@@ -658,12 +729,13 @@ fn bring_in<S: Sys>(s: &S, wanted: Wide, from: Wide, look: Look, depth: u64) -> 
     if order == Order::Usual && text::same(wanted, crate::own::ascii(s, b"vulkan-1.dll")) { order = Order::OwnFirst; }
     let found = if order == Order::Usual { bridged(s, wanted, from, look, number)? } else { Some(ordered(s, wanted, from, number, order)?) };
     let m = match found {
-        Some(m) => { if peek(m + REFERENCES) != 0 { poke(m + REFERENCES, peek(m + REFERENCES) + 1); return Ok(m); } m }
+        Some(m) => m,
         None => {
             let Some(at) = search(s, wanted, from, look) else { return Err(DLL_NOT_FOUND); };
             enter(s, at, false)?
         }
     };
+    if peek(m + REFERENCES) != 0 { poke(m + REFERENCES, peek(m + REFERENCES) + 1); return Ok(m); }
     poke(m + REFERENCES, 1);
     if peek(m + STATE) & SYSTEM != 0 && (name(m).is(b"ucrtbase.dll") || name(m).starts(b"msvcr")) {
         let (get, free) = (own(s, m, b"malloc"), own(s, m, b"free"));
@@ -1205,6 +1277,7 @@ pub fn program<S: Sys>(s: &S, at: Wide) -> Result<u64, u64> {
     for library in [ascii(s, b"ntdll.dll"), ascii(s, b"kernelbase.dll"), ascii(s, b"kernel32.dll")].iter() {
         let other = bring(s, *library, NONE, usual(s), 0)?;
         poke(other + STATE, peek(other + STATE) | PINNED);
+        if name(other).is(b"ntdll.dll") { crate::patched::remember(s, other); }
     }
     Ok(m)
 }
@@ -1239,11 +1312,16 @@ pub fn load_data<S: Sys>(s: &S, wanted: Wide, look: Look) -> Result<u64, u64> {
     let wanted = with_extension(s, wanted);
     let Some(at) = search(s, wanted, NONE, look) else { return Err(DLL_NOT_FOUND); };
     let spot = path::resolve(s, at)?;
-    let found = file::find(s, spot.drive, spot.path)?;
-    let file = s.open(found.root, found.path, O_READ).map_err(from_host)?;
-    let m = enter_file(s, at, file, true)?;
+    let looked = file::find(s, spot.drive, spot.path);
+    let of_mast = match looked { Ok(f) => f.root == s.p(ROOT_SYSTEM) || (s.p(ROOT_FONTS) != 0 && f.root == s.p(ROOT_FONTS)), Err(_) => false };
+    let m = if crate::patched::any(s) && !of_mast { enter_patched(s, at, looked.ok(), true)? } else {
+        let found = looked?;
+        let file = s.open(found.root, found.path, O_READ).map_err(from_host)?;
+        enter_file(s, at, file, true)?
+    };
+    if peek(m + REFERENCES) != 0 { poke(m + REFERENCES, peek(m + REFERENCES) + 1); return Ok(m); }
     poke(m + ENTRY, 0);
-    poke(m + STATE, NO_CODE | DATA);
+    poke(m + STATE, peek(m + STATE) & (PATCHED | NO_FILE) | NO_CODE | DATA);
     poke(m + REFERENCES, 1);
     Ok(m)
 }
@@ -1338,10 +1416,12 @@ fn drop<S: Sys>(s: &S, m: u64) {
     let e = peek(m + LINKS);
     if e != 0 { unlink(e); unlink(e + 0x10); unlink(e + 0x20); crate::heap::free(s, s.p(HEAP), e); }
     if s.narrow() { crate::narrow_process::unlink(s, m); }
-    vm::drop_image(s, peek(m + BASE));
+    let (base, patched) = (peek(m + BASE), peek(m + STATE) & PATCHED != 0);
     give_back(peek(m + PATH));
     if peek(m + NEEDS) != 0 { give_back(peek(m + NEEDS)); }
     give_back(m);
+    // The program's code may do anything here, load the next one too.
+    if patched { crate::patched::unmap(s, base); } else { vm::drop_image(s, base); }
 }
 
 /// What the DLLs get to do when the process ends, the last started first.

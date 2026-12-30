@@ -112,8 +112,10 @@ public struct OwnGame: Sendable, Equatable, Codable, Identifiable {
     public var program: String?
     public var store: Launcher?
     public var number = ""
-    public init(id: String = "own-\(UUID().uuidString.lowercased())", name: String, folder: String, program: String? = nil, store: Launcher? = nil, number: String = "") {
-        self.id = id; self.name = name; self.folder = folder; self.program = program; self.store = store; self.number = number
+    /// The programs of a folder that has several, and their container. Nil for a game that is one program.
+    public var shared: SharedFolder?
+    public init(id: String = "own-\(UUID().uuidString.lowercased())", name: String, folder: String, program: String? = nil, store: Launcher? = nil, number: String = "", shared: SharedFolder? = nil) {
+        self.id = id; self.name = name; self.folder = folder; self.program = program; self.store = store; self.number = number; self.shared = shared
     }
 
     /// It is no game only without its id, name or folder. A store that this version doesn't know is none.
@@ -125,6 +127,7 @@ public struct OwnGame: Sendable, Equatable, Codable, Identifiable {
         program = try? c.decodeIfPresent(String.self, forKey: .program)
         store = try? c.decodeIfPresent(Launcher.self, forKey: .store)
         number = (try? c.decodeIfPresent(String.self, forKey: .number)) ?? ""
+        shared = try? c.decodeIfPresent(SharedFolder.self, forKey: .shared)
     }
 }
 

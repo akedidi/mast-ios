@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tls.h"
+#include "hooks.h"
 static int failed, checks;
 #define CHECK(x) do { checks++; if (!(x)) { failed++; printf("  line %d: %s, error %lu\n", __LINE__, #x, GetLastError()); } } while (0)
 typedef int (*PLAIN)(void);
@@ -135,7 +136,10 @@ static void ending(void) { CHECK(LoadLibraryA("user.dll")); }
 static const struct { const char *name; void (*run)(void); } parts[] = { { "forwarded", forwarded }, { "failing", failing }, { "beside", beside }, { "flags", flags }, { "folders", folders }, { "proxy", proxy }, { "wiped", wiped }, { "ending", ending } };
 int main(int n, char **a) {
     setvbuf(stdout, NULL, _IONBF, 0);
+    // The same with functions before ntdll's that only pass on what the loader asks them: nothing may be different.
+    if (n > 2 && !strcmp(a[2], "patched")) put_hooks();
     for (unsigned i = 0; i < sizeof parts / sizeof *parts; i++) if (n > 1 && !strcmp(a[1], parts[i].name)) parts[i].run();
+    if (n > 2 && !(counts[ASKS] && counts[OPENS] && counts[MAKES] && counts[MAPS] && counts[CLOSES])) printf("  nobody asked them\n");
     printf("%s: %d checks, %d failed\n", n > 1 ? a[1] : "?", checks, failed);
     return failed != 0;
 }

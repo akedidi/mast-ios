@@ -1169,7 +1169,7 @@ fn sign16(v: u64) -> i64 { let v = v & 0xFFFF; if v & 0x8000 != 0 { v as i64 - 0
 fn run<S: Sys>(s: &S, t: u64) -> Result<(), Fault> {
     let owner = peek(t + T_OWNER);
     let oh = handle(owner);
-    let _ = window::SetCapture(s, oh)?;
+    let _ = window::take_capture(s, record(s, oh))?;
     let mark = window::room_mark(s);
     let msg = window::room(s, 48);
     let mut pressed_bar_item = NONE;
@@ -1371,7 +1371,7 @@ fn track<S: Sys>(s: &S, owner: u64, bar: u64, popup: u64, x: i64, y: i64, flags:
     close_from(s, t, 0)?;
     if bar != 0 { let m = menu_of(s, bar); if m != 0 { poke(m + MN_SELECTED, NONE); } }
     let _ = window::send(s, owner, 0x11F, 0xFFFF0000, 0)?;
-    if s.p(CAPTURE) == owner { let _ = window::ReleaseCapture(s)?; }
+    if s.p(CAPTURE) == owner { let _ = window::let_go(s)?; }
     let _ = window::send(s, owner, 0x212, if is_popup { 1 } else { 0 }, 0)?;
     poke(sc + window::S_MENU_TRACK, 0);
     if bar != 0 && record(s, oh) != 0 { let _ = crate::defproc::paint_frame(s, owner); }

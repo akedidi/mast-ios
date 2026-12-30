@@ -481,6 +481,7 @@ uint64_t mast_ec_helper(uint64_t which) { (void)which; return 0; }
 uint64_t mast_ec_put_thunk(uint64_t at) { (void)at; return 0; }
 uint64_t mast_ec_library(uint64_t base) { (void)base; return 0; }
 uint64_t mast_ec_breaks(const uint64_t *list, uint64_t count) { (void)list; (void)count; return 0; }
+uint64_t mast_ec_gone(uint64_t at, uint64_t size) { (void)at; (void)size; return 0; }
 uint64_t mast_ec_code(uint64_t at, uint64_t size) { (void)at; (void)size; return 0; }
 uint64_t mast_ec_data(uint64_t at, uint64_t size) { (void)at; (void)size; return 0; }
 

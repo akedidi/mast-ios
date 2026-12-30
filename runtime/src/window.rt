@@ -3143,21 +3143,41 @@ pub fn SwitchToThisWindow<S: Sys>(s: &S, h: u64, _alt_tab: u64) -> Answer {
 }
 pub fn AllowSetForegroundWindow<S: Sys>(_s: &S, _id: u64) -> Answer { Ok(1) }
 pub fn LockSetForegroundWindow<S: Sys>(_s: &S, _code: u64) -> Answer { Ok(1) }
-pub fn SetCapture<S: Sys>(s: &S, h: u64) -> Answer {
-    let w = record(s, h);
+/// The mouse's capture is a thread's own: a thread takes it for its own windows, and only it, or one whose input is joined to its,
+/// lets go of it or hears who has it. In games a thread for input calls ReleaseCapture while the windows' thread waits for it.
+fn capture_is_mine<S: Sys>(s: &S, w: u64) -> bool {
+    let t = peek(w + W_THREAD);
+    t == s.thread() || (t != 0 && crate::user_more::joined(s, s.t(THREAD_ID), peek(t + THREAD_ID)))
+}
+/// WM_CAPTURECHANGED for a window that lost it. A window of another thread's isn't waited for.
+fn capture_lost<S: Sys>(s: &S, old: u64, to: u64) -> Answer { notify_one(s, old, WM_CAPTURECHANGED, 0, to, true) }
+/// The capture for a window, whichever thread's it is: a menu's owner may be another's.
+pub fn take_capture<S: Sys>(s: &S, w: u64) -> Answer {
     let old = s.p(CAPTURE);
     s.set_p(CAPTURE, w);
-    if old != 0 && old != w { let _ = send(s, old, WM_CAPTURECHANGED, 0, h)?; }
-    Ok(handle(old))
+    if old != 0 && old != w { let _ = capture_lost(s, old, handle(w))?; }
+    Ok(old)
 }
-pub fn ReleaseCapture<S: Sys>(s: &S) -> Answer {
+pub fn let_go<S: Sys>(s: &S) -> Answer {
     let old = s.p(CAPTURE);
     s.set_p(CAPTURE, 0);
-    if old != 0 { let _ = send(s, old, WM_CAPTURECHANGED, 0, 0)?; }
+    if old != 0 { let _ = capture_lost(s, old, 0)?; }
     if peek(input(s) + I_OUTSIDE) != 0 && s.p(CAPTURE) == 0 { mouse_left(s); }
     Ok(1)
 }
-pub fn GetCapture<S: Sys>(s: &S) -> Answer { Ok(handle(s.p(CAPTURE))) }
+pub fn SetCapture<S: Sys>(s: &S, h: u64) -> Answer {
+    let w = record(s, h);
+    if w != 0 && !capture_is_mine(s, w) { return crate::k_base::fail(s, 5); }
+    let old = GetCapture(s)?;
+    if w != 0 || old != 0 { take_capture(s, w)?; }
+    Ok(old)
+}
+pub fn ReleaseCapture<S: Sys>(s: &S) -> Answer {
+    let w = s.p(CAPTURE);
+    if w != 0 && !capture_is_mine(s, w) { return Ok(1); }
+    let_go(s)
+}
+pub fn GetCapture<S: Sys>(s: &S) -> Answer { let w = s.p(CAPTURE); Ok(if w != 0 && capture_is_mine(s, w) { handle(w) } else { 0 }) }
 /// The Dock icon bounces for a flashing button of the taskbar: once, or until the program is in front. The Mac's title bars don't
 /// flash. Whether the window was active before.
 fn flash<S: Sys>(s: &S, h: u64, how: u64) -> Answer {
@@ -3340,7 +3360,7 @@ fn pending_of<S: Sys>(s: &S, h: u64) -> Result<(), Fault> {
                 if s.p(ACTIVE) == t { s.set_p(ACTIVE, 0); }
                 if record(s, h) == 0 { return Ok(()); }
                 crate::foreign::active(s, t, false);
-                if s.p(CAPTURE) != 0 { let c = s.p(CAPTURE); s.set_p(CAPTURE, 0); let _ = send(s, c, WM_CAPTURECHANGED, 0, 0)?; }
+                if s.p(CAPTURE) != 0 { let c = s.p(CAPTURE); s.set_p(CAPTURE, 0); let _ = capture_lost(s, c, 0)?; }
             }
             let sc = screen(s);
             if f & F_BEHIND != 0 && peek(sc + S_ACTIVE_APP) != 0 && record(s, h) == t {

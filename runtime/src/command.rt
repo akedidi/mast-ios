@@ -42,6 +42,9 @@ const HELP: &[u8] = b"mast runs Windows programs.
   mast apps add steam:620                      makes the one of a game that a launcher installed, by its number there
   mast apps update                             makes those of games that launchers installed, and takes away those
                                                whose programs are gone; it happens by itself too
+  mast folders                                 lists the game folders that were added in Mast: the container of each,
+                                               and where it is
+  mast folders check FOLDER                    says whether a folder can be one, without adding it
   mast doctor                                  says what Mast gets from this Mac
   mast version
 ";
@@ -107,6 +110,13 @@ fn command(s: &Mac, count: u64, a: u64) -> u64 {
     if text_is(what, b"check") && more == 1 { return check(s, peek(rest)); }
     if text_is(what, b"containers") { return containers(s, rest, more); }
     if text_is(what, b"apps") { return apps(s, rest, more); }
+    if text_is(what, b"folders") && more == 0 { return host::mast_folders_tell(); }
+    if text_is(what, b"folders") && more == 2 && text_is(peek(rest), b"check") {
+        // A word for the app, see app/CORE.md.
+        let why = host::mast_folder_fits(peek(rest + 8));
+        line(s, 1, &[w(s, if why == 0 { b"yes" } else if why == 1 { b"missing" } else if why == 2 { b"wide" } else { b"container" })]);
+        return if why == 0 { 0 } else { 1 };
+    }
     if text_is(what, b"doctor") && more == 0 { return doctor(s); }
     if (text_is(what, b"version") || text_is(what, b"--version")) && more == 0 { line(s, 1, &[w(s, b"mast "), host::mast_version()]); return 0; }
     if text_is(what, b"help") || text_is(what, b"--help") { return usage(s, 1); }

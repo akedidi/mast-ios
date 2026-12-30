@@ -62,10 +62,48 @@ pub fn CharPrevExA<S: Sys>(s: &S, page: u64, start: u64, now: u64, flags: u64) -
 
 // Others.
 
-/// AttachThreadInput: the threads of a process have one state of keys and one focus here, so nothing is to be joined.
-pub fn AttachThreadInput<S: Sys>(s: &S, from: u64, to: u64, _attach: u64) -> Answer {
-    if from & 0xFFFFFFFF == to & 0xFFFFFFFF || to & 0xFFFFFFFF == 0 || from & 0xFFFFFFFF == 0 { return fail(s, 87); }
+/// AttachThreadInput: the threads of a process have one state of keys and one focus here, so only the mouse's capture asks who is joined,
+/// see `joined`. The two are kept in one of 16 places, and the oldest goes if there is no room.
+const ATTACHED: u64 = 2312;
+const PLACES: u64 = 16;
+pub fn AttachThreadInput<S: Sys>(s: &S, from: u64, to: u64, attach: u64) -> Answer {
+    let (from, to) = (from & 0xFFFFFFFF, to & 0xFFFFFFFF);
+    if from == to || to == 0 || from == 0 { return fail(s, 87); }
+    let (list, two) = (crate::k_process::kept(s, ATTACHED), from | to << 32);
+    let mut i = 0u64;
+    while i < PLACES && peek(list + 8 * i) != two { i += 1; }
+    if attach & 0xFFFFFFFF == 0 { if i < PLACES { poke(list + 8 * i, 0); } return Ok(1); }
+    if i < PLACES { return Ok(1); }
+    i = 0;
+    while i < PLACES && peek(list + 8 * i) != 0 { i += 1; }
+    if i == PLACES { i = 0; while i < PLACES - 1 { poke(list + 8 * i, peek(list + 8 * i + 8)); i += 1; } }
+    poke(list + 8 * i, two);
     Ok(1)
+}
+/// Whether two threads' input is joined, be it by others between them.
+pub fn joined<S: Sys>(s: &S, a: u64, b: u64) -> bool {
+    let list = crate::k_process::kept(s, ATTACHED);
+    // Those that are reached from `a`, a bit for each place.
+    let (mut reached, mut round) = (0u64, 0u64);
+    while round < PLACES {
+        let (was, mut i) = (reached, 0u64);
+        while i < PLACES {
+            let two = peek(list + 8 * i);
+            let (x, y) = (two & 0xFFFFFFFF, two >> 32);
+            let mut near = two != 0 && (x == a || y == a);
+            let mut k = 0u64;
+            while k < PLACES && two != 0 && !near {
+                let other = peek(list + 8 * k);
+                if reached & 1 << k != 0 && (other & 0xFFFFFFFF == x || other >> 32 == x || other & 0xFFFFFFFF == y || other >> 32 == y) { near = true; }
+                k += 1;
+            }
+            if near { if x == b || y == b { return true; } reached |= 1 << i; }
+            i += 1;
+        }
+        if reached == was { return false; }
+        round += 1;
+    }
+    false
 }
 /// GetGuiResources: partial, the top-level windows for GR_USEROBJECTS 1 and the most of them 4, and a few for gdi32's.
 pub fn GetGuiResources<S: Sys>(s: &S, _process: u64, which: u64) -> Answer {

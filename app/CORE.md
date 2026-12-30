@@ -9,6 +9,7 @@ that the choice is kept and isn't used yet.
 | File | Who writes it | What it is for |
 | --- | --- | --- |
 | [`choices.conf`](#choices) | The app | The engine, the switches and the [options](#what-a-game-is-told-and-how-it-is-shown) that games start with |
+| [`folders.conf`](#game-folders) | The app | Folders whose programs are one game and share a container |
 | [`Engines/ID/engine.conf`](#engines-of-the-persons-own) | The app | An engine made of the person's own Windows DLLs |
 | [`next-used.conf`](#the-next-game) | The core | That a choice for one game alone has been used |
 | [`last-game.conf`](#what-a-game-got) | The core | What the last game really got |
@@ -173,6 +174,41 @@ The core turns these into `MAST_WATCH`, `MAST_LOGS`, `MAST_TRACE_FILES` and `MAS
 is watched too. The files have what the program said, private things included. The app cleans what it shows and what it puts into a report, and
 not the files (`Sources/MastKit/Cleaner.swift`).
 
+## Game folders
+
+Programs with product names of their own have a container each. In a folder that the person added to the app as one game they share one,
+whoever opens them, so the core looks here itself, see `host/folders.c`. The file is `folders.conf`, beside the folder of containers, also
+where `MAST_CONTAINERS` names that. It needs `folders 1` in [`features`](#what-the-framework-can-do).
+
+```
+folders 1
+
+folder /Volumes/Games/Example Game
+container 0123456789abcdef0123456789abcdef
+program Launcher.exe
+program bin/Game.exe
+work .
+argument -windowed
+argument two words
+```
+
+| Word | Value |
+| --- | --- |
+| `folders` | The format's version, 1 |
+| `folder` | A game's folder. What follows is for it |
+| `container` | Its container, 32 hexadecimal digits, right after `folder`. If it isn't there, the first program that starts makes it, with the folder's name |
+| `program` | One of its programs, a path from the folder on. Any other program in the folder has the container too |
+| `work` | The folder that this program starts in, from the game's folder on, and `.` for that itself. Without it, the program's own |
+| `argument` | One argument of this program, as it is. A line for each, at most 64. They come before those that it is started with |
+
+- **Which folder counts.** The innermost that the program is in. Folders are compared by what they are on the disk. A program that lies in a container
+  keeps that one, and an add-on for every program goes to `shared`.
+- **What is no game's folder.** The core leaves one out that holds more than a game, whatever the file says: the home, a folder right in it, those of macOS in
+  it, a whole disk, and what has Mast's containers in it. `mast folders check FOLDER` asks the same: `yes`, `missing`, `wide` or `container`.
+- **Spaces at a line's end** belong to the value here, as names and arguments may have them.
+- **The environment.** The core gives the program `MAST_FOLDER`, the folder, by which `D:` and the sandbox are the whole of it.
+- The app writes the file from its own settings whenever they change. Without a record nothing is other than before.
+
 ## Engines of the person's own
 
 There are two kinds: a set of Windows DLLs, which the core loads as such, and a [graphics runtime](#graphics-runtimes) with a Mac library, as
@@ -276,6 +312,7 @@ options 1
 rules 1
 runtimes 1
 watch 1
+folders 1
 ```
 
 `choices 1` stands for all of [Choices](#choices), `next` and `unset` included. Nothing has read the file before these were added, so the

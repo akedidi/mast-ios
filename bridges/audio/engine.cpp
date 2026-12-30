@@ -72,7 +72,7 @@ std::vector<float> matrix(uint32_t in, uint32_t in_mask, uint32_t out, uint32_t 
 // MAST_AUDIO=silent, for tests: the Mac's own devices and their clocks, which get silence, and what they would have played goes
 // to MAST_AUDIO_FILE.
 static bool silent() { static const bool is = [] { const char *v = getenv("MAST_AUDIO"); return v && !strcmp(v, "silent"); }(); return is; }
-// MAST_AUDIO=null, or null:RATE or null:RATE:CHANNELS for a device with those.
+// MAST_AUDIO=null, or null:RATE, null:RATE:CHANNELS or null:RATE:CHANNELS:TURN for a device with those. TURN is how many frames it takes at a time.
 static const char *pretended_as() { static const char *const p = [] { const char *v = getenv("MAST_AUDIO"); return v && !strncmp(v, "null", 4) && (!v[4] || v[4] == ':') ? v + 4 : nullptr; }(); return p; }
 static bool pretend() { return pretended_as() != nullptr; }
 
@@ -132,9 +132,10 @@ static Device pretended(bool input) {
     d.maker = "Mast";
     d.input = input;
     d.channels = input ? 1 : 2;
-    unsigned rate = 0, channels = 0;
-    if (sscanf(pretended_as(), ":%u:%u", &rate, &channels) > 0 && rate >= 8000 && rate <= 384000) d.rate = rate;
+    unsigned rate = 0, channels = 0, turn = 0;
+    if (sscanf(pretended_as(), ":%u:%u:%u", &rate, &channels, &turn) > 0 && rate >= 8000 && rate <= 384000) d.rate = rate;
     if (!input && channels && channels <= 8) d.channels = channels;
+    if (!input && turn && turn <= d.largest) d.smallest = turn;
     d.mask = default_mask(d.channels);
     return d;
 }
@@ -331,7 +332,7 @@ public:
     // of it. The device's thread sets it: up by how long a hole was, down when there was much more than needed for 20 s.
     std::atomic<uint32_t> reserve{0};
     uint32_t most = 0;
-    uint32_t hole = 0;                          // the device's frames since the stream ran dry
+    uint32_t hole = 0;                          // the device's frames that the stream had nothing for since it ran dry
     bool broken = false;                        // it fell silent, and comes back
     bool flowing = false;                       // it has played something since it was started or ran dry
     uint32_t least = UINT32_MAX, watched = 0;   // the fewest frames that waited after a turn, and over how many of the device's
@@ -424,6 +425,9 @@ public:
     void lenient() override {
         if (input || live || most) return;
         most = format.rate * 80 / 1000;
+        // A client that writes 10 ms each time it is told to has too little for a device that takes more at a time.
+        auto turn = static_cast<uint32_t>(std::ceil(turns * speed));
+        if (turn > (format.rate + 99) / 100) reserve = std::min(most, turn);
         size += most;
         ring.resize(static_cast<size_t>(size) * format.frame());
     }
@@ -533,6 +537,8 @@ public:
         if (held) memmove(window.data(), w + static_cast<size_t>(used) * c, static_cast<size_t>(held) * c * 4);
         at = held ? next - used : 0;
         took(taken);
+        // It had something, but not enough.
+        if (most && flowing && made < count) { if (!hole) ran_dry(reserve, end->device); hole += count - made; }
         if (!made) return;
         // A stream that runs dry now and then falls silent and comes back without a click.
         if (most && reserve && made < count && !filled()) {
@@ -568,9 +574,9 @@ public:
             return;
         }
         if (n && hole) {
-            // It was late, not at its end. The hole, and half a turn more.
+            // It was late, not at its end. The hole, and half a turn more, and no less than the device takes at a time.
             uint32_t more = static_cast<uint32_t>((hole + count / 2) * speed.load());
-            reserve = std::min(most, r + more);
+            reserve = std::min(most, std::max(r + more, static_cast<uint32_t>(std::ceil(count * speed))));
             hole = watched = 0;
             least = UINT32_MAX;
             return;
@@ -649,7 +655,9 @@ Endpoint::Endpoint(const Device &d, uint32_t wanted) : device(d) {
     AudioObjectPropertyAddress a = { kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
     UInt32 size = turn;
     AudioObjectSetPropertyData(d.object, &a, 0, nullptr, sizeof size, &size);
+    uint32_t asked = turn;
     if (value(d.object, kAudioDevicePropertyBufferFrameSize, size)) turn = size;
+    say(MBI_LOG_INFO, "audio: %s, %u Hz, %u channels, %u frames at a time%s", d.name.c_str(), d.rate, d.channels, turn, turn == asked ? "" : ", which isn't what was asked for");
     UInt32 late = 0, safe = 0;
     value(d.object, kAudioDevicePropertyLatency, late, scope);
     value(d.object, kAudioDevicePropertySafetyOffset, safe, scope);

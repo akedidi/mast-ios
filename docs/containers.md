@@ -35,11 +35,33 @@ mast containers path ID
 | Drive | What it is |
 | --- | --- |
 | `C:` | Its container, with Windows' own files below it |
-| `D:` | The folder that the program is in. For one in a folder of programs, as `Game/Binaries/Win64`, and for a game that GOG or Epic installed, it is the game's folder over that. MetaTrader 5's is below it with its name, as `D:\MetaTrader 5` |
+| `D:` | The folder that the program is in. For one in a folder of programs, as `Game/Binaries/Win64`, and for a game that GOG or Epic installed, it is the game's folder over that. For one in [a folder that you added](#a-game-with-several-programs) it is that folder. MetaTrader 5's is below it with its name, as `D:\MetaTrader 5` |
 | `E:` | The folder that it was started in |
 | `F:` to `Y:` | Folders you picked in a file dialog. The program keeps access to them |
 
 Your other files aren't visible to it.
+
+## A game with several programs
+
+A portable game may have `Launcher.exe`, `bin/Game.exe` and `tools/Settings.exe`, each with a product name of its own. By themselves they get a container
+each, and what one saves the others don't find. **Add the folder as one game:**
+
+1. In Mast's app, on the page **Games** under **Other games**, choose **Add a game folder…** and pick the game's own folder.
+2. Mast lists the programs in it, without running any. Setups and helpers are listed apart and stay off.
+3. Choose what **Play** starts, and the container: a new one, or one that you have already. A program that needs them gets arguments and a folder to start in.
+
+From then on:
+
+- **Every program in the folder uses that container,** also one that you left off, and however you open it: in Finder, in the app, by its Mac app or with
+  `mast run`. Each still starts as itself, with its own arguments; those of `mast run` come after them.
+- **`D:` is the whole folder** for each of them. With [the sandbox](safety.md) they read and write that folder and nothing beside it, also not through a link in it.
+- **Of folders in each other the innermost counts.** Folders are compared by what they are, so links and the size of letters make no difference.
+- **Nothing is merged or deleted.** What a program kept in another container stays there. Take the game off the list, and each program has the container
+  that it had before.
+- **A folder that holds more than a game is refused:** your home and the folders right in it, Downloads, Documents, a whole drive.
+- **If the folder was moved** or its drive is away, the game's page says so, and lets you show where the folder is now.
+
+`mast folders` lists these folders with their containers. `mast folders check FOLDER` says whether a folder can be one.
 
 ## Good to know
 
@@ -50,7 +72,7 @@ Your other files aren't visible to it.
 - **Updating Mast changes nothing in it.** Programs, logins and saved games stay.
 - **Updating, moving or copying a game changes nothing either.** Which container it has is written down with its folder. A copy made by way of
   another computer may lose that.
-- **All programs in a game's folder share one,** unless they say that they are another product. Programs that lie loose in Downloads or on a disk have one each.
+- **All programs in a game's folder share one,** unless they say that they are another product. For those, [add the folder](#a-game-with-several-programs). Programs that lie loose in Downloads or on a disk have one each.
 - **With a program's app in the Trash, Mast asks once** whether its container goes there too. Until you empty the Trash, you can put it back.
 - **Deleting a container deletes all that is in it**, games and saves too. The program then starts afresh.
 - **Many containers are normal.** Each installer or program that you open by itself gets one, so ten make ten. The app's page **Storage** lists them

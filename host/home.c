@@ -5,7 +5,8 @@
 // few seconds in the Dock and whatever it does at its end, and that icon is no use: mast-host starts nothing by itself. It keeps none of
 // what runs from elsewhere. So for a framework in /Applications the mast-host apps, a few megabytes, are copied to
 // ~/Library/Application Support/Mast/Host, beside a link to the framework's libraries. A new version of the framework gets a new copy.
-// MAST_HOST_HOME, for tests, is a folder to use for it wherever the framework is.
+// MAST_HOST_HOME, for tests, is a folder to use for it wherever the framework is. In the sandbox a program can start these apps and change
+// none of them, see `helpers` in host/confine.c.
 
 #include <copyfile.h>
 #include <dirent.h>
@@ -18,6 +19,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "hosts.h"
 
 static uint64_t mixed(uint64_t h, const void *at, size_t n) {
     for (const uint8_t *p = at; n--; p++) h = (h ^ *p) * 0x100000001B3;
@@ -50,11 +52,9 @@ const char *mast_host_home(const char *root) {
     snprintf(from, sizeof from, "%s/Helpers", real);
     snprintf(to, sizeof to, "%s/Helpers", made);
     int good = !mkdir(made, 0755) && !mkdir(to, 0755);
-    static const char *const apps[] = {"mast-host.app", "mast-host-game.app", "mast-host-arm.app", "mast-host-arm-game.app",
-        "mast-host-own.app", "mast-host-own-game.app"};
-    for (int i = 0; good && i < (int)(sizeof apps / sizeof *apps); i++) {
-        snprintf(from, sizeof from, "%s/Helpers/%s", real, apps[i]);
-        snprintf(to, sizeof to, "%s/Helpers/%s", made, apps[i]);
+    for (int i = 0; good && i < MAST_HOSTS; i++) {
+        snprintf(from, sizeof from, "%s/Helpers/%s", real, mast_hosts[i]);
+        snprintf(to, sizeof to, "%s/Helpers/%s", made, mast_hosts[i]);
         // The build for Rosetta 2 has none for ARM64 programs.
         if (i && access(from, F_OK)) continue;
         good = !copyfile(from, to, NULL, COPYFILE_DATA | COPYFILE_STAT | COPYFILE_RECURSIVE | COPYFILE_NOFOLLOW);

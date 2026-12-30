@@ -37,7 +37,7 @@ MORE = {
     'broker': ('tests/processes/broker.sh', {}), 'debug': ('tests/processes/debug.sh', {}), 'debugserver': ('tests/processes/debugserver.sh', {}), 'crash': ('tests/processes/crash.sh', {}),
     'rules': ('tests/processes/rules.sh', {}), 'choices': ('tests/processes/choices.sh', {}), 'engines': ('tests/processes/engines.sh', {}), 'options': ('tests/processes/options.sh', {}),
     'mods': ('tests/processes/mods.sh', {}), 'logs': ('tests/processes/logs.sh', {}), 'found': ('tests/processes/found.sh', {}), 'runtimes': ('tests/processes/runtimes.sh', {}), 'offline': ('tests/sockets/offline.sh', {}),
-    'confined': ('tests/sandbox/files.sh', {}), 'cards': ('tests/graphics/cards.sh', {}), 'hooks': ('tests/graphics/hooks.sh', {}), 'mixed': ('tests/graphics/mixed.sh', {}), 'calls': ('tests/graphics/calls.sh', {}), 'layouts': ('tests/graphics/layouts.sh', {}), 'quit': ('tests/processes/quit.sh', {}), 'together': ('tests/processes/together.sh', {}), 'leftovers': ('tests/processes/leftovers.sh', {}), 'ending': ('tests/processes/ending.sh', {}), 'atonce': ('tests/processes/atonce.sh', {}), 'place': ('tests/processes/place.sh', {}), 'memory': ('tests/processes/memory.sh', {}),
+    'confined': ('tests/sandbox/files.sh', {}), 'boxes': ('tests/sandbox/files.sh box', {}), 'cards': ('tests/graphics/cards.sh', {}), 'hooks': ('tests/graphics/hooks.sh', {}), 'mixed': ('tests/graphics/mixed.sh', {}), 'calls': ('tests/graphics/calls.sh', {}), 'layouts': ('tests/graphics/layouts.sh', {}), 'quit': ('tests/processes/quit.sh', {}), 'together': ('tests/processes/together.sh', {}), 'leftovers': ('tests/processes/leftovers.sh', {}), 'ending': ('tests/processes/ending.sh', {}), 'atonce': ('tests/processes/atonce.sh', {}), 'place': ('tests/processes/place.sh', {}), 'memory': ('tests/processes/memory.sh', {}),
     'm4': ('tests/exit/m4.sh', {}), 'ole32': ('tests/ole/run.sh', {'BITS': '32'}),
 }
 for name in 'audio input net gdiplus drawing media services'.split():
@@ -49,12 +49,12 @@ APART = {'corpus': 'needs build/corpus', 'stress': 'needs build/downloads', 'exi
 # Suites that show windows at one place or measure what others change: one at a time.
 # What the build for Rosetta 2 hasn't got: --all leaves these out there.
 OTHERS = {'arm': 'ARM64 programs', 'translator': 'the translator', 'tape': 'recording'}
-ALONE = {'display', 'ddraw', 'graphics', 'gui', 'm4', 'cards', 'net64', 'net32', 'printing', 'intel', 'voice'}
+ALONE = {'boxes', 'display', 'ddraw', 'graphics', 'gui', 'm4', 'cards', 'net64', 'net32', 'printing', 'intel', 'voice'}
 # Suites with programs of the Mac's own that load the package or a part of it: they have to be for the package's processor.
-HOSTED = set('framework exit sandbox confined services64 services32 drawing64 drawing32 gui'.split())
+HOSTED = set('framework exit sandbox confined boxes services64 services32 drawing64 drawing32 gui'.split())
 # Which suites a changed file is for, by the start of its path; what isn't here gets the first row's.
 AFTER = [
-    ('', 'framework processes system'), ('host/sockets', 'sockets offline net64'), ('host/confine', 'confined offline sandbox place'),
+    ('', 'framework processes system'), ('host/sockets', 'sockets offline net64'), ('host/confine', 'confined boxes offline sandbox place'), ('host/folders', 'framework confined'), ('host/home', 'memory confined boxes'),
     ('host/bridge', 'bridge calls audio64 audio32 input64'), ('host/calls', 'bridge calls hooks'), ('host/ui', 'gui display voice'), ('host/web', 'webview'), ('runtime/src/webview', 'webview'), ('host/leftovers', 'leftovers'), ('host/quit', 'quit'), ('runtime/src/quit', 'together quit input64'), ('runtime/src/peers', 'together processes'), ('runtime/src/process', 'ending processes'), ('runtime/src/registry', 'atonce system'), ('runtime/src/start', 'place processes framework'), ('runtime/src/narrow_exception', 'ending narrow'), ('host/voice', 'voice'), ('runtime/src/voice', 'voice'), ('runtime/src/oleacc', 'voice ole'), ('runtime/src/uia', 'voice ole'), ('runtime/src/acclib', 'voice ole'), ('host/draw', 'gui drawing64'), ('host/launch', 'launching gui'), ('host/tape', 'tape'), ('host/threads', 'threads tape'), ('host/dispatch', 'threads tape'),
     ('host/bundles', 'launching gui'), ('host/arm', 'arm'), ('host/ec', 'arm framework'), ('host/intel', ''), ('cpu/', 'translator threads tape'), ('runtime/src/arm', 'arm'), ('runtime/src/ec', 'arm'), ('runtime/src/hlsl', 'shaders'), ('runtime/src/d3dcompiler', 'shaders'), ('runtime/src/d3dreflect', 'shaders'), ('runtime/src/d3dold', 'shaders'), ('runtime/src/dxbc', 'shaders'), ('runtime/src/choices', 'choices engines options'),
     ('runtime/src/msi', 'msi setups'), ('runtime/src/crt', 'cxx crt32 oldcrt streams'), ('runtime/src/cxx', 'cxx cxx32 oldcrt'), ('runtime/src/oldest', 'oldcrt'), ('runtime/src/streams', 'streams'), ('runtime/src/gdi', 'gui gdiplus64'),

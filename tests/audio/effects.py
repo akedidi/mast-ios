@@ -63,6 +63,12 @@ elif name in ('room', 'waves'):     # it sounds on when the tone is over, and le
     true('after the tone', a, a > 0.003)
     true('later', b, 0 < b < a / 1.5)
     true('the other side', c, c > 0.003)
+elif name == 'steady':              # none at all: a tone is silent for one sample at a time
+    holes, run = 0, 0
+    for v in left[start:start + 29 * rate // 10]:
+        run = run + 1 if abs(v) < 1e-4 else 0
+        holes += run == 8
+    true('holes', holes, holes == 0)
 elif name == 'late':                # holes at the first of four stops at most: later ones are bridged
     parts = [loud(left, t, t + 2) for t in range(0, 2900, 2)]
     holes = [2 * i for i in range(1, len(parts)) if parts[i] < 0.02 <= parts[i - 1]]

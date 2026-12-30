@@ -19,7 +19,7 @@ for bits in 64 32; do
   at=$out/$bits; mkdir -p "$at/plug" "$at/lib"
   flags="-O1 -Wall -Wno-cast-function-type"
   # An import library for each, by its name and the function's.
-  for one in far:far_f near:near_f base:base_up user:user_f missing:missing_f extra:far_f; do
+  for one in far:far_f near:near_f base:base_up user:user_f missing:missing_f extra:far_f second:second_f; do
     printf 'LIBRARY %s.dll\nEXPORTS\n %s\n' "${one%:*}" "${one#*:}" > "$at/lib/x.def"
     "$tool" -d "$at/lib/x.def" -l "$at/lib/lib${one%:*}.a"
   done
@@ -36,6 +36,11 @@ for bits in 64 32; do
   mkdir -p "$at/added"; cp "$at/far.dll" "$at/added/added.dll"; cp "$at/far.dll" "$at/current/here.dll"; cp "$at/far.dll" "$at/plug/extra.dll"
   $gcc $flags -shared -DWHOLE "$here/broken.c" -o "$at/plug/whole.dll" -L"$at/lib" -lextra
   $gcc $flags "$here/dlls.c" -o "$at/dlls.exe"
+  # Those that are in no file by their names.
+  $gcc $flags -shared "$here/inner.c" -o "$at/inner.box" -L"$at/lib" -lfar -lsecond
+  $gcc $flags -shared -DSECOND "$here/inner.c" -o "$at/second.box"
+  $gcc $flags -shared -DFREE "$here/inner.c" -o "$at/free.dll"
+  $gcc $flags "$here/inside.c" -o "$at/inside.exe" -L"$at/lib" -lnear
   $gcc $flags "$here/imports.c" -o "$at/imports.exe" -L"$at/lib" -lnear
   # A shader compiler that needs what no C runtime has, in a folder of its own, and one of a version that Mast doesn't have.
   mkdir -p "$at/system"
@@ -79,5 +84,30 @@ linked: 00000000 1" "$(start system/linked.exe)"
 ending: 1 checks, 0 failed
   user goes, base 1
   base goes" "$(start dlls.exe ending)"
+  # The same with functions of the program's before those of ntdll that find and map DLLs, which only pass on what they are asked.
+  said "the same through the program" "forwarded: 5 checks, 0 failed
+  refuses starts, base 1
+  refuses goes, base 1
+  base goes
+failing: 5 checks, 0 failed
+  base goes
+beside: 5 checks, 0 failed
+$without
+flags: 19 checks, 0 failed
+$without
+folders: 11 checks, 0 failed
+proxy: 4 checks, 0 failed" "$(for part in forwarded failing beside flags folders; do start dlls.exe $part patched; done; MAST_GAME_OVERRIDE=version.dll=n,b start dlls.exe proxy patched)"
+  said "DLLs that only the program has" "as-it-is: 23 checks, 0 failed
+moved: 23 checks, 0 failed
+another: 17 checks, 0 failed" "$(for part in as-it-is moved another; do start inside.exe $part | grep -v 'goes$'; done)"
+  said "one that loads more while it is asked" "again: 12 checks, 0 failed" "$(start inside.exe again | grep -v 'goes$')"
+  said "functions that only pass it on, and one that refuses" "  base goes
+  base goes
+passes: 6 checks, 0 failed
+  base goes
+refuses: 2 checks, 0 failed" "$(start inside.exe passes; start inside.exe refuses)"
+  said "functions put there before the program starts" "child: 3 checks, 0 failed
+helper: 10 checks, 0 failed" "$(start inside.exe helper)"
+  said "an export outside its DLL" "outside: 7 checks, 0 failed" "$(start inside.exe outside)"
 done
 [ $failed = 0 ] && echo "dlls: passed" || { echo "dlls: FAILED"; exit 1; }

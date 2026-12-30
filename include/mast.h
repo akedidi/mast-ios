@@ -218,6 +218,9 @@ void mast_report_free(mast_report *report);
 /* A container is the C: drive and the registry of one program and of all that it starts. mast_container_for gives
    the one that belongs to a program, and makes it if there is none. */
 mast_status mast_container_for(const char *exe_path, mast_container **out);
+/* The same for a program in a folder that the person added in Mast's app as one game's, and MAST_NOT_FOUND for any other. All programs in
+   such a folder have one container, whatever their names, and mast_launch gives each its own arguments and folder to start in. */
+mast_status mast_folder_container(const char *exe_path, mast_container **out);
 mast_status mast_container_open(const char *id, mast_container **out);
 mast_status mast_container_list(mast_container ***out, size_t *count);
 const char *mast_container_id(const mast_container *container);

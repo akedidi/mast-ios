@@ -74,3 +74,6 @@ for place in shared "$own"; do
   rm "$MAST_CONTAINERS/$place/Windows/SysWOW64/msvcp140.dll"
 done
 echo "mast check: a blocked program and a DLL beside it, as expected"
+
+# Game folders with several programs.
+"$PWD/$here/folders.sh"

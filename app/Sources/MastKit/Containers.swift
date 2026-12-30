@@ -29,6 +29,16 @@ public struct Container: Identifiable, Sendable, Equatable {
         }.sorted { ($0.isEmpty ? 1 : 0, -$0.size, $0.name) < ($1.isEmpty ? 1 : 0, -$1.size, $1.name) }
     }
 
+    /// The programs' containers with their names, without a look at what is in them.
+    public static func names(in places: Places) -> [(id: String, name: String)] {
+        Files.names(in: places.containers).filter(GameFolders.isContainer).compactMap { id in
+            let folder = places.containers.appending(path: id), real = Files.real(folder)
+            guard Files.isFolder(real) else { return nil }
+            let launchers = Launcher.allCases.filter { Launcher.program(of: $0, in: folder) != nil }.map(\.name)
+            return (id, launchers.isEmpty ? label(of: real) ?? id : launchers.joined(separator: ", "))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// The name that the core gave it.
     static func label(of folder: URL) -> String? {
         var bytes = [UInt8](repeating: 0, count: 1024)

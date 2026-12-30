@@ -26,6 +26,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include "hosts.h"
 
 extern char **environ;
 
@@ -66,15 +67,47 @@ static void add(Text *t, const char *s, size_t n) {
     t->at[t->size += n] = 0;
 }
 static void say(Text *t, const char *s) { add(t, s, strlen(s)); }
+static void quoted(Text *t, const char *path) {
+    for (const char *c = path; *c; c++) { if (*c == '"' || *c == '\\') say(t, "\\"); add(t, c, 1); }
+}
+static void about(Text *t, const char *rule, const char *path) { say(t, rule); quoted(t, path); say(t, "\"))\n"); }
 // A folder and all in it, as it really is: the sandbox knows no links. The operation is the one that was denied: the Mac takes a
 // rule about it before one about file-read*, wherever it stands. Not a whole disk's root, nor all users'.
 static void allow(Text *t, const char *path, int writes) {
     char real[PATH_MAX];
     if (!path || !*path || !realpath(path, real)) return;
     if (!strcmp(real, "/") || !strcmp(real, "/Users") || !strcmp(real, "/Volumes")) return;
-    say(t, writes ? "(allow file-read-data file-write* (subpath \"" : "(allow file-read-data (subpath \"");
-    for (const char *c = real; *c; c++) { if (*c == '"' || *c == '\\') say(t, "\\"); add(t, c, 1); }
-    say(t, "\"))\n");
+    about(t, writes ? "(allow file-read-data file-write* (subpath \"" : "(allow file-read-data (subpath \"", real);
+}
+// The app that this process runs from and the others of mast-host beside it, which isn't always in the framework, see host/home.c. AppKit
+// looks into its own app for whatever it shows, and ends the process if it can't. What the program starts gets one of them too, and has
+// this same sandbox. Those apps by their names, and nothing else that lies there.
+//
+// They are started, so nobody in the sandbox may change them, or put something in their place: not in the folder that has Helpers, and no
+// folder over it gets another name. This comes after all that is allowed.
+static void helpers(Text *t) {
+    static const char inside[] = "/Contents/MacOS/mast-host";
+    char path[PATH_MAX], real[PATH_MAX], app[PATH_MAX + 64], there[PATH_MAX];
+    uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) || !realpath(path, real)) return;
+    size_t n = strlen(real), end = sizeof inside - 1;
+    if (n <= end || strcmp(real + n - end, inside)) return;
+    real[n - end] = 0;
+    char *slash = strrchr(real, '/');
+    if (!slash || slash == real) return;
+    *slash = 0;
+    for (int i = 0; i < MAST_HOSTS; i++) {
+        // No link to somewhere else, and none in place of the program.
+        if (snprintf(app, sizeof app, "%s/%s%s", real, mast_hosts[i], inside) >= (int)sizeof app || !realpath(app, there) || strcmp(app, there)) continue;
+        about(t, "(allow process-exec* (literal \"", app);
+        app[strlen(app) - end] = 0;
+        about(t, "(allow file-read-data (subpath \"", app);
+    }
+    slash = strrchr(real, '/');
+    if (slash == real) return;
+    *slash = 0;
+    about(t, "(deny file-write* (subpath \"", real);
+    while ((slash = strrchr(real, '/')) && slash != real) { *slash = 0; about(t, "(deny file-write* (literal \"", real); }
 }
 static void allow_in_home(Text *t, const char *name, int writes) {
     char path[PATH_MAX];
@@ -153,9 +186,18 @@ static int wants_name(const char *path, size_t size) {
     struct stat st;
     return snprintf(at, sizeof at, "%.*sMetaEditor64.exe", (int)size, path) < (int)sizeof at && !stat(at, &st) && S_ISREG(st.st_mode);
 }
+// Of a program in a folder that the person added, see host/folders.c, that whole folder. `size` is how much of the path it is, with its slash.
+size_t mast_folder_drive(const char *program, size_t size) { size_t up = wants_name(program, size) ? above(program, size) : 0; return up ? up : size; }
+static size_t added(const char *program) {
+    const char *folder = getenv("MAST_FOLDER");
+    size_t size = folder ? strlen(folder) : 0;
+    return size > 1 && !strncmp(program, folder, size) && program[size] == '/' ? size + 1 : 0;
+}
 static size_t root_of(const char *program) {
     const char *slash = strrchr(program, '/');
     if (!slash) return 0;
+    // In the sandbox never more than that folder.
+    if (added(program)) return alone ? added(program) : mast_folder_drive(program, added(program));
     size_t size = (size_t)(slash - program) + 1, steps = 0;
     if (wants_name(program, size)) { size_t up = above(program, size); return up ? up : size; }
     int binaries = 0;
@@ -192,6 +234,7 @@ int64_t mast_is_loose(const char *program) {
     return !slash || !of_one(program, (size_t)(slash - program) + 1);
 }
 size_t mast_folder_above(const char *path, size_t size) { return above(path, size); }
+size_t mast_folder_of_one(const char *path, size_t size) { return of_one(path, size); }
 
 // At the process's start: 0, or which of the two can't be kept from the program: 1 the network, 2 the files. Above those eight bits is
 // what `root_of` says.
@@ -225,9 +268,7 @@ int64_t mast_confine(const char *container, const char *resources, const char *p
             char real[PATH_MAX];
             if (realpath(path, real)) {
                 allow(&t, real, 0);
-                say(&t, "(allow process-exec* (subpath \"");
-                for (const char *c = real; *c; c++) { if (*c == '"' || *c == '\\') say(&t, "\\"); add(&t, c, 1); }
-                say(&t, "\"))\n");
+                about(&t, "(allow process-exec* (subpath \"", real);
             }
             allow(&t, container, 1);
             // What add-ons for every program installed, which start.rt opens beside it.
@@ -244,11 +285,13 @@ int64_t mast_confine(const char *container, const char *resources, const char *p
             // What macOS's own libraries read of the user's.
             const char *read[] = { "Library/Fonts", "Library/Preferences", "Library/Keyboard Layouts", "Library/Input Methods", "Library/ColorSync", "Library/Audio", "Library/Spelling" };
             for (size_t i = 0; i < sizeof read / sizeof *read; i++) allow_in_home(&t, read[i], 0);
-            // The folders and files that whoever started Mast names, as for caches elsewhere.
+            // The folders and files that whoever started Mast names, as for caches elsewhere. Not where the copies of mast-host are: they are
+            // no program's to change.
             for (char **e = environ; *e; e++) {
                 char *value = strchr(*e, '=');
-                if (value && value[1] == '/' && !strncmp(*e, "MAST_", 5) && strncmp(*e, "MAST_GAME_", 10) && strncmp(*e, "MAST_SET_", 9)) allow(&t, value + 1, 1);
+                if (value && value[1] == '/' && !strncmp(*e, "MAST_", 5) && strncmp(*e, "MAST_GAME_", 10) && strncmp(*e, "MAST_SET_", 9) && strncmp(*e, "MAST_HOST_HOME=", 15)) allow(&t, value + 1, 1);
             }
+            helpers(&t);
         }
         char *why = NULL;
         if (sandbox_init(t.at, 0, &why)) { if (why) { if (getenv("MAST_LOG")) fprintf(stderr, "mast: the Mac's sandbox: %s\n", why); sandbox_free_error(why); } }

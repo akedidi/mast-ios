@@ -235,7 +235,12 @@ fn is_package(s: &Mac, path: u64) -> bool {
 }
 /// The container of a package: the one that it lies in, or its own, by its size and its beginning.
 fn container_for_package(s: &Mac, path: u64) -> Result<u64, u64> {
-    let id = match around(s, path)? { Some(id) => id, None => {
+    let within = around(s, path)?;
+    if within == None {
+        let (size, record) = added(s, path);
+        if size != 0 { let (name, n) = last_of(path, size); return make_container(s, peek(record), name, n); }
+    }
+    let id = match within { Some(id) => id, None => {
         let file = mac::open_path(path, O_READ).map_err(host_error)?;
         let b = scratch(s, 65544);
         fill(b, 0, 65544);
@@ -347,9 +352,18 @@ fn remember(s: &Mac, program: u64, id: u64) {
     s.close(file);
 }
 
+/// What the person wrote down for the game folder that a program is in, see host/folders.c: how much of the program's path that folder is, or
+/// 0, and the addresses of its container's id, of where the program starts, and of its arguments up to a 0.
+fn added(s: &Mac, program: u64) -> (u64, u64) { let to = scratch(s, 0x10000); (host::mast_folder_find(program, to, 0x10000), to) }
+/// The last name of the path that the first `size` bytes are.
+fn last_of(path: u64, size: u64) -> (u64, u64) { let mut n = size; while n > 0 && peek8(path + n - 1) != 47 { n -= 1; } (path + n, size - n) }
+
 fn identity(s: &Mac, program: u64, facts: &Facts, make: bool) -> Result<Option<u64>, u64> {
     if let Some(id) = around(s, program)? { return Ok(Some(id)); }
     if is_addon(s, program, facts) == 1 { return Ok(Some(shared_id(s))); }
+    // Nothing is written into the folder for it: once the person takes it out of Mast, all is as it was before.
+    let (size, record) = added(s, program);
+    if size != 0 { return Ok(Some(peek(record))); }
     if let Some(id) = remembered(s, program) { return Ok(Some(id)); }
     let id = match own_identity(s, facts) {
         // Games with an engine's own texts were in one container all together. Whoever has that one keeps it.
@@ -419,11 +433,10 @@ fn make_shared(s: &Mac) -> Result<u64, u64> { let mut n = Buffer::new(s); n.text
 fn container_for(s: &Mac, program: u64, facts: &Facts) -> Result<u64, u64> {
     let Some(id) = identity(s, program, facts, true)? else { return Err(SYSTEM_ERROR); };
     if text_is(id, SHARED) { return make_shared(s); }
-    // Its name is the product's, or else the file's.
-    let (name, size) = if usable(facts.product) && !of_engine(facts.product) && own_identity(s, facts) != None { narrow(s, facts.product) } else {
-        let mut n = length(program);
-        while n > 0 && peek8(program + n - 1) != 47 { n -= 1; }
-        (program + n, length(program) - n)
+    // Its name is the product's, or else the file's. That of a game's folder has the folder's.
+    let folder = host::mast_folder_find(program, 0, 0);
+    let (name, size) = if folder != 0 { last_of(program, folder) } else if usable(facts.product) && !of_engine(facts.product) && own_identity(s, facts) != None { narrow(s, facts.product) } else {
+        last_of(program, length(program))
     };
     make_container(s, id, name, size)
 }
@@ -925,7 +938,9 @@ fn start(s: &Mac, path: u64, arguments: u64, o: u64) -> Result<u64, u64> {
     if windows > 1 || (windows == 1 && option(o, 48, true) == 0) { return Err(INVALID_ARGUMENT); }
     let (on_event, ctx) = (option(o, 56, true), option(o, 64, true));
     let work = option(o, 8, true);
+    let mut starts_in = work != 0;
     let work = if work != 0 { real(s, work)? } else { words(s, b"") };
+    let (folder, record) = added(s, program);
     let place = if chosen != 0 { peek(chosen + C_PATH) } else {
         let c = if package { container_for_package(s, program)? } else { let facts = look(s, program)?; container_for(s, program, &facts)? };
         let mut b = Buffer::new(s);
@@ -940,12 +955,31 @@ fn start(s: &Mac, path: u64, arguments: u64, o: u64) -> Result<u64, u64> {
     a.u64(program);
     a.u64(work);
     a.u64(words(s, b"3"));
-    let mut i = 0u64;
+    // The program's own arguments in a folder that the person added come first.
+    let mut i = 2u64;
+    while folder != 0 && peek(record + 8 * i) != 0 { a.u64(peek(record + 8 * i)); i += 1; }
+    i = 0;
     while arguments != 0 && peek(arguments + 8 * i) != 0 { a.u64(peek(arguments + 8 * i)); i += 1; }
     a.u64(0);
     let mut e = Buffer::new(s);
     let mut own = peek(host::_NSGetEnviron());
-    while own != 0 && peek(own) != 0 { if !starts(peek(own), b"MAST_SHARED=") { e.u64(peek(own)); } own += 8; }
+    while own != 0 && peek(own) != 0 {
+        if starts(peek(own), b"MAST_START_IN=") { starts_in = true; }
+        if !starts(peek(own), b"MAST_SHARED=") && !starts(peek(own), b"MAST_FOLDER=") { e.u64(peek(own)); }
+        own += 8;
+    }
+    if folder != 0 {
+        let mut b = Buffer::new(s);
+        b.text(b"MAST_FOLDER=");
+        b.bytes(program, folder);
+        e.u64(b.ended());
+        if !starts_in && peek(record + 8) != 0 {
+            let mut b = Buffer::new(s);
+            b.text(b"MAST_START_IN=");
+            add(&mut b, peek(record + 8));
+            e.u64(b.ended());
+        }
+    }
     // The add-ons for every program are in the folder of containers, but the container itself may be a link to another disk.
     let mut told = Buffer::new(s);
     told.text(b"MAST_SHARED=");

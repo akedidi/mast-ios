@@ -148,6 +148,9 @@ mast_log runtime::host::mast_log ii>i
 mast_dll_at runtime::host::mast_dll_at iiiii>i
 mast_game_folder runtime::host::mast_game_folder i>i
 mast_is_loose runtime::host::mast_is_loose i>i
+mast_folder_find runtime::host::mast_folder_find iii>i
+mast_folder_fits runtime::host::mast_folder_fits i>i
+mast_folders_tell runtime::host::mast_folders_tell >i
 mast_lacks_say runtime::host::mast_lacks_say ii>i
 mast_cannot_start runtime::host::mast_cannot_start ii>i
 mast_trace_held runtime::host::mast_trace_held i>i
@@ -297,6 +300,7 @@ mast_ec_helper runtime::host::mast_ec_helper i>i
 mast_ec_put_thunk runtime::host::mast_ec_put_thunk i>i
 mast_ec_library runtime::host::mast_ec_library i>i
 mast_ec_breaks runtime::host::mast_ec_breaks ii>i
+mast_ec_gone runtime::host::mast_ec_gone ii>i
 mast_ec_code runtime::host::mast_ec_code ii>i
 mast_ec_data runtime::host::mast_ec_data ii>i
 mast_taped runtime::host::mast_taped >i

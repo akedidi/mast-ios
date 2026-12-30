@@ -48,7 +48,9 @@ extension Model {
             let choice = choice(game), launchers = launchers
             begins(game.name, game: game.id, phase: .window)
             Task {
-                guard let start = (try? await Command.aside { Start(game, choice: choice, launchers: launchers) }) ?? nil else { return explain(game, L("play.noprogram", game.name)) }
+                guard let start = (try? await Command.aside { Start(game, choice: choice, launchers: launchers) }) ?? nil else {
+                    return explain(game, game.own?.shared == nil ? L("play.noprogram", game.name) : L("gamefolder.nofile", game.program ?? game.name))
+                }
                 run(framework.process(for: start, settings: settings, places: places), name: game.name, launcher: launchers.first { $0.program == start.program }?.launcher, game: game)
             }
             return
@@ -188,9 +190,24 @@ extension Model {
         panel.allowedContentTypes = ["exe"].compactMap { UTType(filenameExtension: $0) }
         guard panel.runModal() == .OK, let program = panel.url.map(Files.real) else { return }
         let folder = program.deletingLastPathComponent()
-        if let there = others.first(where: { $0.folder.path == folder.path }) { game = there.id; return }
-        settings.own.append(OwnGame(name: program.deletingPathExtension().lastPathComponent, folder: folder.path, program: program.lastPathComponent))
-        game = folder.path
+        // It is in a folder that is one game already.
+        if let around = settings.folderGame(around: program) {
+            let path = String(program.path.dropFirst(around.folder.count + 1))
+            if around.shared?.programs.contains(where: { $0.path == path }) == true { game = around.id } else { look(into: URL(filePath: around.folder), adding: [path]) }
+            return
+        }
+        let beside = others.filter { $0.folder.path == folder.path }
+        if let there = beside.first(where: { $0.own == nil || ($0.own?.program ?? program.lastPathComponent) == program.lastPathComponent }) { game = there.id; return }
+        let new = OwnGame(name: program.deletingPathExtension().lastPathComponent, folder: folder.path, program: program.lastPathComponent)
+        guard !beside.isEmpty, canAddFolders, let framework else { return add(new) }
+        // Two programs of one folder are one game, but not where many lie that have nothing to do with each other.
+        Task {
+            if (try? await Command.aside { framework.fit(folder) }) == .yes { look(into: folder, adding: [program.lastPathComponent]) } else { add(new) }
+        }
+    }
+    private func add(_ new: OwnGame) {
+        settings.own.append(new)
+        game = new.id
     }
 
     func isOwn(_ game: Game) -> Bool { settings.own.contains { $0.id == game.app } }

@@ -127,6 +127,7 @@ pub mod nt;
 pub mod object;
 pub mod ole;
 pub mod own;
+pub mod patched;
 pub mod path;
 pub mod pe;
 pub mod process;

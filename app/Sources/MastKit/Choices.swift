@@ -99,7 +99,8 @@ public enum Choices {
         settings.knownLibraries = (now + away).sorted()
     }
 
-    static func isAway(_ path: String, volumes: URL) -> Bool {
+    /// Whether what should be at a path is on a drive that isn't there.
+    public static func isAway(_ path: String, volumes: URL) -> Bool {
         let start = volumes.path + "/"
         guard path.hasPrefix(start), let name = path.dropFirst(start.count).split(separator: "/").first else { return false }
         return !Files.isFolder(volumes.appending(path: String(name)))

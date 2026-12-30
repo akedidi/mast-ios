@@ -203,7 +203,7 @@ static void wasapi() {
 }
 // A game that writes 10 ms each time it is told to and is 35 ms late four times, as SDL's sound thread does under load. The
 // first times are heard; from then on the engine keeps enough in reserve.
-static void late() {
+static void paced(int stopping) {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     IMMDeviceEnumerator *e; IMMDevice *d; IAudioClient *c; IAudioRenderClient *r; WAVEFORMATEX *mix;
     OK(CoCreateInstance(CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL, IID_IMMDeviceEnumerator, (void **)&e));
@@ -221,7 +221,7 @@ static void late() {
     OK(c->Start());
     while (done < total) {
         if (WaitForSingleObject(event, 1000)) { fail("no event", __LINE__, 0); return; }
-        if (stops < 4 && done >= mix->nSamplesPerSec * (UINT64)(1 + stops) / 2) { stops++; Sleep(35); }
+        if (stops < stopping && done >= mix->nSamplesPerSec * (UINT64)(1 + stops) / 2) { stops++; Sleep(35); }
         OK(c->GetCurrentPadding(&waiting));
         CHECK(waiting <= size);
         if (waiting > each) continue;
@@ -234,6 +234,9 @@ static void late() {
     OK(c->Stop());
     r->Release(); c->Release(); d->Release(); e->Release();
 }
+static void late() { paced(4); }
+// The same without a stop, for a device that takes more than 10 ms at a time.
+static void steady() { paced(0); }
 // The Mac's own device, with silence only: it takes what it is given in time, its clock goes as the Mac's does, and what
 // is written waits no longer than the program's buffer and one of the device's.
 static void device() {
@@ -1019,7 +1022,7 @@ static void resets() {
     CHECK(resets_now == 6000);
 }
 int main(int count, char **names) {
-    static const struct { const char *name; void (*run)(); } all[] = { { "wasapi", wasapi }, { "spatial", spatial }, { "late", late }, { "device", device }, { "capture", capture }, { "xaudio2", xaudio2 }, { "xaudio27", xaudio27 }, { "unconverted", unconverted }, { "dsound", dsound }, { "waveout", waveout }, { "resets", resets }, { "timers", timers }, { "midi", midi }, { "files", files }, { "effects", effects }, { "more", more }, { "routes", routes }, { "corners", corners } };
+    static const struct { const char *name; void (*run)(); } all[] = { { "wasapi", wasapi }, { "spatial", spatial }, { "late", late }, { "steady", steady }, { "device", device }, { "capture", capture }, { "xaudio2", xaudio2 }, { "xaudio27", xaudio27 }, { "unconverted", unconverted }, { "dsound", dsound }, { "waveout", waveout }, { "resets", resets }, { "timers", timers }, { "midi", midi }, { "files", files }, { "effects", effects }, { "more", more }, { "routes", routes }, { "corners", corners } };
     for (int i = 1; i < count; i++) for (auto &t : all) if (!strcmp(names[i], t.name)) { t.run(); printf("%s: done\n", t.name); }
     return failures != 0;
 }

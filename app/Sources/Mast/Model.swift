@@ -58,6 +58,8 @@ final class Model {
     private(set) var steams: [URL] = []
     /// The game whose page is open.
     var game: String?
+    /// The folder that is being made one game, or changed.
+    var folderWork: FolderWork?
     /// What couldn't be saved, or started, and what helps.
     var trouble: String? { didSet { remedy = nil } }
     var remedy: Remedy?
@@ -100,6 +102,9 @@ final class Model {
     var around: Surroundings.Result?
 
     var picker: PickerRequest?
+    /// The view for a controller, while it is there.
+    var big: BigPicture?
+    let pads = Pads()
 
     /// The engines' caches, counted when a page shows them. `nil` while they are.
     private(set) var caches: [ShaderCaches.Program]?
@@ -138,7 +143,8 @@ final class Model {
 
     /// From the sidebar, Games is the list again, not the game that was open.
     func open(_ new: Section) {
-        game = nil
+        leaveBigPicture()
+        (game, folderWork) = (nil, nil)
         old = moving == nil ? nil : old
         (said, trouble) = (nil, nil)
         section = new
@@ -175,6 +181,8 @@ final class Model {
         }
         afterUpdate()
         lookForServer()
+        pads.act = { [weak self] in self?.act($0) }
+        pads.start()
     }
 
     func findFramework() {
@@ -237,7 +245,7 @@ final class Model {
         if settings.more.log == true || settings.games.values.contains(where: { $0.more.log == true }) {
             try? FileManager.default.createDirectory(at: places.logs, withIntermediateDirectories: true)
         }
-        do { try Choices.write(settings, to: places) } catch { trouble = L("trouble.save") }
+        do { try Choices.write(settings, to: places); try GameFolders.write(settings.own, to: places) } catch { trouble = L("trouble.save") }
     }
 
     func applyAppearance() {

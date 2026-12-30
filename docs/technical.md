@@ -29,6 +29,7 @@ build/mast.framework/Helpers/mast run program.exe arguments   # or: inspect, che
 | `mast debug` | Starts a program for the Mac's `lldb`: see [A debugger for a program](specification.md#a-debugger-for-a-program) |
 | `mast apps` | Lists the Mac's apps of Windows programs, adds one, or brings them up to date: see [Starting programs](launching.md) |
 | `mast containers` | Lists the containers, gives the path of one, or deletes it |
+| `mast folders` | Lists the [game folders](containers.md#a-game-with-several-programs) that were added, or says whether a folder can be one |
 | `mast doctor` | Looks whether this Mac has what Mast needs |
 
 ## How it is built
@@ -87,7 +88,7 @@ tests/graphics/run.sh             # a program with each graphics engine
 tests/audio/run.sh                # also tests/input, media, services, net, drawing, gdiplus: a bridge each; BITS=32 for 32-bit programs
 tests/msi/run.sh                  # Windows Installer
 tests/setups/run.sh               # what redistributables need: INF files, the assembly cache, reg, regsvr32 and the other small programs
-tests/shaders/run.sh              # d3dcompiler_47.dll and versions 33 to 43: reflection, disassembly, the compiler, and what Direct3D 9 and 11 draw with its shaders
+tests/shaders/run.sh              # d3dcompiler_47.dll and versions 33 to 43: reflection, disassembly, the compiler, what Direct3D 9 and 11 draw with its shaders, and what Direct3D 9 draws with each instruction of its shader models
 tests/ole/run.sh                  # COM, documents, XML; also tests/system, tests/display, tests/urls
 tests/dotnet/build.sh && tests/dotnet/run.sh   # .NET programs on Mono
 tests/dotnet10/run.sh             # .NET 10 on Microsoft's runtime

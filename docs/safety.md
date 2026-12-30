@@ -20,6 +20,9 @@ Before a downloaded program runs for the first time, Mast asks once. It says whe
 | **No network** | The program and all it starts can't reach the internet | `mast run --no-network` | `network off` |
 | **Sandbox** | macOS itself keeps the program from your other files, the Keychain and other apps | `mast run --sandbox` | `sandbox on` |
 
+The program's own folder is open to it in the sandbox. For a program in [a game folder that you added](containers.md#a-game-with-several-programs), that is the
+whole folder. So Mast takes no folder that holds more than a game.
+
 The last column goes into [the game's options](launching.md#options-of-a-game-and-which-engine-draws-it).
 
 ## Why the sandbox isn't always on

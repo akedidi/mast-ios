@@ -179,6 +179,9 @@ pub fn mast_log(a: u64, b: u64) -> u64 { 0 }
 pub fn mast_dll_at(a: u64, b: u64, c: u64, d: u64, e: u64) -> u64 { 0 }
 pub fn mast_game_folder(a: u64) -> u64 { 0 }
 pub fn mast_is_loose(a: u64) -> u64 { 0 }
+pub fn mast_folder_find(program: u64, to: u64, size: u64) -> u64 { 0 }
+pub fn mast_folder_fits(folder: u64) -> u64 { 0 }
+pub fn mast_folders_tell() -> u64 { 0 }
 pub fn mast_lacks_say(a: u64, b: u64) -> u64 { 0 }
 pub fn mast_cannot_start(a: u64, b: u64) -> u64 { 0 }
 /// Whether MAST_TRACE_LATER holds the trace back, see `mast_ui_main` in host/ui.m.
@@ -324,5 +327,6 @@ pub fn mast_ec_helper(a: u64) -> u64 { 0 }
 pub fn mast_ec_put_thunk(a: u64) -> u64 { 0 }
 pub fn mast_ec_library(a: u64) -> u64 { 0 }
 pub fn mast_ec_breaks(a: u64, b: u64) -> u64 { 0 }
+pub fn mast_ec_gone(a: u64, b: u64) -> u64 { 0 }
 pub fn mast_ec_code(a: u64, b: u64) -> u64 { 0 }
 pub fn mast_ec_data(a: u64, b: u64) -> u64 { 0 }

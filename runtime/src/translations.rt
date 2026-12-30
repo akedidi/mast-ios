@@ -184,8 +184,8 @@ fn wanted(s: &Mac) -> bool {
     off == 0 || peek8(off) == 0
 }
 
-/// The modules that are the program's own, not Mast's.
-fn own_module(m: u64) -> bool { peek(m + module::STATE) & module::SYSTEM == 0 }
+/// The modules that are the program's own, not Mast's, and have a file that mast-translate can load.
+fn own_module(m: u64) -> bool { peek(m + module::STATE) & (module::SYSTEM | module::NO_FILE) == 0 }
 
 /// The hash of an image: of its headers and its executable sections as they are at its preferred base, so that it is the same wherever the
 /// image was mapped. The translations move with the image when they load, see `x86_load`. False if it isn't readable.
@@ -438,6 +438,19 @@ fn say(s: &Mac, m: u64, base: u64, what: u64, what_size: u64, key: u64, length: 
     s.tell(b.at, b.size);
 }
 
+/// Whether this process asked for a translation of the image before; from now on it did. Programs load and free the same DLL over and over,
+/// and each time would start another process until the first one is done, or for good where it can't write.
+fn asked(s: &Mac, name: u64, length: u64) -> bool {
+    let mut hash = 0xCBF29CE484222325u64;
+    for i in 0..length { hash = (hash ^ peek8(name + i)).wrapping_mul(0x100000001B3); }
+    let mut it = s.p(ASKED);
+    while it != 0 { if peek(it + 8) == hash { return true; } it = peek(it); }
+    let it = crate::own::keep(16);
+    poke(it, s.p(ASKED)); poke(it + 8, hash);
+    s.set_p(ASKED, it);
+    false
+}
+
 /// LoadLibrary brought images, from module number `from` on: those in the cache are loaded, and mast-translate is
 /// started for the others, which it loads as this process did, see MAST_TRANSLATE_ALSO.
 pub fn loaded_later(s: &Mac, from: u64) {
@@ -458,7 +471,8 @@ pub fn loaded_later(s: &Mac, from: u64) {
         if !own_module(m) { continue; }
         let Some((name, length)) = key(s, m) else { continue; };
         let taken = secret != 0 && take(s, fd, secret, name, length, m);
-        if !follow(s, fd, name, length, m, taken) && taken { continue; }
+        if !follow(s, fd, name, length, m, taken) && taken || asked(s, name, length) { continue; }
+        say(s, m, peek(m + module::BASE), words(s, b"a process to translate"), 22, 0, 0);
         // The paths of those that missed, in UTF-8, apart by |, which no path of Windows has.
         if missed { also.byte(124); }
         let (at, n, _) = crate::text::narrow(s, crate::text::UTF8, module::full_path(m), 63);

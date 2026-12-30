@@ -37,6 +37,9 @@ play waveout 1000 0.25 1
 play resets
 play timers
 play unconverted 1000 0.25 1
+# Devices that take 512 and 1024 frames at a time, from a program that writes 480.
+for device in null null:48000:2:512 null:48000:2:1024; do MAST_AUDIO=$device play steady effect; done
+MAST_AUDIO=null:48000:2:512 play wasapi 1000 0.25 1
 # A device of 96000 Hz, as a Mac's own can be set to, and one with six channels.
 for device in null:96000 null:44100:6; do
   export MAST_AUDIO=$device

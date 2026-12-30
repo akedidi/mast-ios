@@ -48,6 +48,7 @@ static struct {
     int (*signer)(const char *, char *, size_t);
     mast_status (*app_add)(const char *, mast_container *);
     int (*is_addon)(const char *);
+    mast_status (*folder_container)(const char *, mast_container **);
     mast_status (*apps_update)(void);
     mast_status (*lacks)(const char *, mast_container *, uint32_t, mast_lack ***, size_t *);
     void (*lacks_free)(mast_lack **, size_t);
@@ -89,6 +90,7 @@ static BOOL load_framework(void) {
     mast.container_for = dlsym(h, "mast_container_for");
     mast.signer = dlsym(h, "mast_signer");
     mast.is_addon = dlsym(h, "mast_is_addon");
+    mast.folder_container = dlsym(h, "mast_folder_container"); // since 1.0.41
     mast.app_add = dlsym(h, "mast_app_add");
     mast.apps_update = dlsym(h, "mast_apps_update");
     // An app made by this version may load an older framework, which has none of these.
@@ -621,7 +623,9 @@ static const char *download_of(const mast_lack *l) {
     NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
     NSString *program = info[@"MastProgram"];
     mast_container *container = NULL;
-    if (!program || mast.container_open([info[@"MastContainer"] UTF8String], &container) != MAST_OK) {
+    // Of a program in a folder that the person added to Mast, the folder's container, which may be another since this app was made.
+    BOOL added = program && [info[@"MastKind"] isEqual:@"own"] && mast.folder_container && mast.folder_container([program fileSystemRepresentation], &container) == MAST_OK;
+    if (!program || (!added && mast.container_open([info[@"MastContainer"] UTF8String], &container) != MAST_OK)) {
         opened_something = YES;
         [self complain:@"The program's files are gone." about:program ?: @"" because:@"Its container was deleted. Install the program again to use it."];
         [self quitIfIdle];

@@ -1288,6 +1288,20 @@ const SECTION_SHARED: u64 = 96;
 const SECTION_NOTE: u64 = 112;
 /// Whether its creator gave it a DACL of its own: no handle then gets more access than the one it is made from.
 const SECTION_SEALED: u64 = 104;
+/// Of an image's section that the loader made by way of the program's own NtCreateSection: a record of where its first view is, or 0
+/// before that, and what `pe::map` tells of the hash. That view is the loader's then, as if it had mapped the file itself.
+const SECTION_LOADER: u64 = 120;
+/// How large the second part is.
+pub const LOADER_HASH: u64 = 40;
+/// Marks the section of a handle so, if it is one of this file's image. A program's NtCreateSection may give anything.
+pub fn for_loader<S: Sys>(s: &S, h: u64, id: u64, volume: u64) {
+    let Ok(o) = object::get(s, h, SECTION) else { return; };
+    let file = peek(o + SECTION_FILE);
+    if id == 0 || file == 0 || peek(o + SECTION_PROTECT) & IMAGE_SECTION == 0 || peek(o + SECTION_LOADER) != 0 { return; }
+    if peek(file + crate::file::ID) == id && peek(file + crate::file::VOLUME) == volume { poke(o + SECTION_LOADER, keep(8 + LOADER_HASH)); }
+}
+/// The record of such a section, or 0.
+pub fn loader_view<S: Sys>(s: &S, h: u64) -> u64 { match object::get(s, h, SECTION) { Ok(o) => peek(o + SECTION_LOADER), Err(_) => 0 } }
 const FILE_MAP_COPY: u64 = 1;
 const FILE_MAP_WRITE: u64 = 2;
 const FILE_MAP_EXECUTE: u64 = 0x20;
@@ -1496,6 +1510,7 @@ fn keep_c(c: u64) -> u64 { let k = keep(24); crate::own::copy(k, c, 18); k }
 pub fn section_closed<S: Sys>(s: &S, o: u64) {
     let file = peek(o + SECTION_FILE);
     if file != 0 { object::release(s, file); }
+    if peek(o + SECTION_LOADER) != 0 { give_back(peek(o + SECTION_LOADER)); }
     if peek(o + SECTION_NOTE) != 0 { s.unshare(peek(o + SECTION_SHARED), peek(o + SECTION_NOTE) - 1); give_back(peek(o + SECTION_SHARED)); }
     let memory = peek(o + SECTION_MEMORY);
     if memory != 0 {
@@ -1567,7 +1582,7 @@ pub fn new_view_in<S: Sys>(s: &S, h: u64, access: u64, offset: u64, size: u64, a
     let o = object::get(s, h, SECTION)?;
     if !may_view(s, h, access) { return Err(ACCESS_DENIED); }
     let (total, p, file) = (peek(o + SECTION_SIZE), peek(o + SECTION_PROTECT), peek(o + SECTION_FILE));
-    if p & IMAGE_SECTION != 0 { return image_view(s, file, offset, size, at); }
+    if p & IMAGE_SECTION != 0 { return image_view(s, o, file, offset, size, at); }
     if offset & grain != 0 { return Err(MAPPED_ALIGNMENT); }
     if offset >= total { return Err(INVALID_VIEW_SIZE); }
     let length = if size == 0 { total - offset } else { size };
@@ -1600,9 +1615,15 @@ pub fn new_view_in<S: Sys>(s: &S, h: u64, access: u64, offset: u64, size: u64, a
 }
 /// A view of an image's section: the whole image, laid out as the loader lays out one, with its sections' rights
 /// and moved to where the view is. Partial: its pages are the view's own, and not the file's.
-fn image_view<S: Sys>(s: &S, file: u64, offset: u64, size: u64, at: u64) -> Result<u64, u64> {
+fn image_view<S: Sys>(s: &S, o: u64, file: u64, offset: u64, size: u64, at: u64) -> Result<u64, u64> {
     if offset != 0 { return Err(INVALID_VIEW_SIZE); }
     let fd = peek(file + crate::file::FD);
+    let loader = peek(o + SECTION_LOADER);
+    if loader != 0 && peek(loader) == 0 && at == 0 {
+        let (base, _) = crate::pe::map(s, fd, loader + 8)?;
+        poke(loader, base);
+        return Ok(base);
+    }
     let (h, b) = match crate::pe::read_headers(s, fd) { Ok(x) => x, Err(_) => return Err(INVALID_IMAGE_FORMAT) };
     if size != 0 && size > h.size { return Err(INVALID_VIEW_SIZE); }
     let whole = match s.stat_open(fd) { Ok(stat) => stat.size, Err(_) => return Err(ACCESS_DENIED) };

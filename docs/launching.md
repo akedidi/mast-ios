@@ -25,6 +25,9 @@ Double-click the `.exe` where it lies. Mast.app opens it.
 
 A program that you drop on Mast's app, or choose there with **Run a program**, is opened the same way.
 
+To have a game in the app's list, choose **Add a game…** under **Other games**. A folder with a launcher, the game and its tools is one game with
+[**Add a game folder…**](containers.md#a-game-with-several-programs).
+
 An installer gets no app; what it installs does, from its shortcuts. Mast knows installers by the words that Windows'
 own installer detection looks for.
 
@@ -172,7 +175,7 @@ loader. ReShade's own setup was tried by hand: it finds the game, installs, and 
 
 ## For apps that use the framework
 
-`include/mast.h` has `mast_app_add`, `mast_apps_update`, `mast_program_icon`, `mast_signer` and `mast_is_addon`. In the Terminal:
+`include/mast.h` has `mast_app_add`, `mast_apps_update`, `mast_program_icon`, `mast_signer`, `mast_is_addon` and `mast_folder_container`. In the Terminal:
 
 ```
 mast apps                    lists them

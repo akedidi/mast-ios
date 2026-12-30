@@ -1,0 +1,199 @@
+// Copyright 2026 MetalSharp
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Programs that have DLLs which are in no file, only in the program itself: they put code of their own at the beginning of the functions of
+//! ntdll that Windows' loader finds and maps DLLs with, and answer for those files there. Tools that make one file of a program and its DLLs
+//! do that, and so do mods that show a program another folder. Mast's loader needs none of these functions, and goes by them only when one
+//! of them no longer begins as Mast made it: NtQueryAttributesFile for each place of the search, then NtOpenFile, NtCreateSection with
+//! SEC_IMAGE, NtMapViewOfSection and NtClose, and NtUnmapViewOfSection when the DLL goes. What the program maps is the module then.
+//!
+//! Mast's own DLLs don't come this way. They stand for those that Windows has as \KnownDlls, which every process shares.
+//!
+//! The runtime's lock is free while the program's code runs, as in every call of it. The loader's own is held, as on Windows. That code may
+//! load DLLs itself, so whoever calls these looks again at what is loaded.
+
+use crate::effects::*;
+use crate::k_base;
+use crate::module;
+use crate::own::{Buffer, Wide, copy, keep, scratch};
+use crate::pe::{self, Headers, Image};
+use crate::process::guest_keep;
+use crate::state::*;
+use crate::status::*;
+use crate::vm;
+
+const ATTRIBUTES: u64 = 0;
+const OPEN: u64 = 1;
+const CREATE: u64 = 2;
+const MAP: u64 = 3;
+const CLOSE: u64 = 4;
+const UNMAP: u64 = 5;
+/// By these numbers. The first four are those that a DLL can come from.
+const NAMES: [&[u8]; 6] = [b"NtQueryAttributesFile", b"NtOpenFile", b"NtCreateSection", b"NtMapViewOfSection", b"NtClose", b"NtUnmapViewOfSection"];
+const SOURCES: u64 = 4;
+/// In the list of them: the address, and the 16 bytes that it began with. No stub is shorter, and no jump longer.
+const EACH: u64 = 24;
+
+/// Notes how they begin, before any code of the program's has run and before another process can write here.
+pub fn remember<S: Sys>(s: &S, ntdll: u64) {
+    let list = keep(EACH * NAMES.len() as u64);
+    for i in 0..NAMES.len() {
+        let (e, at) = (list + EACH * i as u64, module::own(s, ntdll, NAMES[i]));
+        if at == 0 { return; }
+        poke(e, at);
+        copy(e + 8, at, 16);
+    }
+    s.set_p(NT_CODE, list);
+}
+fn changed<S: Sys>(s: &S, which: u64) -> bool {
+    let e = s.p(NT_CODE) + EACH * which;
+    match s.span(peek(e), 16, READ) { Ok(at) => peek(at) != peek(e + 8) || peek(at + 8) != peek(e + 16), Err(_) => false }
+}
+/// Whether the program has its own version of one that a DLL can come from. It is asked at each load, and costs next to nothing.
+pub fn any<S: Sys>(s: &S) -> bool {
+    if s.p(NT_CODE) == 0 { return false; }
+    for i in 0..SOURCES { if changed(s, i) { return true; } }
+    false
+}
+
+/// Calls one, whoever's it is now: a status.
+fn ask<S: Sys>(s: &S, which: u64, arguments: &[u64]) -> u64 {
+    match s.call(peek(s.p(NT_CODE) + EACH * which), arguments) { Ok(status) => status & 0xFFFFFFFF, Err(_) => ACCESS_VIOLATION }
+}
+fn bad(status: u64) -> bool { status >> 31 != 0 }
+
+// What they are given lies in the program's memory: OBJECT_ATTRIBUTES, the UNICODE_STRING of the name, an IO_STATUS_BLOCK, the handles of the
+// file and the section, the view's base and size, FILE_BASIC_INFORMATION, and the name.
+const NAME: u64 = 48;
+const IO: u64 = 64;
+const FILE: u64 = 80;
+const SECTION: u64 = 88;
+const VIEW: u64 = 96;
+const SIZE: u64 = 104;
+const FACTS: u64 = 112;
+const TEXT: u64 = 160;
+fn told<S: Sys>(s: &S, path: Wide) -> Result<u64, u64> {
+    // The names of NT's objects are taken as they are: no slash twice, and no dots.
+    let path = crate::path::full(s, path);
+    let mut b = Buffer::new(s);
+    b.ascii(b"\\??\\");
+    b.wide(if path.starts(b"\\\\?\\") || path.starts(b"\\\\.\\") { path.from(4) } else { path });
+    let name = b.done();
+    // A UNICODE_STRING has no room for more.
+    if name.count > 0x7FFE { return Err(OBJECT_NAME_NOT_FOUND); }
+    let at = guest_keep(s, TEXT + 2 * name.count + 2);
+    if at == 0 { return Err(NO_MEMORY); }
+    match describe(s, at, name) { Ok(()) => Ok(at), Err(_) => { crate::crt::guest_free(s, at); Err(ACCESS_VIOLATION) } }
+}
+fn describe<S: Sys>(s: &S, at: u64, name: Wide) -> Result<(), Fault> {
+    let word = s.word(at);
+    s.clear(at, TEXT)?;
+    s.w32(at, 6 * word)?;
+    s.wp(at + 2 * word, at + NAME)?;
+    s.w32(at + 3 * word, 0x40)?; // OBJ_CASE_INSENSITIVE
+    s.w16(at + NAME, 2 * name.count)?;
+    s.w16(at + NAME + 2, 2 * name.count + 2)?;
+    s.wp(at + NAME + word, at + TEXT)?;
+    s.give_wide(at + TEXT, name)
+}
+
+/// Whether there is such a file, as the program's own NtQueryAttributesFile has it. None if it has none, and then what the disk has counts.
+pub fn there<S: Sys>(s: &S, path: Wide) -> Option<bool> {
+    if s.p(NT_CODE) == 0 || !changed(s, ATTRIBUTES) { return None; }
+    let Ok(at) = told(s, path) else { return Some(false); };
+    let status = ask(s, ATTRIBUTES, &[at, at + FACTS]);
+    let folder = match s.r32(at + FACTS + 32) { Ok(bits) => bits & 0x10 != 0, Err(_) => true };
+    crate::crt::guest_free(s, at);
+    Some(!bad(status) && !folder)
+}
+
+/// What came of `map`: where the image is, whether it still has to be moved to there, and `loader_view`'s part for the hash if the view is
+/// the loader's own of the very file on the disk, or 0.
+#[derive(Clone, Copy)]
+pub struct Mapped { pub base: u64, pub moves: bool, pub own: u64 }
+
+/// Has the program map a DLL. `id` and `volume` are of the file that the disk has at that path, or 0.
+pub fn map<S: Sys>(s: &S, path: Wide, id: u64, volume: u64) -> Result<Mapped, u64> {
+    let at = told(s, path)?;
+    let r = map_at(s, at, id, volume);
+    crate::crt::guest_free(s, at);
+    r
+}
+fn map_at<S: Sys>(s: &S, at: u64, id: u64, volume: u64) -> Result<Mapped, u64> {
+    // FILE_READ_DATA, FILE_EXECUTE and SYNCHRONIZE; shared for reading and deleting; FILE_NON_DIRECTORY_FILE and FILE_SYNCHRONOUS_IO_NONALERT.
+    let status = ask(s, OPEN, &[at + FILE, 0x100021, at, at + IO, 5, 0x60]);
+    if bad(status) { return Err(status); }
+    let Ok(file) = s.rp(at + FILE) else { return Err(ACCESS_VIOLATION); };
+    let r = map_file(s, at, file, id, volume);
+    ask(s, CLOSE, &[file]);
+    r
+}
+fn map_file<S: Sys>(s: &S, at: u64, file: u64, id: u64, volume: u64) -> Result<Mapped, u64> {
+    // SECTION_QUERY, _MAP_READ and _MAP_EXECUTE; PAGE_EXECUTE.
+    let status = ask(s, CREATE, &[at + SECTION, 0xD, 0, 0, 0x10, k_base::SEC_IMAGE, file]);
+    if bad(status) { return Err(status); }
+    let Ok(section) = s.rp(at + SECTION) else { return Err(ACCESS_VIOLATION); };
+    // If all of them only pass on what they are asked, it is the DLL that the loader would have mapped, and comes to be just that.
+    k_base::for_loader(s, section, id, volume);
+    // This process; ViewShare; PAGE_EXECUTE_WRITECOPY.
+    let status = ask(s, MAP, &[section, 0xFFFFFFFFFFFFFFFF, at + VIEW, 0, 0, 0, at + SIZE, 1, 0, 0x80]);
+    let base = match s.rp(at + VIEW) { Ok(base) => base, Err(_) => 0 };
+    let record = k_base::loader_view(s, section);
+    let own = if record != 0 && base != 0 && peek(record) == base { let hash = scratch(s, k_base::LOADER_HASH); copy(hash, record + 8, k_base::LOADER_HASH); hash } else { 0 };
+    ask(s, CLOSE, &[section]);
+    if bad(status) { return Err(status); }
+    if base == 0 || base & 0xFFF != 0 { return Err(INVALID_IMAGE_FORMAT); }
+    // STATUS_IMAGE_MACHINE_TYPE_MISMATCH.
+    if status == 0x4000000E { unmap(s, base); return Err(INVALID_IMAGE_FORMAT); }
+    // STATUS_IMAGE_NOT_AT_BASE says that "local fixups must be performed on this image". With any other it is as it has to be.
+    Ok(Mapped { base, moves: status == IMAGE_NOT_AT_BASE, own })
+}
+/// Has the program take away what it mapped.
+pub fn unmap<S: Sys>(s: &S, base: u64) { ask(s, UNMAP, &[0xFFFFFFFFFFFFFFFF, base]); }
+
+/// Reads the headers of an image that the program put into memory. It may be a view, or memory of any kind that it copied the image to.
+pub fn headers<S: Sys>(s: &S, base: u64) -> Result<Headers, u64> {
+    let mut n = 0u64;
+    while n < pe::START && s.span(base + n, 4096, READ).is_ok() { n += 4096; }
+    if n == 0 { return Err(INVALID_IMAGE_FORMAT); }
+    // The Mac lets nobody write to the pages of a view that only reads, and the loader has to.
+    if let Some((_, _, first, _, _, _, kind)) = vm::query(s, base) { if kind == vm::MEM_MAPPED && first & 0xFF == 0x02 { return Err(INVALID_IMAGE_FORMAT); } }
+    pe::headers(base, n, pe::START)
+}
+/// Moves such an image to where it is.
+pub fn relocate<S: Sys>(s: &S, base: u64, h: &Headers) -> Result<(), u64> {
+    if h.base == base { return Ok(()); }
+    // What it changes may lie in pages that the program gave their last rights already.
+    let end = base + round_up(h.size, 4096);
+    let mut runs = Buffer::new(s);
+    let mut at = base;
+    let mut r = Ok(());
+    while at < end && r.is_ok() {
+        let Some((from, _, _, length, state, protect, _)) = vm::query(s, at) else { return Err(INVALID_IMAGE_FORMAT); };
+        let next = least(from + length, end);
+        if state == vm::MEM_COMMIT {
+            match vm::protect(s, at, next - at, if protect & 0xF0 != 0 { 0x40 } else { 0x04 }) {
+                Ok(_) => { runs.u64(at); runs.u64(next - at); runs.u64(protect); }
+                Err(e) => { r = Err(e); }
+            }
+        }
+        at = next;
+    }
+    if r.is_ok() { r = pe::relocate(s, base, h); }
+    if r.is_ok() { pe::base_field(base, h.at, base); }
+    let mut i = 0u64;
+    while i < runs.size / 24 {
+        let run = runs.at + 24 * i;
+        let _ = vm::protect(s, peek(run), peek(run + 8), peek(run + 16));
+        i += 1;
+    }
+    r
+}
+/// Whether such an image has ARM64 code for x86-64 programs. That runs only from a file, whose pages the Mac can have as code.
+pub fn is_mixed<S: Sys>(s: &S, base: u64, h: &Headers) -> bool { h.machine == 0x8664 && crate::ec::is_mixed(s, Image { base, size: h.size }) }
+/// Whether it has nothing but .NET's own code, see `pe::only_il`.
+pub fn only_il<S: Sys>(s: &S, base: u64, h: &Headers) -> bool {
+    let i = Image { base, size: h.size };
+    let (at, size) = i.directory(s, 14);
+    h.managed && size >= 20 && match i.at(s, at, 20) { Ok(c) => peek32(c + 16) & 1 != 0, Err(_) => false }
+}

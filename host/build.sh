@@ -55,6 +55,7 @@ compile -Wall -Werror -O2 -c host/changes.c -o build/host/changes.o
 compile -Wall -Werror -O2 -I . -c host/readers.c -o build/host/readers.o
 compile -Wall -Werror -Wno-deprecated-declarations -O2 -c host/sockets.c -o build/host/sockets.o
 compile -Wall -Werror -Wno-deprecated-declarations -O2 -c host/confine.c -o build/host/confine.o
+compile -Wall -Werror -O2 -I . -c host/folders.c -o build/host/folders.o
 compile -Wall -Werror -O2 -c host/share.c -o build/host/share.o
 compile -Wall -Werror -O2 -I . -c host/lock.c -o build/host/lock.o
 compile -Wall -Werror -Wno-deprecated-declarations -O2 -I . -c host/tape.c -o build/host/tape.o
@@ -157,9 +158,10 @@ for one in mast-host mast-host-game; do
 done
 # And both for a graphics runtime that a person added in the app: code for the Mac that somebody else signed, or nobody. Only these two
 # load it, for the programs that it was chosen for, see OWN_CODE in runtime/src/launch.rt. macOS knows them as a program of its own:
-# they have another identifier, none of Mast's groups, and not the microphone, so what a person allowed Mast isn't the runtime's.
+# they have another identifier and none of Mast's groups. They may ask for the microphone, as the others: a game doesn't lose its voice
+# chat for its graphics.
 plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool true "$work/entitlements.plist"
-for right in com.apple.application-identifier com.apple.developer.team-identifier com.apple.security.device.audio-input; do plutil -remove "${right//./\\.}" "$work/entitlements.plist"; done
+for right in com.apple.application-identifier com.apple.developer.team-identifier; do plutil -remove "${right//./\\.}" "$work/entitlements.plist"; done
 for one in mast-host mast-host-game; do
   own=$version/Helpers/${one/mast-host/mast-host-own}.app
   cp -R "$version/Helpers/$one.app" "$own"

@@ -83,6 +83,12 @@ if wanted ec; then
     "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/leaves.c -o "$out/ec/leaves.exe" && try "ARM64EC: functions without x86-64 code" "$out/ec/leaves.exe" || failed=$((failed + 1))
     "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/stopped.c -ld3d12 -o "$out/ec/stopped.exe" && try "ARM64EC: threads that are stopped during a fault" "$out/ec/stopped.exe" || failed=$((failed + 1))
     "$tools/arm64ec-w64-mingw32-clang++" -O1 -Wall -static tests/arm/ec/often.cpp -ld3d12 -ldxguid -o "$out/ec/often.exe" && try "ARM64EC: calls of Direct3D 12 that are made all the time" "$out/ec/often.exe" || failed=$((failed + 1))
+    "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/protect.c -o "$out/ec/protect.exe" && try "ARM64EC: x86-64 code that writes to pages as others shut them or give them back" "$out/ec/protect.exe" || failed=$((failed + 1))
+    if "$tools/arm64ec-w64-mingw32-clang" -O1 -Wall tests/arm/ec/races.c -o "$out/ec/races.exe"; then
+        try "ARM64EC: x86-64 code that writes to pages as others shut them" "$out/ec/races.exe"
+        echo "== the same with a bridge"
+        timeout 120 "$mast" run "$out/ec/races.exe" d3d12.dll || { echo "FAILED: with a bridge, status $?"; failed=$((failed + 1)); }
+    else failed=$((failed + 1)); fi
     flags=(-O1 -Wall -fms-extensions)
     # Each with the other kind of DLL: what both do with the same locks, and the program's own checks with x86-64 code to compare.
     for pair in "arm64ec x86_64" "x86_64 arm64ec"; do
