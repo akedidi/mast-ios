@@ -121,19 +121,11 @@ struct LauncherSavedDownload: Equatable {
 }
 
 enum LaunchArguments {
-    // Small explicit grammar: whitespace separates arguments, double quotes
-    // group them. Backslashes stay literal, including Windows paths.
+    // Keep Mast's original Windows quoting/backslash semantics. The bounds
+    // are those of the iOS native launch packet, not a different grammar.
     static func parse(_ text: String) throws -> [String] {
         guard text.utf8.count <= 8192, !text.contains("\0") else { throw LibraryFailure(L10n.text("Les arguments sont trop longs ou contiennent un caractère invalide.")) }
-        var result: [String] = [], token = "", quoted = false, started = false
-        for char in text {
-            if char == "\"" { quoted.toggle(); started = true }
-            else if char.isWhitespace && !quoted {
-                if started { result.append(token); token = ""; started = false }
-            } else { token.append(char); started = true }
-        }
-        guard !quoted else { throw LibraryFailure(L10n.text("Fermez les guillemets des arguments de lancement.")) }
-        if started { result.append(token) }
+        let result = Start.words(text)
         guard result.count <= 57 else { throw LibraryFailure(L10n.text("Utilisez au plus 57 arguments de lancement.")) }
         return result
     }

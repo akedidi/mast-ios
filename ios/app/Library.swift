@@ -56,6 +56,7 @@ struct GameSettings: Codable, Equatable {
     var launcherStore: String? = nil
     var windowsEnvironment: String? = nil
     var launchThroughStore: Bool? = nil
+    var launchExecutable: String? = nil
     var hidden = false
     var inputMode = "trackpad"
     var pointerSensitivity = 1.0
@@ -251,10 +252,12 @@ struct GameSettings: Codable, Equatable {
             let inferred = IOSStorePaths.program(game.id, documents: documents, resources: resources).map { IOSStorePaths.environment(of: $0, documents: documents) }
             let plan = try IOSStoreLaunch.plan(profile: game.id, game: record, environment: profile.windowsEnvironment ?? inferred,
                                                userArguments: arguments, throughClient: profile.launchThroughStore ?? true,
+                                               start: profile.launchExecutable.flatMap { $0.isEmpty ? nil : $0 },
                                                snapshot: snapshot, documents: documents, resources: resources)
+            let choices = try IOSStoreLaunch.choices(for: plan, game: record, arguments: profile.launchArguments, start: profile.launchExecutable, documents: documents)
             profile.save(game.id)
             activeID = game.id
-            guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment, arguments: plan.arguments) else {
+            guard MastFrontend.startProgram(plan.executable, profile: plan.profile, environment: plan.environment, arguments: plan.arguments, choices: choices) else {
                 message = L10n.text("Le moteur n’a pas accepté ce lancement. Les fichiers et les réglages sont conservés."); return
             }
             refresh()
@@ -883,6 +886,9 @@ struct GameSettingsView: View {
             if let detected = model.detectedGames[game.id] {
                 LabeledContent(L10n.text("Boutique"), value: detected.launcher.name)
                 LabeledContent(L10n.text("Environnement"), value: model.windowsEnvironments.first(where: { $0.id == detected.environment })?.name ?? detected.environment)
+                TextField(L10n.text("Exécutable"), text: Binding(get: { settings.launchExecutable ?? "" }, set: { settings.launchExecutable = $0.isEmpty ? nil : $0 }))
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityIdentifier("program.launchExecutable")
                 if detected.launcher.startArguments(detected.number) != nil {
                     Toggle(L10n.text("Lancer via le client de la boutique"), isOn: Binding(get: { settings.launchThroughStore ?? true }, set: { settings.launchThroughStore = $0 }))
                 }

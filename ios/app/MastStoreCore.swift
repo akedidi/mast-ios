@@ -856,3 +856,61 @@ public enum Stores {
 }
 
 // END MastKit/Stores.swift
+
+// Platform adapter: only the two launch choices used by the original Start.
+public struct GameChoice: Sendable {
+    public var start: String?
+    public var arguments: String?
+    public init(start: String? = nil, arguments: String? = nil) { self.start = start; self.arguments = arguments }
+}
+
+// Original launch selection and Windows argument parser from MastKit/Play.swift
+public struct Start: Sendable, Equatable {
+    public var program: URL
+    /// `nil` is the container that the core has for this program.
+    public var container: String?
+    public var arguments: [String] = []
+
+    /// A program of a launcher's: itself, or one of its games.
+    public init(_ launcher: Launcher.Installed, arguments: [String] = []) {
+        program = launcher.program
+        container = launcher.container
+        self.arguments = arguments
+    }
+
+    /// A game that isn't Steam's. One that a launcher in Mast installed is started by that launcher where it has a way for it. Any other
+    /// is started itself, beside its launcher if that is in Mast. The core leaves the options `start` and `arguments` out for a
+    /// program that a person names, so they are put in here. `nil` if there is no program to start.
+    public init?(_ game: Game, choice: GameChoice, launchers: [Launcher.Installed]) {
+        let launcher = launchers.first { $0.launcher == game.store }
+        if let launcher, game.byLauncher, choice.start == nil, let own = launcher.launcher.startArguments(game.number) {
+            self.init(launcher, arguments: own)
+            return
+        }
+        guard let path = choice.start ?? game.program ?? Stores.program(in: game.folder), GameFiles.canStart(path) else { return nil }
+        let program = game.folder.appending(path: path)
+        guard Files.isFile(program) else { return nil }
+        self.init(program: program, container: launcher?.container, arguments: choice.arguments.map(Self.words) ?? [])
+    }
+    private init(program: URL, container: String?, arguments: [String]) { self.program = program; self.container = container; self.arguments = arguments }
+
+    /// A line of arguments as Windows programs take it apart: at spaces, but not between quotes. Backslashes count only before a quote:
+    /// two are one, and one that is left over makes the quote a letter. So `"D:\Mods\\" -x` is two words.
+    public static func words(_ line: String) -> [String] {
+        var words: [String] = [], word = "", open = false, any = false
+        var rest = line[...]
+        while let c = rest.popFirst() {
+            if c == "\\" {
+                var count = 1
+                while rest.first == "\\" { rest.removeFirst(); count += 1 }
+                let quote = rest.first == "\""
+                word += String(repeating: "\\", count: quote ? count / 2 : count)
+                if quote, count % 2 == 1 { word.append(rest.removeFirst()) }
+                any = true
+            } else if c == "\"" { open.toggle(); any = true } else if !open, c == " " || c == "\t" {
+                if any { words.append(word); (word, any) = ("", false) }
+            } else { word.append(c); any = true }
+        }
+        return any ? words + [word] : words
+    }
+}

@@ -95,6 +95,8 @@ It is asked for once each time the app is opened, before the first program that 
 - **A microphone, MIDI music without an instrument attached, writing films, and videos decoded by the graphics chip.**
 - **More than eight programs at a time**: the first and seven that it starts.
 
+The seven launcher integrations use the original MastKit store readers and launch selection; game arguments reach launcher-started children through the original core choices format. See [launcher integration and remaining acceptance gaps](../ios/LAUNCHERS.md), including missing Steam sign-in sequencing and x86 client execution.
+
 The Apple-SDK build connects file notifications, WebKit, PDF/AirPrint, document selectors and accessibility to native iOS services. Persistent translations are experimental and opt-in; installed component lookup is available, but verified automatic installers are not. See [native service status and validation limits](../ios/NATIVE-SERVICES.md). These integrations are not yet validated through a Windows application.
 
 This local development port also builds Mast's DirectDraw (2D), Direct2D/DirectWrite/WIC, GDI+ and COM services bridges.

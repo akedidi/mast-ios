@@ -42,3 +42,25 @@ static BOOL frontend_is_msi(const char *path) {
     int f = open(path, O_RDONLY | O_CLOEXEC); if (f < 0) return NO;
     BOOL ok = pread(f, bytes, 8, 0) == 8 && !memcmp(bytes, signature, 8); close(f); return ok;
 }
+
+// The launcher writes the original core choices format into its own support
+// directory; other launches restore the caller's original override/default.
+static BOOL frontend_choices_file(id value) {
+    if (![value isKindOfClass:NSString.class]) return NO;
+    NSString *root = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/Mast/LauncherChoices"];
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:value error:nil];
+    return frontend_inside(value, NSHomeDirectory()) && frontend_inside(value, root)
+        && [attributes[NSFileType] isEqual:NSFileTypeRegular] && [attributes[NSFileSize] unsignedLongLongValue] <= 256 * 1024
+        && [NSFileManager.defaultManager isReadableFileAtPath:value];
+}
+static void frontend_apply_choices(NSString *choices) {
+    static NSString *original;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *given = getenv("MAST_CHOICES");
+        original = given ? [NSString stringWithUTF8String:given] : nil;
+    });
+    NSString *path = choices.length ? choices : original;
+    if (path) setenv("MAST_CHOICES", path.UTF8String, 1);
+    else unsetenv("MAST_CHOICES");
+}
