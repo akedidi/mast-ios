@@ -3,6 +3,7 @@
 """Run a Windows validation program on the Duo, optionally with Mast's JIT."""
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 import subprocess

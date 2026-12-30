@@ -58,18 +58,50 @@ In our tests, Apple’s `com.apple.developer.kernel.increased-memory-limit` enti
 
 **No patches from Madeira’s Wine core were incorporated into Mast’s core.** Mast’s reservation and memory adaptations are specific to this port. Results depend on the device and signing profile; Memory+ alone does not resolve every V8 allocation request. See the [Madeira Memory+ guide](https://github.com/willfaust/Madeira/blob/bbe835dea74c158cd93e5fa5f418316b9aedee0a/docs/guides/17-memory-plus.md) and [detailed credits](ios/dev/CREDITS.md).
 
-## Build and try it
+## Installation
+
+**This beta is available as source code only. There is no ready-to-install IPA, TestFlight invitation or App Store build yet.** Installation currently requires building and signing the app on a Mac. A complete build from a fresh checkout still needs independent validation; the steps below describe the development workflow used for this port.
+
+### 1. Prepare your Mac and iPhone
+
+You need an **Apple silicon Mac**, full **Xcode** with the iOS SDK and Metal tools, Rust, Python 3.9+, LLVM 23, CMake/Ninja and an Apple account configured in Xcode. Use a physical **iOS arm64 device**, enable **Developer Mode** in Settings → Privacy & Security, connect it by USB, unlock it and trust the Mac when prompted.
+
+The host deployment target is iOS 17.4; documented device tests used iOS 27.3. FSR4 requires iOS 26+ and an Apple9+ GPU; MetalFX frame generation uses the iOS 27+ path. Memory requirements vary by program. These tests do not establish compatibility with every iPhone.
+
+### 2. Get the sources and build
+
+Clone into a path **without spaces**:
 
 ```sh
 git clone --branch ios --recurse-submodules https://github.com/akedidi/mast-ios.git
 cd mast-ios/ios/dev
 ```
 
-The [developer guide](ios/dev/README.md) covers pinned dependencies, building, graphics resource preparation, signing with your own account and testing. Additional sources live in `ios/app/` and `ios/dev/`; Mullion adaptations are supplied as a separate patch. [Source versions](ios/dev/sources.json) · [Beta notes](ios/dev/CHANGELOG.md).
+Follow the [developer guide: prepare and build](ios/dev/README.md#prepare-and-build) to prepare the pinned inputs and compile the core, required bridges and app. Direct3D games need the graphics bridge; Control also needs the media bridge. [Optional FSR4 resources](ios/dev/README.md#optional-fsr4-resources) must be prepared separately: models and prebuilt runtimes are not included.
 
-Xcode and an iOS arm64 device are required. The host deployment target is iOS 17.4; documented physical-device tests used iOS 27.3. Advanced graphics features have higher requirements. JIT requires debugger assistance using Mast’s protocol after each full app restart. No game files, Apple certificates, provisioning profiles or signed IPA are included. Use your own copies of programs.
+### 3. Sign and install on your iPhone
 
-Under Mast’s rules, the quick Rust core is reserved for local tests. Binary distribution will require the Rattle core, its validation and compliance with the applicable licenses. A complete build of this publication snapshot from a fresh checkout has not yet been performed; on-device results come from the local development workspace.
+After building, run the following from `ios/dev`. Find your device identifier with the first command; replace `YOUR_DEVICE_ID`, `YOUR_TEAM_ID` and the example bundle identifier with your own values:
+
+```sh
+xcrun devicectl list devices
+python3 scripts/sign_ios.py --device YOUR_DEVICE_ID --team YOUR_TEAM_ID --bundle io.github.yourname.mastios --increased-memory-limit
+xcrun devicectl device install app --device YOUR_DEVICE_ID ../../build/ios/Payload/Mast.app
+```
+
+Your team ID is available in your Apple developer account or Xcode’s signing configuration. The signing script checks that Apple actually granted Memory+; another account or device is not guaranteed to receive it. See [signing details](ios/dev/README.md#sign-with-your-own-account).
+
+**When updating an existing installation, keep its original bundle identifier and install over it. Do not uninstall Mast if you want to preserve its local programs, profiles and saves.** A different bundle identifier creates a separate app container.
+
+### 4. Enable JIT and import your programs
+
+The documented JIT workflow uses Xcode’s debugger on the Mac and must be repeated after every full app restart. See [the JIT instructions](ios/dev/README.md#enable-jit-with-the-mac-debugger); installing or signing the app alone does not enable JIT.
+
+In Mast, choose **Add program** and import your own complete program folder or a standalone Windows x64 `.exe` through Files. Keep supporting files next to the executable. The app’s files are available under **On My iPhone → Mast iOS**. Select the program’s executable, adjust its Display and Controls settings, then launch it. For supported temporal games, choose MetalFX or FSR4 and enable MetalFX ×2 frame generation as appropriate; graphics changes apply on the next program launch.
+
+No game files, Apple certificates, provisioning profiles or signed IPA are supplied. Use your own copies of programs. The quick Rust core is reserved for local tests under Mast’s rules; binary distribution requires the Rattle core, its validation and the applicable licenses.
+
+[Source versions](ios/dev/sources.json) · [Beta notes](ios/dev/CHANGELOG.md) · [Validation and limitations](ios/dev/VALIDATION.md).
 
 ## Beta limitations and next steps
 

@@ -59,6 +59,33 @@ The script verifies that the provisioning profile actually grants Memory+. Avail
 
 Install over the same bundle identifier to preserve its container. **Do not uninstall an app whose documents or game files you want to keep.** A different bundle identifier creates a separate container.
 
+## Enable JIT with the Mac debugger
+
+Keep the iPhone connected, unlocked and in Developer Mode. Use the same device and bundle identifiers used for installation. From `ios/dev`, launch Mast suspended so the debugger can attach:
+
+```sh
+xcrun devicectl device process launch --device YOUR_DEVICE_ID --start-stopped --json-output /tmp/mast-ios-launch.json io.github.yourname.mastios
+```
+
+Read `result.process.processIdentifier` in `/tmp/mast-ios-launch.json`; this is `YOUR_PROCESS_ID` below. Start LLDB with the executable you just built:
+
+```sh
+xcrun lldb --no-lldbinit ../../build/ios/Payload/Mast.app/Mast
+```
+
+At the LLDB prompt, substitute your device identifier, process ID and the absolute path to this checkout:
+
+```text
+device select YOUR_DEVICE_ID
+device process attach -p YOUR_PROCESS_ID
+command script import /absolute/path/to/mast-ios/ios/dev/scripts/lldb_jit.py
+mast-enable-jit
+```
+
+The helper continues the process, handles Mast’s documented debugger requests and detaches after the memory request. If the library opens before a request occurs, select and launch your program on the phone while the helper waits. Keep the debugger running until it reports `debugger detached after memory request`. An unexpected breakpoint or exception is an error, not proof that JIT is enabled. A full app restart requires this procedure again.
+
+This Mac-assisted workflow is the documented development route. No standalone, Mac-free JIT installation method has been validated for this fork. For automated validation programs, the test launcher below performs the launch/attach sequence with `--jit`.
+
 ## Tests
 
 ```sh
