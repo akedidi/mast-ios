@@ -122,7 +122,8 @@ fn look_at<S: Sys>(s: &S, root: u64, path: u64, itself: bool) -> Result<Found, u
     let stat = |path: u64| -> Result<Stat, u64> { if itself { s.stat_itself(root, path) } else { s.stat(root, path) } };
     match stat(path) {
         Ok(stat) => return Ok(Found { root, path, stat }),
-        Err(e) => if e != 2 || !s.minds_case(root) { return Err(e); },
+        Err(2) => {}, // A filesystem may report case-insensitive paths and still require exact spelling.
+        Err(e) => return Err(e),
     }
     let path = spelled(s, root, path)?;
     let stat = stat(path)?;
@@ -243,10 +244,13 @@ fn added<S: Sys>(s: &S, path: u64) -> Result<Option<Found>, u64> {
     if s.p(ROOT_SHARED) == 0 || !shows(path) { return Ok(None); }
     there(look(s, s.p(ROOT_SHARED), path))
 }
+/// Whether the read-only system layer supplies this path, using Windows name comparison.
+pub fn system_file<S: Sys>(s: &S, path: u64) -> Result<Found, u64> { look(s, s.p(ROOT_SYSTEM), path) }
+
 /// What the layers below the container have at a path of C:, but for the Mac's fonts and the bridges' DLLs.
 fn lower<S: Sys>(s: &S, path: u64) -> Result<Option<Found>, u64> {
     if let Some(f) = added(s, path)? { return Ok(Some(f)); }
-    there(look(s, s.p(ROOT_SYSTEM), path))
+    there(system_file(s, path))
 }
 
 /// Whether a layer below has a path of C: that shows if the container has nothing there.

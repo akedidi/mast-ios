@@ -396,7 +396,7 @@ fn search<S: Sys>(s: &S, wanted: Wide, from: Wide, look: Look) -> Option<Wide> {
     let extra = starts(s, wanted, b"sdl2") || starts(s, wanted, b"sdl3");
     let system = join(s, path::system_folder(s), wanted);
     if !extra { match path::resolve(s, system) {
-        Ok(spot) => if s.stat(s.p(ROOT_SYSTEM), spot.path).is_ok() { return Some(system); },
+        Ok(spot) => if file::system_file(s, spot.path).is_ok() { return Some(system); },
         Err(_) => {}
     } }
     let own = join(s, from, wanted);
@@ -466,10 +466,13 @@ fn enter<S: Sys>(s: &S, at: Wide, native: bool) -> Result<u64, u64> {
     // compiler.
     let layer = s.p(ROOT_SYSTEM);
     let name = at.from(at.after_last(92));
-    let over = !native && spot.drive == 67 && found.root != layer && !mono && !shipped_runtime(s, name) && !older_compiler(name.at, name.count) && s.stat(layer, spot.path).is_ok();
-    let own = over || (found.root == layer && !mono);
+    let system = if !native && spot.drive == 67 && found.root != layer && !mono && !shipped_runtime(s, name) && !older_compiler(name.at, name.count) {
+        file::system_file(s, spot.path).ok()
+    } else { None };
+    let own = system.is_some() || (found.root == layer && !mono);
     if patched && !own && !mono { return enter_patched(s, at, Some(found), false); }
-    let file = if over { s.open(layer, spot.path, O_READ) } else { s.open(found.root, found.path, O_READ) }.map_err(from_host)?;
+    let source = system.unwrap_or(found);
+    let file = s.open(source.root, source.path, O_READ).map_err(from_host)?;
     let (il, mixed) = match kind_of(s, at, file) { Ok(kind) => kind, Err(e) => { s.close(file); return Err(e); } };
     let m = match enter_file(s, at, file, own) {
         Ok(m) => m,
@@ -695,7 +698,7 @@ fn stand_in<S: Sys>(s: &S, wanted: Wide) -> Option<Wide> {
     if !starts(s, name, b"d3dcompiler_") { return None; }
     let place = join(s, path::system_folder(s), name);
     if text::same(place, wanted) { return None; }
-    match path::resolve(s, place) { Ok(spot) if s.stat(s.p(ROOT_SYSTEM), spot.path).is_ok() => Some(place), _ => None }
+    match path::resolve(s, place) { Ok(spot) if file::system_file(s, spot.path).is_ok() => Some(place), _ => None }
 }
 
 /// Loads a DLL and what it needs, without running any of its code.
@@ -817,7 +820,7 @@ fn ordered<S: Sys>(s: &S, wanted: Wide, from: Wide, asker: u64, order: Order) ->
             let place = join(s, system, name);
             match loaded(s, place) { Some(m) => { return Ok(m); } None => {} }
             if let Some(m) = from_bridge(s, name, asker)? { return Ok(m); }
-            if let Ok(spot) = path::resolve(s, place) { if s.stat(s.p(ROOT_SYSTEM), spot.path).is_ok() { return enter(s, place, false); } }
+            if let Ok(spot) = path::resolve(s, place) { if file::system_file(s, spot.path).is_ok() { return enter(s, place, false); } }
         }
     }
     Err(DLL_NOT_FOUND)

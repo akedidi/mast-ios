@@ -218,7 +218,7 @@ fn arm_view<S: Sys>(s: &S, name: Wide) -> Wide {
     b.text(b"Windows/SysArm64/");
     let mut i = 0u64;
     while i < file.count { let (c, n, _) = text::decode16(file, i); text::put_utf8(&mut b, c); i += n; }
-    if s.stat(s.p(ROOT_SYSTEM), b.ended()).is_ok() { there } else { name }
+    if crate::file::system_file(s, b.ended()).is_ok() { there } else { name }
 }
 
 /// The path of a program that is to be started: what a 32-bit program calls System32 is SysWOW64 for the new process too,
