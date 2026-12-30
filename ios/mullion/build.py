@@ -31,6 +31,7 @@ cpp += sources('d3d11') + [s for s in sources('d3d12') if not s.endswith('d3d12_
 cpp += [str(p) for p in sorted((mullion / 'libs/DXBCParser').glob('*.cpp'))]
 airconv = sources('airconv', end='airconv_cli_src')
 bridge = [s for s in sources('mast', "shared_library('mullion-bridge'", 'mast_tables ]')]
+bridge += [str(root.parent.parent / ("ports/amd-fidelityfx/" + part)) for part in ["MastFidelityFX.cpp", "MastFrameGeneration.cpp"]]
 objc = [str(src / s) for s in ('winemetal/winemetal_thunks.c', 'winemetal/winemetal_latency.c', 'winemetal/unix/airconv_bridge.c',
                                'winemetal/unix/diagnostics.c', 'winemetal/unix/dispatch.c', 'winemetal/unix/ipc_sync.c',
                                'winemetal/unix/metal_device.c', 'winemetal/unix/metal_encoders.c', 'winemetal/unix/metalfx.c',

@@ -25,7 +25,11 @@ struct GameSettings: Codable, Equatable {
     var vsync = false
     var hdr = false
     var rayTracing = false
+    var reduceMotionEffects = false
     var upscaler = "game"
+    var upscaleQuality = "game"
+    var adaptiveRefresh = true
+    var frameGeneration = false
     var upscaleFactor = 1.5
     var textureLodBias = 0.0
     var drawableCount = 0
@@ -54,6 +58,16 @@ struct GameSettings: Codable, Equatable {
     var pointerSensitivity = 1.0
     var launchArguments = ""
     var programKind: ProgramKind { ProgramKind(rawValue: kind) ?? .application }
+
+    var upscalingProfile: UpscalingProfile? { UpscalingProfile.matching(renderScale) }
+    var renderWidth: Int { UpscalingProfile.dimension(width, scale: renderScale) }
+    var renderHeight: Int { UpscalingProfile.dimension(height, scale: renderScale) }
+    var upscalerName: String { upscaler == "fsr4-lite" ? "FSR 4" : upscaler.hasPrefix("metalfx") ? "MetalFX" : L10n.text("Choix du programme") }
+    mutating func applyUpscalingProfile(_ preset: UpscalingProfile) {
+        upscaleQuality = preset.rawValue
+        renderScale = preset.scale
+        upscaleFactor = preset.ratio
+    }
 
     static func load(_ id: String) -> Self {
         let dictionary = MastFrontend.settings(forGame: id)
@@ -84,6 +98,7 @@ struct GameSettings: Codable, Equatable {
     @Published var menuVisible = false
     @Published var logsVisible = false
     @Published var settingsGame: LibraryGame?
+    @Published var settingsPage = 0
     @Published var artworkGame: LibraryGame?
     @Published var profile = GameSettings()
     @Published var selected = 0
@@ -92,6 +107,7 @@ struct GameSettings: Codable, Equatable {
     @Published var guestWidth = 960
     @Published var guestHeight = 540
     @Published var hasWindow = false
+    @Published var miniPlayer = false
     @Published var ramBytes: Double?
     @Published var metalBytes = 0.0
     @Published var availableBytes = 0.0
@@ -130,8 +146,9 @@ struct GameSettings: Codable, Equatable {
         let state = MastFrontend.state()
         let nextRunning = state["running"] as? Bool ?? false
         let nextID = state["program"] as? String ?? ""
-        if nextID != activeID { activeID = nextID; profile = .load(nextID) }
+        if nextID != activeID || (nextRunning && !running) { activeID = nextID; profile = .load(nextID) }
         if running && !nextRunning {
+            restoreMiniPlayer()
             chromeHidden = false
             if !closing, let note = state["lastSessionMessage"] as? String, !note.isEmpty { message = note }
             closing = false; menuVisible = false; settingsGame = nil
@@ -139,6 +156,7 @@ struct GameSettings: Codable, Equatable {
             reloadGames()
         }
         running = nextRunning
+        miniPlayer = nextRunning && (state["miniPlayerActive"] as? Bool ?? false)
         fps = state["fps"] as? Double ?? 0
         controllers = state["controllers"] as? [String] ?? []
         jitReady = state["jitReady"] as? Bool ?? false
@@ -156,6 +174,11 @@ struct GameSettings: Codable, Equatable {
         graphicsState = state["graphics"] as? [String: Any] ?? [:]
     }
     func launch(_ game: LibraryGame) {
+        if running {
+            if game.id == activeID { restoreMiniPlayer() }
+            else { message = L10n.text("Fermez le programme en cours avant d’en ouvrir un autre.") }
+            return
+        }
         profile = .load(game.id)
         do { _ = try LaunchArguments.parse(profile.launchArguments) }
         catch { message = error.localizedDescription; return }
@@ -170,6 +193,7 @@ struct GameSettings: Codable, Equatable {
     }
     func openMenu(pause: Bool = true) {
         guard running, !menuVisible else { return }
+        if miniPlayer { restoreMiniPlayer() }
         chromeHidden = false
         MastFrontend.releaseControls()
         dragLocked = false
@@ -182,12 +206,17 @@ struct GameSettings: Codable, Equatable {
         if menuSentEscape { press(41) }
         menuSentEscape = false
     }
-    func configureCurrent() {
+    func configure(_ game: LibraryGame, page: Int = 0) {
+        settingsPage = page
+        settingsGame = game
+    }
+    func configureCurrent(page: Int = 0) {
         guard let game = currentGame else { return }
         menuVisible = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.settingsGame = game }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.configure(game, page: page) }
     }
     func stop() {
+        restoreMiniPlayer()
         closing = true; menuVisible = false; dragLocked = false
         MastFrontend.releaseControls()
         MastFrontend.stopGame()
@@ -212,6 +241,17 @@ struct GameSettings: Codable, Equatable {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.chromeHint = false }
     }
     func revealChrome() { chromeHidden = false; chromeHint = false }
+    func enterMiniPlayer() {
+        guard running, hasWindow else { return }
+        resume()
+        chromeHidden = false
+        miniPlayer = MastFrontend.setMiniPlayer(true)
+    }
+    func restoreMiniPlayer() {
+        guard miniPlayer else { return }
+        _ = MastFrontend.setMiniPlayer(false)
+        miniPlayer = false; chromeHidden = false
+    }
     func save(_ settings: GameSettings, for game: LibraryGame) {
         settings.save(game.id)
         if game.id == activeID { profile = settings }
@@ -239,8 +279,9 @@ struct MastShell: View {
     private let clock = Timer.publish(every: 0.35, on: .main, in: .common).autoconnect()
     var body: some View {
         ZStack {
-            if model.running { PlayerOverlay(model: model) }
+            if model.running && !model.miniPlayer { PlayerOverlay(model: model) }
             else { LibraryView(model: model) }
+            if model.running && model.miniPlayer { MiniPlayer(model: model) }
         }
         .preferredColorScheme(.dark)
         .environment(\.locale, language.locale)
@@ -256,6 +297,12 @@ struct MastShell: View {
             case "resume": model.resume()
             case "quit": model.stop()
             case "settings": model.configureCurrent()
+            case "settings-display":
+                if model.running { model.configureCurrent(page: 1) }
+                else if let game = model.library.first { model.configure(game, page: 1) }
+            case "settings-close": model.settingsGame = nil
+            case "mini-player": model.enterMiniPlayer()
+            case "mini-player-restore": model.restoreMiniPlayer()
             case "console": model.consoleMode.toggle(); MastFrontend.consoleMode(model.consoleMode)
             case "statistics": model.toggleStatistics()
             case "touch-controls": model.toggleTouchControls()
@@ -277,9 +324,9 @@ struct MastShell: View {
         .alert("Mast", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) { Button("OK") { model.message = nil } } message: { Text(model.message ?? "") }
         .sheet(isPresented: $model.menuVisible) { InGameMenu(model: model).interactiveDismissDisabled() }
         .sheet(item: $model.settingsGame, onDismiss: {
-            if model.running { model.menuVisible = true }
-        }) { game in GameSettingsView(model: model, game: game).interactiveDismissDisabled(model.running) }
-        .sheet(isPresented: $model.logsVisible, onDismiss: { if model.running { model.menuVisible = true } }) { LogView() }
+            if model.running && !model.miniPlayer { model.menuVisible = true }
+        }) { game in GameSettingsView(model: model, game: game, initialPage: model.settingsPage).interactiveDismissDisabled(model.running) }
+        .sheet(isPresented: $model.logsVisible, onDismiss: { if model.running && !model.miniPlayer { model.menuVisible = true } }) { LogView() }
     }
 }
 
@@ -305,18 +352,21 @@ struct LibraryView: View {
             GeometryReader { size in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 22) {
+                        if model.running {
+                            Button { model.restoreMiniPlayer() } label: {
+                                Label(L10n.text("Revenir au programme"), systemImage: "pip.exit").frame(maxWidth: .infinity, minHeight: 44)
+                            }.buttonStyle(.bordered).accessibilityIdentifier("returnToRunningProgram")
+                        }
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .top) { heading; Spacer(minLength: 24); status }
                             VStack(alignment: .leading, spacing: 14) { heading; status }
                         }
-                        HStack(spacing: 10) {
-                            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                            TextField(L10n.text("Rechercher un programme"), text: $search).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel(L10n.text("Rechercher une application ou un jeu"))
-                            if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(L10n.text("Effacer la recherche")) }
-                        }.padding(.horizontal, 14).frame(minHeight: 48).background(panel, in: RoundedRectangle(cornerRadius: 14))
-                        Button { model.importVisible = true } label: {
-                            Label(L10n.text("Ajouter un programme"), systemImage: "plus.circle.fill").font(.headline).frame(maxWidth: .infinity, minHeight: 48)
-                        }.buttonStyle(.borderedProminent).accessibilityIdentifier("addWindowsProgram")
+                        if textSize.isAccessibilitySize {
+                            VStack(spacing: 10) { searchField; addProgramButton }
+                        } else { HStack(spacing: 10) { searchField; addProgramButton } }
+                        NavigationLink { LauncherCatalogView(model: model) } label: {
+                            Label(L10n.text("Launchers et boutiques"), systemImage: "bag").frame(minHeight: 44)
+                        }.accessibilityIdentifier("launcherCatalog")
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 filterButton(L10n.text("Tout"), "all", "square.grid.2x2")
@@ -337,14 +387,14 @@ struct LibraryView: View {
                         }
                         if model.consoleMode, model.library.indices.contains(model.selected) {
                             let game = model.library[model.selected]
-                            GameCard(game: game, large: true, launch: { model.launch(game) }, settings: { model.settingsGame = game }).frame(minHeight: 260)
+                            GameCard(game: game, large: true, launch: { model.launch(game) }, settings: { model.configure(game) }, display: { model.configure(game, page: 1) }).frame(minHeight: 260)
                         } else if list || textSize.isAccessibilitySize {
                             LazyVStack(spacing: 12) { ForEach(visible) { game in programRow(game) } }
                         } else {
                             let count = LibraryLayout.columns(width: size.size.width, largeText: false)
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18), count: count), spacing: 18) {
                                 ForEach(visible) { game in
-                                    GameCard(game: game, large: model.consoleMode, launch: { model.launch(game) }, settings: { model.settingsGame = game }).frame(minHeight: model.consoleMode ? 260 : 225)
+                                    GameCard(game: game, large: model.consoleMode, launch: { model.launch(game) }, settings: { model.configure(game) }, display: { model.configure(game, page: 1) }).frame(minHeight: model.consoleMode ? 260 : 225)
                                 }
                             }
                         }
@@ -376,7 +426,7 @@ struct LibraryView: View {
                         }
                         Text(L10n.text("Exécution locale sur l’iPhone · Compatibilité selon l’application")).font(.caption2).foregroundStyle(.tertiary)
                     }.padding(size.size.width < 380 ? 16 : 24).frame(maxWidth: 1260).frame(maxWidth: .infinity)
-                }.background(Color(red: 0.035, green: 0.045, blue: 0.065)).refreshable { model.reloadGames() }
+                }.background(LinearGradient(colors: [Color(red: 0.055, green: 0.065, blue: 0.095), Color(red: 0.025, green: 0.03, blue: 0.045)], startPoint: .topLeading, endPoint: .bottomTrailing)).refreshable { model.reloadGames() }
             }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -397,23 +447,40 @@ struct LibraryView: View {
             }
         }
     }
+    var searchField: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(L10n.text("Rechercher un programme"), text: $search).textInputAutocapitalization(.never).autocorrectionDisabled().accessibilityLabel(L10n.text("Rechercher une application ou un jeu"))
+            if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(L10n.text("Effacer la recherche")) }
+        }.padding(.horizontal, 14).frame(minHeight: 50).background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.06)))
+    }
+    var addProgramButton: some View {
+        Button { model.importVisible = true } label: {
+            Label(L10n.text("Ajouter"), systemImage: "plus").font(.subheadline.bold()).padding(.horizontal, 6).frame(minHeight: 38)
+        }.buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle(radius: 15)).accessibilityLabel(L10n.text("Ajouter un programme")).accessibilityIdentifier("addWindowsProgram")
+    }
     var heading: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label("MAST / IOS", systemImage: "mountain.2.fill").font(.caption.weight(.black)).tracking(3).foregroundStyle(accent)
-            Text(L10n.text("Votre espace Windows.")).font(textSize.isAccessibilitySize ? .title2.weight(.bold) : .largeTitle.weight(.bold)).fixedSize(horizontal: false, vertical: true)
-            Text(L10n.text("Applications, outils et jeux. À portée de main.")).font(.subheadline).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 10) {
+                Image(systemName: "mountain.2.fill").foregroundStyle(accent).font(.title2)
+                Text("Mast").font(textSize.isAccessibilitySize ? .title.bold() : .system(size: 34, weight: .bold, design: .rounded))
+            }
+            Text(L10n.text("Vos applications et jeux Windows")).font(.subheadline).foregroundStyle(.secondary)
         }
     }
     var status: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 8) {
             Label(model.jitReady ? L10n.text("JIT disponible") : L10n.text("JIT à activer"), systemImage: model.jitReady ? "bolt.fill" : "bolt.slash")
-            Label(model.controllers.isEmpty ? L10n.text("Tactile, clavier et souris") : L10n.format("{0} manette(s)", model.controllers.count), systemImage: "keyboard")
-        }.font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(model.jitReady ? Color.green : Color.orange)
+            if !model.controllers.isEmpty { Image(systemName: "gamecontroller.fill").foregroundStyle(.secondary).accessibilityLabel(L10n.format("{0} manette(s)", model.controllers.count)) }
+        }.font(.caption.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 9).background(.white.opacity(0.055), in: Capsule())
     }
     func filterButton(_ title: String, _ id: String, _ symbol: String) -> some View {
-        Button { filter = id } label: { Label(title, systemImage: symbol).font(.subheadline).padding(.horizontal, 13).frame(minHeight: 44).background(filter == id ? accent.opacity(0.22) : panel, in: Capsule()) }.buttonStyle(.plain).accessibilityAddTraits(filter == id ? .isSelected : [])
+        Button { filter = id } label: { Label(title, systemImage: symbol).font(.subheadline).padding(.horizontal, 13).frame(minHeight: 44).background(filter == id ? accent.opacity(0.22) : .white.opacity(0.035), in: Capsule()).overlay(Capsule().stroke(filter == id ? accent.opacity(0.7) : .white.opacity(0.08))) }.buttonStyle(.plain).accessibilityAddTraits(filter == id ? .isSelected : [])
     }
     func programRow(_ game: LibraryGame) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 12) {
             Button { model.launch(game) } label: {
                 HStack(spacing: 14) {
@@ -423,7 +490,10 @@ struct LibraryView: View {
                     Image(systemName: "play.fill")
                 }.frame(minHeight: 64)
             }.buttonStyle(.plain)
-            Button { model.settingsGame = game } label: { Image(systemName: "slider.horizontal.3").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(L10n.format("Configurer {0}", game.name))
+            Button { model.configure(game) } label: { Image(systemName: "slider.horizontal.3").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel(L10n.format("Configurer {0}", game.name))
+        }
+        Button { model.configure(game, page: 1) } label: { Label(L10n.text("Affichage"), systemImage: "display").frame(maxWidth: .infinity, minHeight: 36, alignment: .leading) }
+            .buttonStyle(.bordered).accessibilityLabel(L10n.format("Affichage de {0}", game.name)).accessibilityIdentifier("displaySettings.\(game.id)")
         }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 18))
             .contextMenu { Button(L10n.text("Modifier la vignette"), systemImage: "photo") { model.artworkGame = game } }
     }
@@ -434,6 +504,7 @@ struct GameCard: View {
     let large: Bool
     let launch: () -> Void
     let settings: () -> Void
+    let display: () -> Void
     @State private var artworkVisible = false
     var body: some View {
         ZStack(alignment: .bottomLeading) {
@@ -443,22 +514,42 @@ struct GameCard: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Label(game.programKind.title, systemImage: game.programKind.icon).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    if GameSettings.load(game.id).favorite { Image(systemName: "star.fill").font(.caption).foregroundStyle(.yellow) }
                     Spacer()
                     Button(action: settings) { Image(systemName: "slider.horizontal.3").frame(minWidth: 44, minHeight: 44).background(.white.opacity(0.09), in: Circle()) }.accessibilityLabel(L10n.format("Configurer {0}", game.name))
                 }
                 Spacer(minLength: 12)
-                Text(game.name).font(.title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button(action: launch) { Label(game.programKind == .game ? L10n.text("Jouer") : game.programKind == .installer ? L10n.text("Installer…") : L10n.text("Ouvrir"), systemImage: "play.fill").font(.subheadline.weight(.bold)).padding(.horizontal, 18).frame(minHeight: 44).background(accent, in: Capsule()) }.buttonStyle(.plain)
-                    Spacer()
-                    if GameSettings.load(game.id).favorite { Image(systemName: "star.fill").foregroundStyle(.yellow) }
-                    if game.profile { Text("Control v1").font(.caption2).foregroundStyle(.secondary) }
+                Text(game.name).font(large ? .largeTitle.weight(.bold) : .title2.weight(.bold)).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                if game.programKind == .game { GameProfileBadges(settings: GameSettings.load(game.id)) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { launchButton.fixedSize(); displayButton.fixedSize(); Spacer(minLength: 0) }
+                    VStack(alignment: .leading, spacing: 8) { launchButton; displayButton }
                 }
             }.padding(20)
-        }.clipShape(RoundedRectangle(cornerRadius: 22)).overlay(RoundedRectangle(cornerRadius: 22).stroke(.white.opacity(0.08)))
+        }.clipShape(RoundedRectangle(cornerRadius: 24)).overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.13))).shadow(color: .black.opacity(0.18), radius: 14, y: 7)
             .contextMenu { Button(L10n.text("Modifier la vignette"), systemImage: "photo") { artworkVisible = true } }
             .sheet(isPresented: $artworkVisible) { ArtworkPickerView(game: game) }
     }
+    private var launchButton: some View {
+        Button(action: launch) { Label(game.programKind == .game ? L10n.text("Jouer") : game.programKind == .installer ? L10n.text("Installer…") : L10n.text("Ouvrir"), systemImage: "play.fill").font(.subheadline.weight(.bold)).padding(.horizontal, 18).frame(minHeight: 44).background(accent, in: Capsule()) }.buttonStyle(.plain)
+    }
+    private var displayButton: some View {
+        Button(action: display) { Label(L10n.text("Affichage"), systemImage: "display").font(.subheadline.weight(.semibold)).padding(.horizontal, 12).frame(minHeight: 44).background(.white.opacity(0.12), in: Capsule()) }
+            .buttonStyle(.plain).accessibilityLabel(L10n.format("Affichage de {0}", game.name)).accessibilityIdentifier("displaySettings.\(game.id)")
+    }
+}
+
+private struct GameProfileBadges: View {
+    let settings: GameSettings
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { engine; quality; fps }
+            VStack(alignment: .leading, spacing: 6) { HStack(spacing: 8) { engine; quality }; fps }
+        }.font(.caption2.weight(.semibold))
+    }
+    private var engine: some View { Text(settings.upscaler == "game" ? L10n.text("Choix du programme") : settings.upscalerName).padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.4), in: Capsule()) }
+    private var quality: some View { Text(settings.upscalingProfile?.title ?? L10n.text("Échelle personnalisée")).padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.4), in: Capsule()) }
+    private var fps: some View { Text(settings.fpsLimit == 0 ? "∞ FPS" : "\(settings.fpsLimit) FPS").padding(.horizontal, 9).padding(.vertical, 5).background(.black.opacity(0.4), in: Capsule()).accessibilityLabel(settings.fpsLimit == 0 ? L10n.text("Sans limite") : "\(settings.fpsLimit) FPS") }
 }
 
 private struct SessionChromeHeights: PreferenceKey {
@@ -521,7 +612,22 @@ struct StatisticsHUD: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             if model.profile.showFPS {
-                Text(model.fps > 0 ? String(format: "%.1f FPS · %.1f ms", locale: L10n.locale, model.fps, 1000 / model.fps) : "FPS —").fontWeight(.bold).accessibilityIdentifier("gameFPS")
+                if let framegen = model.graphicsState["frameGeneration"] as? [String: Any], framegen["externalGenerationActive"] as? Bool == true {
+                    Text(model.fps > 0 ? String(format: "%.1f FPS", locale: L10n.locale, model.fps) : "FPS —").fontWeight(.bold).accessibilityIdentifier("gameFPS")
+                    Text(L10n.text("Génération d’images gérée par le jeu"))
+                } else if let framegen = model.graphicsState["frameGeneration"] as? [String: Any], framegen["requested"] as? Bool == true {
+                    Text(L10n.format("Rendu {0} FPS · affichage {1} FPS", String(framegen["renderFPS"] as? Int ?? 0), String(framegen["displayFPS"] as? Int ?? 0))).fontWeight(.bold).accessibilityIdentifier("gameFPS")
+                    if (framegen["generatedPresentedFrames"] as? Int ?? 0) == 0 { Text(L10n.text("Interpolation en attente de données du jeu")) }
+                } else {
+                    Text(model.fps > 0 ? String(format: "%.1f FPS · %.1f ms", locale: L10n.locale, model.fps, 1000 / model.fps) : "FPS —").fontWeight(.bold).accessibilityIdentifier("gameFPS")
+                }
+                if let fsr = model.graphicsState["fsr4"] as? [String: Any], model.profile.upscaler == "fsr4-lite" {
+                    Text(fsr["nativeActive"] as? Bool == true ? L10n.text("FSR4 natif actif") : L10n.text("Repli MetalFX Temporal"))
+                }
+                if model.profile.upscaler == "metalfx-temporal", let temporal = model.graphicsState["temporal"] as? [String: Any] {
+                    let source = temporal["lastSource"] as? Int ?? 0
+                    Text(source == 1 ? L10n.text("MetalFX Temporal · entrée AMD") : source == 2 || source == 3 ? L10n.text("MetalFX Temporal · entrée DLSS/NGX") : L10n.text("En attente des données temporelles du jeu"))
+                }
             }
             if model.profile.showRAM {
                 Text(L10n.format("RAM app {0} · dispo {1}", model.ramBytes.map(memory) ?? L10n.text("n/d"), memory(model.availableBytes)))
@@ -562,9 +668,14 @@ struct InGameMenu: View {
                         Image(systemName: "gamecontroller.fill").foregroundStyle(accent).font(.title)
                         VStack(alignment: .leading, spacing: 5) { Text(model.currentGame?.name ?? L10n.text("Programme en cours")).font(.headline); Text(String(format: "%.1f FPS · %d × %d", locale: L10n.locale, model.fps, model.guestWidth, model.guestHeight)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                     }.padding(.vertical, 10)
-                    Button { model.resume() } label: { Label(L10n.text("Reprendre"), systemImage: "play.fill") }
+                    HStack(spacing: 8) {
+                        shortcut(L10n.text("Reprendre"), "play.fill", id: "resumeFromMenu") { model.resume() }
+                        shortcut(L10n.text("Affichage"), "display", id: "inGameDisplaySettings") { model.configureCurrent(page: 1) }
+                        shortcut(L10n.text("Mini-fenêtre"), "pip.enter", id: "enterMiniPlayer", enabled: model.hasWindow) { model.enterMiniPlayer() }
+                    }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 10, trailing: 0))
                 }
                 Section(L10n.text("Pendant l’utilisation")) {
+                    Text(L10n.text("Le programme reste visible pendant la navigation dans Mast. Glissez son en-tête pour le déplacer, pincez pour le redimensionner. Ce mode reste dans Mast.")).font(.caption).foregroundStyle(.secondary)
                     Button(L10n.text("Masquer les menus Mast"), systemImage: "arrow.up.left.and.arrow.down.right") { model.resume(); model.hideChrome() }
                     Text(L10n.text("Touchez deux fois avec deux doigts pour réafficher les menus.")).font(.caption).foregroundStyle(.secondary)
                     if model.profile.programKind == .game {
@@ -589,11 +700,46 @@ struct InGameMenu: View {
                 } message: { Text(L10n.text("Enregistrez vos documents ou votre progression dans le programme avant de le fermer. Mast restera ouvert.")) }
         }.tint(accent).presentationDetents([.large])
     }
+    private func shortcut(_ title: String, _ symbol: String, id: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 8) { Image(systemName: symbol).font(.title3); Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center) }
+                .frame(maxWidth: .infinity, minHeight: 78).padding(.horizontal, 4).background(accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 15))
+        }.buttonStyle(.plain).foregroundStyle(accent).disabled(!enabled).accessibilityIdentifier(id)
+    }
+
 }
 
 private var controlChoices: [(Int, String)] { [(0,L10n.text("Désactivé")),(4096,L10n.text("Croix / A")),(8192,L10n.text("Rond / B")),(16384,L10n.text("Carré / X")),(32768,L10n.text("Triangle / Y")),(256,"L1 / LB"),(512,"R1 / RB"),(64,"L3"),(128,"R3"),(16,L10n.text("Options / Menu")),(32,L10n.text("Share / Retour")),(1,L10n.text("Haut")),(2,L10n.text("Bas")),(4,L10n.text("Gauche")),(8,L10n.text("Droite"))] }
 
+private struct SettingsChoice<Value: Hashable>: Identifiable {
+    let id: Value
+    let title: String
+    init(_ id: Value, _ title: String) { self.id = id; self.title = title }
+}
+
+private struct SettingsChoiceGrid<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [SettingsChoice<Value>]
+    let identifier: String
+    var minimum: CGFloat = 76
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), spacing: 8)], spacing: 8) {
+            ForEach(options) { option in
+                Button { selection = option.id } label: {
+                    Text(option.title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                        .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 44)
+                        .background(selection == option.id ? accent.opacity(0.20) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).stroke(selection == option.id ? accent : Color.primary.opacity(0.12)))
+                }.buttonStyle(.plain).foregroundStyle(selection == option.id ? accent : .primary)
+                    .accessibilityAddTraits(selection == option.id ? .isSelected : [])
+                    .accessibilityIdentifier("\(identifier).\(String(describing: option.id))")
+            }
+        }.padding(.vertical, 4)
+    }
+}
+
 struct GameSettingsView: View {
+    @Environment(\.dynamicTypeSize) private var settingsTextSize
     @ObservedObject var model: ShellModel
     let game: LibraryGame
     @Environment(\.dismiss) private var dismiss
@@ -604,14 +750,21 @@ struct GameSettingsView: View {
     init(model: ShellModel, game: LibraryGame, initialPage: Int = 0) { self.model = model; self.game = game; _settings = State(initialValue: .load(game.id)); _page = State(initialValue: initialPage) }
     var body: some View {
         NavigationStack {
-            Form {
-                Picker(L10n.text("Rubrique"), selection: $page) { Text(L10n.text("Général")).tag(0); Text(L10n.text("Affichage")).tag(1); Text(L10n.text("Manettes")).tag(2); Text(L10n.text("Commandes")).tag(3) }.pickerStyle(.menu)
-                if page == 0 { gameOptions }
-                if page == 1 { graphics }
-                if page == 2 { controllers }
-                if page == 3 { touch }
-            }.navigationTitle(game.name).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Terminé")) { model.save(settings, for: game); dismiss() }.bold().disabled(argumentError != nil) } }
+            TabView(selection: $page) {
+                Form { gameOptions }.tabItem { Label(L10n.text("Général"), systemImage: "gearshape") }.tag(0)
+                Form { graphics }.accessibilityIdentifier("displaySettingsForm").tabItem { Label(L10n.text("Affichage"), systemImage: "display") }.tag(1)
+                Form { controllers }.tabItem { Label(L10n.text("Manettes"), systemImage: "gamecontroller") }.tag(2)
+                Form { touch }.tabItem { Label(L10n.text("Commandes"), systemImage: "hand.draw") }.tag(3)
+            }.navigationTitle([L10n.text("Général"), L10n.text("Affichage"), L10n.text("Manettes"), L10n.text("Commandes")][max(0, min(3, page))]).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        VStack(spacing: 2) {
+                            Text([L10n.text("Général"), L10n.text("Affichage"), L10n.text("Manettes"), L10n.text("Commandes")][max(0, min(3, page))]).font(.headline)
+                            Text(game.name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        }.accessibilityElement(children: .combine)
+                    }
+                    ToolbarItem(placement: .confirmationAction) { Button(L10n.text("Terminé")) { model.save(settings, for: game); dismiss() }.bold().disabled(argumentError != nil) }
+                }
                 .onChange(of: settings) { _, value in model.save(value, for: game) }
         }.presentationDetents([.large])
             .sheet(isPresented: $artworkVisible) { ArtworkPickerView(game: game) }
@@ -656,7 +809,7 @@ struct GameSettingsView: View {
             if game.profile {
                 Label(L10n.text("Control · recette locale v1"), systemImage: "checkmark.seal.fill").foregroundStyle(accent)
                 Text(L10n.text("Mode portable, protections mémoire iOS préservées et réglages graphiques cohérents. Les exécutables du jeu ne sont pas modifiés.")).font(.caption).foregroundStyle(.secondary)
-                Button(L10n.text("Rétablir les réglages portables")) { settings.width = 960; settings.height = 540; settings.renderScale = 2.0 / 3.0; settings.graphicsPreset = "Handheld"; settings.rayTracing = false; settings.hdr = false; settings.automaticProfile = true }
+                Button(L10n.text("Rétablir les réglages portables")) { settings.width = 960; settings.height = 540; settings.renderScale = 2.0 / 3.0; settings.graphicsPreset = "Handheld"; settings.upscaleQuality = "quality"; settings.fpsLimit = 0; settings.adaptiveRefresh = true; settings.rayTracing = false; settings.hdr = false; settings.automaticProfile = true }
             } else { Text(L10n.text("Affichage et commandes personnalisables. Les réglages propres au logiciel restent dans ses préférences Windows.")).font(.caption).foregroundStyle(.secondary) }
         }
         Section { Text(L10n.text("La signature de cette version autorise Memory+. Le JIT doit être activé après chaque fermeture complète de l’application ; il reste disponible en revenant à la bibliothèque.")).font(.caption).foregroundStyle(.secondary) }
@@ -666,80 +819,134 @@ struct GameSettingsView: View {
         }
     }
     @ViewBuilder var graphics: some View {
-        Section(L10n.text("Affichage Mast")) {
-            Picker(L10n.text("Résolution Windows"), selection: Binding(get: { "\(settings.width)x\(settings.height)" }, set: { value in
-                let parts = value.split(separator: "x").compactMap { Int($0) }; if parts.count == 2 { settings.width = parts[0]; settings.height = parts[1] }
-            })) {
-                Text(L10n.text("640 × 480 · texte plus grand")).tag("640x480"); Text("800 × 600").tag("800x600"); Text(L10n.text("1024 × 768 · bureau")).tag("1024x768"); Text(L10n.text("768 × 1024 · portrait")).tag("768x1024")
-                Text(L10n.text("960 × 540 · portable")).tag("960x540"); Text("1280 × 720").tag("1280x720"); Text("1600 × 900").tag("1600x900"); Text("1920 × 1080").tag("1920x1080")
+        Section {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(L10n.text("Reconstruction de l’image")).font(.subheadline.bold())
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    engineCard("FSR 4", subtitle: L10n.text("Reconstruction AMD"), value: "fsr4-lite", icon: "cpu", available: supportsGraphics("fsr4Integrated"), selected: settings.upscaler == "fsr4-lite")
+                    engineCard("MetalFX", subtitle: L10n.text("Reconstruction Apple"), value: supportsGraphics("temporal") ? "metalfx-temporal" : "metalfx-spatial", icon: "sparkles", available: supportsGraphics("temporal") || supportsGraphics("spatial"), selected: settings.upscaler.hasPrefix("metalfx"))
+                }
+                Button { settings.upscaler = "game" } label: {
+                    HStack { Image(systemName: settings.upscaler == "game" ? "checkmark.circle.fill" : "circle"); Text(L10n.text("Choix du programme")).font(.subheadline); Spacer() }
+                        .padding(12).background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).foregroundStyle(settings.upscaler == "game" ? accent : .secondary)
+                    .accessibilityAddTraits(settings.upscaler == "game" ? .isSelected : []).accessibilityIdentifier("graphics.upscaler.game")
+            }.padding(.vertical, 6)
+        }.listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+        Section {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: settingsTextSize.isAccessibilitySize ? 1 : 3), spacing: 8) {
+                ForEach(UpscalingProfile.allCases) { preset in
+                    Button {
+                        settings.applyUpscalingProfile(preset)
+                        if game.profile { settings.automaticProfile = true }
+                    } label: {
+                        VStack(spacing: 7) {
+                            Image(systemName: preset.icon).font(.title3)
+                            Text(preset.title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+                            Text("\(Int((preset.scale * 100).rounded())) %").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, minHeight: 78).padding(.horizontal, 5)
+                            .background(settings.upscalingProfile == preset ? accent.opacity(0.18) : Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).stroke(settings.upscalingProfile == preset ? accent : Color.primary.opacity(0.08)))
+                    }.buttonStyle(.plain).foregroundStyle(settings.upscalingProfile == preset ? accent : .primary)
+                        .accessibilityAddTraits(settings.upscalingProfile == preset ? .isSelected : []).accessibilityIdentifier("graphics.quality.\(preset.rawValue)")
+                }
+            }.padding(.vertical, 4)
+            if game.profile {
+                Label(L10n.format("Rendu : {0} × {1}", settings.renderWidth, settings.renderHeight), systemImage: "rectangle.inset.filled").font(.caption.monospacedDigit()).accessibilityIdentifier("graphics.renderSize")
             }
-            Text(L10n.text("L’image conserve ses proportions. Pour lire plus facilement une application, choisissez une résolution Windows plus basse. Les applications acceptent le portrait et le paysage.")).font(.caption).foregroundStyle(.secondary)
-            Toggle(L10n.text("Compteur FPS"), isOn: $settings.showFPS)
+            if settings.upscalingProfile == nil { Text(L10n.text("Échelle personnalisée")).font(.caption).foregroundStyle(.secondary) }
+        } header: { Text(L10n.text("Qualité de reconstruction")) } footer: {
+            Text(L10n.text("La qualité de reconstruction ne change pas la limite de FPS."))
         }
         Section {
-            Picker(L10n.text("Mise à l’échelle"), selection: $settings.upscaler) {
-                Text(L10n.text("Traitement du jeu / de l’application")).tag("game")
-                Text("MetalFX Spatial").tag("metalfx-spatial").disabled(!supportsGraphics("spatial"))
+            Toggle(L10n.text("Génération d’images MetalFX ×2"), isOn: $settings.frameGeneration)
+                .disabled(!supportsGraphics("frameGenerationIntegrated")).accessibilityIdentifier("graphics.frameGeneration")
+            Text(L10n.text("Limite d’images")).font(.subheadline.weight(.semibold))
+            SettingsChoiceGrid(selection: $settings.fpsLimit, options: [SettingsChoice(0, L10n.text("Sans limite")), SettingsChoice(30, "30 FPS"), SettingsChoice(40, "40 FPS"), SettingsChoice(60, "60 FPS"), SettingsChoice(120, "120 FPS")], identifier: "graphics.fps")
+            Toggle(L10n.text("Rafraîchissement adaptatif · ProMotion"), isOn: $settings.adaptiveRefresh)
+                .disabled(!supportsGraphics("adaptiveRefresh")).accessibilityIdentifier("graphics.adaptiveRefresh")
+            Text(L10n.text("iOS ajuste la cadence dans la plage autorisée par l’écran. Ce mode demande un écran ProMotion ; le système garde le contrôle du rafraîchissement.")).font(.caption).foregroundStyle(.secondary)
+            Toggle(L10n.text("Compteur FPS"), isOn: $settings.showFPS)
+            if settings.frameGeneration {
+                Text(L10n.text("La limite concerne les FPS rendus, plafonnés à la moitié du rafraîchissement de l’écran. L’interpolation utilise du GPU et peut réduire les FPS rendus.")).font(.caption).foregroundStyle(.secondary)
             }
-            if settings.upscaler == "metalfx-spatial" {
-                Picker(L10n.text("Facteur de sortie"), selection: $settings.upscaleFactor) { Text("1.25×").tag(1.25); Text("1.5×").tag(1.5); Text("2×").tag(2.0) }
-                Text(L10n.text("MetalFX reconstruit l’image finale Direct3D 11/12, interface comprise. Il suit la taille native de la fenêtre quand elle est disponible ; le facteur sert sinon. Baissez la résolution Windows pour réduire le travail du jeu.")).font(.caption).foregroundStyle(.secondary)
-            }
-            Picker(L10n.text("Limite d’images"), selection: $settings.fpsLimit) {
-                Text(L10n.text("Sans limite")).tag(0); Text("30 FPS").tag(30); Text("40 FPS").tag(40); Text("60 FPS").tag(60); Text("120 FPS").tag(120)
-            }
+        } header: { Text(L10n.text("Fluidité")) } footer: { Text(L10n.text("Sans limite est le choix par défaut. La cadence maximale reste liée à l’écran, au jeu et à la génération d’images.")) }
+        Section {
+            LabeledContent(L10n.text("Résolution Windows"), value: "\(settings.width) × \(settings.height)")
+            SettingsChoiceGrid(selection: Binding(get: { "\(settings.width)x\(settings.height)" }, set: { value in
+                let dimensions = value.split(separator: "x").compactMap { Int($0) }
+                if dimensions.count == 2 { settings.width = dimensions[0]; settings.height = dimensions[1] }
+            }), options: [SettingsChoice("640x480", "640 × 480"), SettingsChoice("800x450", "800 × 450"), SettingsChoice("800x600", "800 × 600"), SettingsChoice("1024x768", "1024 × 768"), SettingsChoice("768x1024", "768 × 1024"), SettingsChoice("960x540", "960 × 540"), SettingsChoice("1280x720", "1280 × 720"), SettingsChoice("1600x900", "1600 × 900"), SettingsChoice("1920x1080", "1920 × 1080")], identifier: "graphics.resolution", minimum: 110)
             Toggle(L10n.text("Sortie HDR"), isOn: $settings.hdr).disabled(!supportsGraphics("hdr"))
-            Text(L10n.text("Le HDR demande un écran compatible et un logiciel qui produit une image HDR. Les images SDR restent SDR. La luminosité disponible varie avec iOS.")).font(.caption).foregroundStyle(.secondary)
-        } header: { Text(L10n.text("Traitement graphique Mast")) } footer: { Text(L10n.text("Direct3D 11 et 12. Les fonctions incompatibles utilisent le rendu normal. Les options du moteur sont appliquées au prochain lancement.")) }
-        Section(L10n.text("Textures et mémoire")) {
-            LabeledContent(L10n.text("Détail des textures"), value: String(format: "%+.2f", locale: L10n.locale, settings.textureLodBias))
-            Slider(value: $settings.textureLodBias, in: -1...1, step: 0.25)
-            Text(L10n.text("Valeur négative : textures plus détaillées, avec davantage de scintillement et de mémoire possibles. Valeur positive : textures plus douces. 0 conserve le choix du logiciel.")).font(.caption).foregroundStyle(.secondary)
-            Picker(L10n.text("Images en attente d’affichage"), selection: $settings.drawableCount) {
-                Text(L10n.text("Choix du moteur")).tag(0); Text(L10n.text("2 · moins de mémoire et de latence")).tag(2); Text(L10n.text("3 · plus de souplesse")).tag(3)
-            }
-            Text(L10n.text("Ce réglage concerne les tampons d’affichage Metal. Il ne génère aucune image supplémentaire.")).font(.caption).foregroundStyle(.secondary)
-        }
+        } header: { Text(L10n.text("Affichage Mast")) } footer: { Text(L10n.text("L’image conserve ses proportions. Pour lire plus facilement une application, choisissez une résolution Windows plus basse. Les applications acceptent le portrait et le paysage.")) }
         if game.profile {
             Section {
-                Menu(L10n.text("Optimisations rapides")) {
-                    Button(L10n.text("Autonomie · 30 FPS")) { optimizeControl("battery") }
-                    Button(L10n.text("Équilibré · 40 FPS")) { optimizeControl("balanced") }
-                    Button(L10n.text("Qualité · 60 FPS maximum")) { optimizeControl("quality") }
+                DisclosureGroup(L10n.text("Détails du jeu")) {
+                    Text(L10n.text("Préréglage")).font(.subheadline)
+                    SettingsChoiceGrid(selection: $settings.graphicsPreset, options: ["Handheld","Low","Medium","High"].map { SettingsChoice($0, L10n.text($0)) }, identifier: "graphics.preset", minimum: 100)
+                    LabeledContent(L10n.text("Échelle de rendu"), value: "\(Int(settings.renderScale * 100)) %")
+                    Slider(value: Binding(get: { settings.renderScale }, set: { settings.renderScale = $0; settings.upscaleQuality = "game" }), in: 0.5...1, step: 1.0 / 12.0)
+                    Toggle(L10n.text("Synchronisation verticale"), isOn: $settings.vsync)
+                    Toggle(L10n.text("Ray tracing"), isOn: $settings.rayTracing).disabled(!supportsGraphics("rayTracing"))
+                    Toggle(L10n.text("Réduire les effets de mouvement"), isOn: $settings.reduceMotionEffects)
+                        .disabled(!settings.automaticProfile).accessibilityIdentifier("graphics.reduceMotionEffects")
+                    Text(L10n.text("Désactive le flou de mouvement, la profondeur de champ, le grain et la distorsion. S’applique au prochain lancement avec le profil automatique.")).font(.caption).foregroundStyle(.secondary)
                 }
-                Picker(L10n.text("Préréglage"), selection: $settings.graphicsPreset) { ForEach(["Handheld","Low","Medium","High"], id: \.self) { Text(L10n.text($0)).tag($0) } }
-                LabeledContent(L10n.text("Échelle de rendu"), value: "\(Int(settings.renderScale * 100)) %")
-                Slider(value: $settings.renderScale, in: 0.5...1, step: 1.0 / 12.0)
-                Text(L10n.format("Rendu : {0} × {1}", Int(Double(settings.width) * settings.renderScale) & ~1, Int(Double(settings.height) * settings.renderScale) & ~1)).font(.caption).foregroundStyle(.secondary)
-                Toggle(L10n.text("Synchronisation verticale"), isOn: $settings.vsync)
-                Toggle(L10n.text("Ray tracing"), isOn: $settings.rayTracing).disabled(!supportsGraphics("rayTracing"))
             } header: { Text(L10n.text("Moteur de Control")) } footer: { Text(L10n.text("Le profil automatique doit être activé. Ces réglages sont appliqués au prochain lancement. Le mode SDR sans ray tracing est celui validé sur le Duo.")) }
         }
-        Section(L10n.text("Capacités de cet appareil")) {
-            capability("MetalFX Spatial", available: supportsGraphics("spatial"))
-            capability("MetalFX Temporal", available: supportsGraphics("temporal"))
-            capability(L10n.text("Interpolation MetalFX · matériel"), available: supportsGraphics("frameInterpolationHardware"))
-            capability(L10n.text("Écran HDR"), available: supportsGraphics("hdr"))
-            Text(L10n.text("MetalFX Temporal et l’interpolation nécessitent les vecteurs de mouvement et la profondeur du jeu. Le pont expose ces API aux logiciels compatibles ; cette version ne les impose pas à Control.")).font(.caption).foregroundStyle(.secondary)
-            LabeledContent("FSR 4", value: L10n.text("Non intégré"))
-            LabeledContent(L10n.text("Génération d’images de Control"), value: L10n.text("Non intégrée"))
-            Text(L10n.text("Le port FSR4 de WinMac et ses correctifs propres à GTA nécessitent une intégration distincte. MetalFX Spatial ne remplace pas FSR4 ni la génération d’images.")).font(.caption).foregroundStyle(.secondary)
-        }
+        Section {
+            DisclosureGroup(L10n.text("Options avancées")) {
+                upscalerChoice("MetalFX Spatial", "metalfx-spatial", "arrow.up.left.and.arrow.down.right", available: supportsGraphics("spatial"))
+                if settings.upscaler == "metalfx-spatial" {
+                    Text(L10n.text("Facteur de sortie")).font(.subheadline)
+                    SettingsChoiceGrid(selection: $settings.upscaleFactor, options: [SettingsChoice(1.25, "1.25×"), SettingsChoice(1.5, "1.5×"), SettingsChoice(1.7, "1.7×"), SettingsChoice(2.0, "2×")], identifier: "graphics.factor")
+                }
+                LabeledContent(L10n.text("Détail des textures"), value: String(format: "%+.2f", locale: L10n.locale, settings.textureLodBias))
+                Slider(value: $settings.textureLodBias, in: -1...1, step: 0.25)
+                Text(L10n.text("Images en attente d’affichage")).font(.subheadline)
+                SettingsChoiceGrid(selection: $settings.drawableCount, options: [SettingsChoice(0, L10n.text("Choix du moteur")), SettingsChoice(2, "2"), SettingsChoice(3, "3")], identifier: "graphics.buffers", minimum: 90)
+                Text(L10n.text("Ce réglage concerne les tampons d’affichage Metal. Il ne génère aucune image supplémentaire.")).font(.caption).foregroundStyle(.secondary)
+            }
+            DisclosureGroup(L10n.text("Comprendre les options graphiques")) {
+                Text(L10n.text("Ces profils règlent la résolution interne de Control et les demandes de qualité AMD compatibles. Les autres jeux peuvent aussi demander un réglage dans leurs propres options. La limite de FPS reste indépendante.")).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text("FSR4 natif pour les jeux Direct3D 12 utilisant l’API AMD compatible. Control utilise ses images, sa profondeur et ses mouvements. Les replis sont indiqués dans les statistiques.")).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text("Les appels DLSS/NGX ou AMD compatibles sont reconstruits par MetalFX sur le GPU Apple. Le modèle NVIDIA n’est pas exécuté. Activez DLSS dans les jeux compatibles ; le profil automatique de Control utilise son entrée AMD. La source réellement reçue apparaît dans les statistiques.")).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text("La génération MetalFX ×2 utilise les données AMD ou DLSS/NGX Direct3D 12 compatibles. Le jeu doit fournir profondeur et mouvements ; la génération reste en attente sans ces données. Les modèles NVIDIA ne sont pas exécutés.")).font(.caption).foregroundStyle(.secondary)
+            }
+            DisclosureGroup(L10n.text("Capacités de cet appareil")) {
+                capability("FSR 4.1.2 INT8 Lite", available: supportsGraphics("fsr4Integrated"))
+                capability("MetalFX Temporal", available: supportsGraphics("temporal"))
+                capability("MetalFX Spatial", available: supportsGraphics("spatial"))
+                capability(L10n.text("Rafraîchissement adaptatif · ProMotion"), available: supportsGraphics("adaptiveRefresh"))
+                capability(L10n.text("Génération d’images MetalFX ×2"), available: supportsGraphics("frameGenerationIntegrated"))
+                capability(L10n.text("Écran HDR"), available: supportsGraphics("hdr"))
+            }
+        } footer: { Text(L10n.text("Direct3D 11 et 12. Les fonctions incompatibles utilisent le rendu normal. Les options du moteur sont appliquées au prochain lancement.")) }
         if model.running { Section { Label(L10n.text("Réglages graphiques : prochain lancement du jeu"), systemImage: "arrow.clockwise").font(.caption).foregroundStyle(.secondary) } }
+    }
+    private func engineCard(_ title: String, subtitle: String, value: String, icon: String, available: Bool, selected: Bool) -> some View {
+        Button {
+            settings.upscaler = value
+            if game.profile { settings.automaticProfile = true }
+        } label: {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack { Image(systemName: icon).font(.title2); Spacer(minLength: 4); Image(systemName: selected ? "checkmark.circle.fill" : "circle").font(.subheadline) }
+                Text(title).font(.headline)
+                Text(available ? subtitle : L10n.text("Indisponible sur cet appareil")).font(.caption).foregroundStyle(Color.white.opacity(0.65)).fixedSize(horizontal: false, vertical: true)
+            }.frame(maxWidth: .infinity, minHeight: 78, alignment: .leading).padding(12)
+                .background(LinearGradient(colors: selected ? [accent.opacity(0.24), accent.opacity(0.07)] : [Color.primary.opacity(0.07), Color.primary.opacity(0.02)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 18))
+                .overlay(RoundedRectangle(cornerRadius: 18).stroke(selected ? accent : Color.primary.opacity(0.10)))
+        }.buttonStyle(.plain).foregroundStyle(selected ? accent : .primary).disabled(!available)
+            .accessibilityAddTraits(selected ? .isSelected : []).accessibilityIdentifier("graphics.upscaler.\(value)")
+    }
+    private func upscalerChoice(_ title: String, _ value: String, _ symbol: String, available: Bool = true) -> some View {
+        Button { settings.upscaler = value } label: {
+            HStack(spacing: 12) { Image(systemName: symbol); Text(title).font(.subheadline); Spacer(); Image(systemName: settings.upscaler == value ? "checkmark.circle.fill" : "circle") }.frame(minHeight: 44)
+        }.buttonStyle(.plain).disabled(!available).accessibilityAddTraits(settings.upscaler == value ? .isSelected : []).accessibilityIdentifier("graphics.upscaler.\(value)")
     }
     private func supportsGraphics(_ key: String) -> Bool { model.graphicsCapabilities[key] as? Bool ?? false }
     private func capability(_ title: String, available: Bool) -> some View {
         LabeledContent(title) { Image(systemName: available ? "checkmark.circle.fill" : "minus.circle").foregroundStyle(available ? Color.green : Color.secondary).accessibilityLabel(available ? L10n.text("Disponible") : L10n.text("Indisponible")) }
-    }
-    private func optimizeControl(_ mode: String) {
-        settings.automaticProfile = true
-        settings.width = mode == "quality" ? 1280 : 960; settings.height = mode == "quality" ? 720 : 540
-        settings.renderScale = mode == "battery" ? 0.5 : mode == "quality" ? 1 : 2.0 / 3.0
-        settings.graphicsPreset = mode == "quality" ? "Medium" : "Handheld"
-        settings.fpsLimit = mode == "battery" ? 30 : mode == "quality" ? 60 : 40
-        settings.upscaler = supportsGraphics("spatial") ? "metalfx-spatial" : "game"
-        settings.upscaleFactor = 1.5; settings.textureLodBias = 0; settings.drawableCount = 2
-        settings.rayTracing = false; settings.hdr = false
     }
     @ViewBuilder var controllers: some View {
         Section(L10n.text("Connexion pendant la partie")) {

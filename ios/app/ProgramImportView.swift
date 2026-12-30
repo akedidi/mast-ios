@@ -4,6 +4,8 @@ import UniformTypeIdentifiers
 
 struct ProgramImportView: View {
     @ObservedObject var model: ShellModel
+    var preferredKind: ProgramKind? = nil
+    var showsLauncherCatalog = true
     @Environment(\.dismiss) private var dismiss
     @State private var picker = false
     @State private var folderPicker = true
@@ -48,6 +50,13 @@ struct ProgramImportView: View {
                         Button(L10n.text("Ajouter à la bibliothèque"), systemImage: "plus.circle.fill", action: finish).disabled(selected.isEmpty).accessibilityIdentifier("confirmProgramImport")
                     } footer: { Text(L10n.text("Un installateur devra ensuite être ouvert pour installer le logiciel. À sa fermeture, Mast recherche les applications x64 installées dans Program Files.")) }
                 } else {
+                    if showsLauncherCatalog {
+                        Section {
+                            NavigationLink { LauncherCatalogView(model: model) } label: {
+                                Label(L10n.text("Launchers et boutiques"), systemImage: "bag")
+                            }.accessibilityIdentifier("launcherCatalog")
+                        }
+                    }
                     Section {
                         Label(L10n.text("Applications, outils et jeux Windows"), systemImage: "macwindow.badge.plus").font(.headline)
                         Text(L10n.text("Pour une application portable, importez son dossier complet : l’exécutable, ses DLL et ses données restent ensemble."))
@@ -97,7 +106,7 @@ struct ProgramImportView: View {
                     return l == r ? left.name.localizedStandardCompare(right.name) == .orderedAscending : l < r
                 }.first
                 selected = Set(preferred.map { [$0.id] } ?? [])
-                kind = ProgramKind.suggested(for: preferred?.id ?? "")
+                kind = preferredKind ?? ProgramKind.suggested(for: preferred?.id ?? "")
             } catch is CancellationError { self.error = L10n.text("Import annulé. Les fichiers déjà présents dans Mast sont conservés.") }
             catch { self.error = error.localizedDescription }
         }
@@ -156,3 +165,4 @@ struct ProgramGuideView: View {
         }
     }
 }
+

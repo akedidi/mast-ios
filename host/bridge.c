@@ -154,6 +154,10 @@ static int read_conf(Bridge *b) {
     return 1;
 }
 static void read_bridge(const char *folder, const char *name) {
+#ifdef MAST_IOS
+    // Optional AMD API provider: only selected for an explicit native temporal profile.
+    if (!strcmp(name, "fidelityfx") && (!getenv("MAST_IOS_FFX") || strcmp(getenv("MAST_IOS_FFX"), "1"))) return;
+#endif
     Bridge *b = calloc(1, sizeof *b);
     snprintf(b->name, sizeof b->name, "%s", name);
     snprintf(b->folder, sizeof b->folder, "%s/%s", folder, name);

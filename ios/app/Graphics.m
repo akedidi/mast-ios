@@ -9,9 +9,23 @@
 #include <dlfcn.h>
 
 static void *fsr4_module;
+static BOOL fsr4_packaged(void) {
+    static BOOL present;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSString *root = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"MastFSR4/build"];
+        present = [files fileExistsAtPath:[NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libmast-fsr4.dylib"]];
+        for (NSString *file in @[@"fsr412_native_1080/fsr411_native_params.bin", @"fsr412_native_1080/fsr411_native_manifest.json",
+            @"fsr412_1080_di1_lm1_jm0_cs0_ae0_o1_up0_pc1_v5/pre.metallib", @"fsr412_1080_di1_lm1_jm0_cs0_ae1_o1_up0_pc1_v5/pre.metallib"])
+            present = present && [files fileExistsAtPath:[root stringByAppendingPathComponent:file]];
+    });
+    return present;
+}
 static BOOL load_fsr4_module(void) {
     if (@available(iOS 26.0, *)) {
         if (fsr4_module) return YES;
+        if (!fsr4_packaged()) return NO;
         NSString *library = [NSBundle.mainBundle.privateFrameworksPath stringByAppendingPathComponent:@"libmast-fsr4.dylib"];
         NSString *resources = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"MastFSR4"];
         if (![NSFileManager.defaultManager fileExistsAtPath:[resources stringByAppendingPathComponent:@"build/fsr412_native_1080/fsr411_native_params.bin"]]) return NO;
@@ -31,6 +45,60 @@ static int drawable_count, maximum_refresh = 60;
 static uint64_t configured_layers;
 static CGSize last_size;
 static BOOL last_hdr;
+static uint64_t temporal_session, temporal_counts[12];
+static BOOL framegen_requested;
+static int framegen_input_source;
+static BOOL external_framegen;
+static BOOL temporal_requested;
+static uint64_t upscale_calls[4], upscale_failures;
+static int upscale_source, upscale_feature;
+static unsigned upscale_width, upscale_height, upscale_out_width, upscale_out_height;
+static struct { double time; int kind; } temporal_samples[512];
+static unsigned temporal_next, temporal_used;
+uint64_t mast_graphics_session_id(void) {
+    pthread_mutex_lock(&graphics_lock); uint64_t value = temporal_session; pthread_mutex_unlock(&graphics_lock); return value;
+}
+void mast_graphics_frame_input_source(uint64_t session, int source) {
+    if (source != 1 && source != 3) return;
+    pthread_mutex_lock(&graphics_lock);
+    if (session == temporal_session) framegen_input_source = source;
+    pthread_mutex_unlock(&graphics_lock);
+}
+void mast_graphics_external_frame_generation(uint64_t session, int active) {
+    pthread_mutex_lock(&graphics_lock);
+    if (session == temporal_session) external_framegen = active != 0;
+    pthread_mutex_unlock(&graphics_lock);
+}
+void mast_graphics_temporal_dispatch(uint64_t session, int source, int feature, int accepted,
+                                    unsigned width, unsigned height, unsigned outWidth, unsigned outHeight) {
+    if (source < 1 || source > 3) return;
+    pthread_mutex_lock(&graphics_lock);
+    if (session == temporal_session) {
+        if (accepted) {
+            upscale_calls[source]++; upscale_source = source; upscale_feature = feature;
+            upscale_width = width; upscale_height = height; upscale_out_width = outWidth; upscale_out_height = outHeight;
+        } else upscale_failures++;
+    }
+    pthread_mutex_unlock(&graphics_lock);
+}
+void mast_graphics_end(void) {
+    if (fsr4_module) {
+        void (*release)(void) = dlsym(fsr4_module, "mast_fsr4_release_runtime");
+        if (release) release();
+    }
+}
+void mast_graphics_frame_event(int kind, uint64_t session, double time) {
+    if (kind < 1 || kind > 11) return;
+    pthread_mutex_lock(&graphics_lock);
+    if (session == temporal_session) {
+        temporal_counts[kind]++;
+        if ((kind == 3 || kind == 4) && time > 0) {
+            temporal_samples[temporal_next].time = time; temporal_samples[temporal_next].kind = kind;
+            temporal_next = (temporal_next + 1) % 512; temporal_used = MIN(512, temporal_used + 1);
+        }
+    }
+    pthread_mutex_unlock(&graphics_lock);
+}
 static id<MTLDevice> graphics_device(void) {
     static id<MTLDevice> device;
     static dispatch_once_t once;
@@ -61,30 +129,54 @@ void mast_graphics_display(mbi_display *display) {
 NSDictionary *mast_graphics_capabilities(void) {
     id<MTLDevice> device = graphics_device();
     BOOL spatial = device && [MTLFXSpatialScalerDescriptor supportsDevice:device];
-    BOOL temporal = NO, interpolation = NO, denoised = NO;
+    BOOL temporal = NO, interpolation = NO, denoised = NO, fsr4 = NO, framegen = NO;
     if (@available(iOS 17.0, *)) temporal = device && [MTLFXTemporalScalerDescriptor supportsDevice:device];
     if (@available(iOS 26.0, *)) {
         interpolation = device && [MTLFXFrameInterpolatorDescriptor supportsDevice:device];
         denoised = device && [MTLFXTemporalDenoisedScalerDescriptor supportsDevice:device];
+        fsr4 = temporal && [device supportsFamily:MTLGPUFamilyApple9] && fsr4_packaged();
     }
+    // This bridge uses the iOS 27 interpolation path (content region and camera properties).
+    if (@available(iOS 27.0, *)) framegen = interpolation;
     BOOL background_gpu = NO;
     if (@available(iOS 26.0, *)) background_gpu = (BGTaskScheduler.supportedResources & BGContinuedProcessingTaskRequestResourcesGPU) != 0;
     pthread_mutex_lock(&graphics_lock);
     NSDictionary *caps = @{@"gpu": device.name ?: @"", @"spatial": @(spatial), @"temporal": @(temporal),
         @"frameInterpolationHardware": @(interpolation), @"denoised": @(denoised),
+        @"dlssCompatibility": @(temporal), @"nvidiaDLSSNative": @NO,
         @"rayTracing": @(device.supportsRaytracing), @"hdr": @(potential_headroom > 1),
         @"currentHeadroom": @(current_headroom), @"potentialHeadroom": @(potential_headroom),
-        @"maximumRefreshRate": @(maximum_refresh), @"fsr4Integrated": @NO,
-        @"frameGenerationIntegrated": @NO, @"systemPiPSupported": @([AVPictureInPictureController isPictureInPictureSupported]),
+        @"maximumRefreshRate": @(maximum_refresh), @"fsr4Integrated": @(fsr4),
+        @"adaptiveRefresh": @(maximum_refresh > 60),
+        @"frameGenerationIntegrated": @(framegen), @"systemPiPSupported": @([AVPictureInPictureController isPictureInPictureSupported]),
         @"backgroundGPUSupported": @(background_gpu)};
     pthread_mutex_unlock(&graphics_lock);
     return caps;
 }
 void mast_graphics_begin(NSDictionary *settings) {
-    BOOL fsr4 = [settings[@"upscaler"] isEqual:@"fsr4-lite"] && load_fsr4_module();
-    setenv("MAST_IOS_FSR4", fsr4 ? "1" : "0", 1);
-    setenv("WINMAC_FSR4", fsr4 ? "1" : "0", 1);
     NSDictionary *caps = mast_graphics_capabilities();
+    NSString *quality = settings[@"upscaleQuality"];
+    if (![@[@"performance", @"balanced", @"quality"] containsObject:quality ?: @""]) quality = @"game";
+    setenv("MAST_IOS_UPSCALE_QUALITY", quality.UTF8String, 1);
+    BOOL fsr4 = [settings[@"upscaler"] isEqual:@"fsr4-lite"] && [caps[@"fsr4Integrated"] boolValue] && load_fsr4_module();
+    setenv("MAST_IOS_FSR4", fsr4 ? "1" : "0", 1);
+    if (fsr4_module) {
+        void (*reset)(void) = dlsym(fsr4_module, "mast_fsr4_reset_status");
+        if (reset) reset();
+    }
+    BOOL framegen = [settings[@"frameGeneration"] boolValue] && [caps[@"frameGenerationIntegrated"] boolValue];
+    BOOL temporal = [settings[@"upscaler"] isEqual:@"metalfx-temporal"] && [caps[@"temporal"] boolValue];
+    setenv("MAST_IOS_FRAMEGEN", framegen ? "1" : "0", 1);
+    setenv("MAST_IOS_FFX", fsr4 || framegen || temporal ? "1" : "0", 1);
+    // This is the existing public NGX compatibility bridge, backed by MetalFX on Apple GPUs.
+    // Restore its normal policy when the per-game override is no longer selected.
+    static BOOL forced_nvext;
+    static NSString *saved_nvext;
+    BOOL ngx_compatibility = fsr4 || temporal;
+    if (ngx_compatibility && !forced_nvext) { const char *old = getenv("MULLION_ENABLE_NVEXT"); saved_nvext = old ? [NSString stringWithUTF8String:old] : nil; forced_nvext = YES; }
+    if (ngx_compatibility) setenv("MULLION_ENABLE_NVEXT", "1", 1);
+    else if (forced_nvext) { if (saved_nvext) setenv("MULLION_ENABLE_NVEXT", saved_nvext.UTF8String, 1); else unsetenv("MULLION_ENABLE_NVEXT"); forced_nvext = NO; saved_nvext = nil; }
+    setenv("WINMAC_FSR4", fsr4 ? "1" : "0", 1);
     NSString *config = mast_graphics_config(settings, caps);
     setenv("MULLION_CONFIG", config.UTF8String, 1);
     // An inherited developer switch must not silently override this program's choice.
@@ -95,6 +187,12 @@ void mast_graphics_begin(NSDictionary *settings) {
     int buffers = [settings[@"drawableCount"] intValue];
     drawable_count = buffers == 2 || buffers == 3 ? buffers : 0;
     configured_layers = 0; last_size = CGSizeZero; last_hdr = NO;
+    ++temporal_session; memset(temporal_counts, 0, sizeof temporal_counts); temporal_next = temporal_used = 0;
+    framegen_requested = framegen;
+    framegen_input_source = 0; external_framegen = NO;
+    temporal_requested = temporal;
+    memset(upscale_calls, 0, sizeof upscale_calls); upscale_failures = 0; upscale_source = upscale_feature = 0;
+    upscale_width = upscale_height = upscale_out_width = upscale_out_height = 0;
     pthread_mutex_unlock(&graphics_lock);
     fprintf(stderr, "Mast iOS graphics: %s\n", config.UTF8String);
 }
@@ -121,6 +219,21 @@ NSDictionary *mast_graphics_snapshot(void) {
     NSMutableDictionary *state = [@{@"spatialRequested": @(spatial_requested), @"hdrRequested": @(hdr_requested),
         @"lastLayerHDR": @(last_hdr), @"configuredLayers": @(configured_layers),
         @"drawableWidth": @(last_size.width), @"drawableHeight": @(last_size.height), @"drawableCountOverride": @(drawable_count)} mutableCopy];
+    double now = CACurrentMediaTime(); unsigned real = 0, generated = 0;
+    for (unsigned i = 0; i < temporal_used; ++i) if (temporal_samples[i].time >= now - 1 && temporal_samples[i].time <= now) {
+        if (temporal_samples[i].kind == 3) ++real; else ++generated;
+    }
+    state[@"frameGeneration"] = @{@"requested": @(framegen_requested), @"inputSource": @(framegen_input_source),
+        @"externalGenerationActive": @(external_framegen), @"realQueuedFrames": @(temporal_counts[1]),
+        @"generatedQueuedFrames": @(temporal_counts[2]), @"realPresentedFrames": @(temporal_counts[3]),
+        @"generatedPresentedFrames": @(temporal_counts[4]), @"skippedFrames": @(temporal_counts[5]), @"failedFrames": @(temporal_counts[6]),
+        @"busySlotSkips": @(temporal_counts[7]), @"missingMetadataSkips": @(temporal_counts[8]), @"historyResets": @(temporal_counts[9]),
+        @"heldQueueSkips": @(temporal_counts[10]), @"deferredQueueAttempts": @(temporal_counts[11]),
+        @"renderFPS": @(real), @"generatedFPS": @(generated), @"displayFPS": @(real + generated)};
+    state[@"temporal"] = @{@"requested": @(temporal_requested), @"amdDispatches": @(upscale_calls[1]),
+        @"ngxD3D11Dispatches": @(upscale_calls[2]), @"ngxD3D12Dispatches": @(upscale_calls[3]), @"failedDispatches": @(upscale_failures),
+        @"lastSource": @(upscale_source), @"lastFeature": @(upscale_feature), @"inputWidth": @(upscale_width), @"inputHeight": @(upscale_height),
+        @"outputWidth": @(upscale_out_width), @"outputHeight": @(upscale_out_height), @"nvidiaModelExecuted": @NO};
     pthread_mutex_unlock(&graphics_lock);
     if (fsr4_module) {
         NSDictionary *(*status)(void) = dlsym(fsr4_module, "mast_fsr4_status");

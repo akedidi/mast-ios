@@ -342,11 +342,12 @@ app() {
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/GraphicsPolicy.m -o "$out/app/GraphicsPolicy.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/LaunchDiagnostics.m -o "$out/app/LaunchDiagnostics.o"
     "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/Haptics.m -o "$out/app/Haptics.o"
+    "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 -fblocks -fobjc-arc -isysroot "$IOS_SDK" -Wall -Werror -c ios/app/MiniPlayer.m -o "$out/app/MiniPlayer.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$IOS_SDK" -target arm64-apple-ios17.4 -O -parse-as-library -whole-module-optimization \
-      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/ProgramImportView.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift -o "$out/app/Library.o"
+      -module-name MastShell -import-objc-header ios/app/Frontend.h -emit-object ios/app/Library.swift ios/app/LibrarySupport.swift ios/app/ProgramImportView.swift ios/app/LauncherViews.swift ios/app/DesktopControls.swift ios/app/TouchController.swift ios/app/ChromeControls.swift ios/app/Localization.swift ios/app/ArtworkSupport.swift ios/app/Artwork.swift ios/app/MiniPlayer.swift -o "$out/app/Library.o"
     SDKROOT="$IOS_SDK" xcrun --sdk iphoneos swiftc -sdk "$IOS_SDK" -target arm64-apple-ios17.4 \
       -Xlinker -dead_strip -Xlinker -no_fixup_chains -Xlinker -export_dynamic \
-      -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,Library}.o "$out"/{libmast,runtime,libreaders}.a \
+      -Xlinker -rpath -Xlinker @executable_path/Frameworks -o "$folder/Mast" "$out/app/"{main,FrontendPad,Statistics,Graphics,GraphicsPolicy,LaunchDiagnostics,Haptics,MiniPlayer,Library}.o "$out"/{libmast,runtime,libreaders}.a \
       -lSystem -lobjc -lcompression -framework UIKit -framework SwiftUI -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText \
       -framework ImageIO -framework Security -framework Metal -framework MetalFX -framework QuartzCore -framework GameController -framework CoreHaptics -framework BackgroundTasks -framework AVKit \
       "$(xcrun clang -print-resource-dir)/lib/darwin/libclang_rt.ios.a"
@@ -382,10 +383,13 @@ PY
     cp -R "$out/fsr4/resources/MastFSR4" "$folder/"
   fi
   rm -f "$folder"/Frameworks/libengine*.dylib
+  mkdir -p "$out/resources/bridges/fidelityfx"
+  cp ios/mullion/fidelityfx.conf "$out/resources/bridges/fidelityfx/bridge.conf"
   cp -R "$out/resources" "$folder/$resources_name"    # not "resources": signing tools treat that name as a Mac bundle's.
   rm -rf "$folder/$resources_name/bridges/engine"
   mkdir -p "$folder/licences"
   cp LICENSE third_party_licensing.md "$folder/licences/"
+  cp ../../ports/amd-fidelityfx/LICENSE "$folder/licences/AMD-FidelityFX-API.txt"
   cp -R readers/licences "$folder/licences/readers"
   [ ! -d "$out/licences" ] || cp -R "$out/licences/." "$folder/licences/"
   (cd "$out" && zip -qry Mast.ipa Payload)

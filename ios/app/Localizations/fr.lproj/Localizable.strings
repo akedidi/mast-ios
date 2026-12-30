@@ -329,3 +329,186 @@
 "Masquer les menus Mast" = "Masquer les menus Mast";
 "Menus masqués : touchez deux fois avec deux doigts pour les réafficher." = "Menus masqués : touchez deux fois avec deux doigts pour les réafficher.";
 "Touchez deux fois avec deux doigts pour réafficher les menus." = "Touchez deux fois avec deux doigts pour réafficher les menus.";
+
+// Native temporal upscaling and presentation
+"FSR4 natif pour les jeux Direct3D 12 utilisant l’API AMD compatible. Control utilise ses images, sa profondeur et ses mouvements. Les replis sont indiqués dans les statistiques." = "FSR4 natif pour les jeux Direct3D 12 utilisant l’API AMD compatible. Control utilise ses images, sa profondeur et ses mouvements. Les replis sont indiqués dans les statistiques.";
+"Génération d’images MetalFX ×2" = "Génération d’images MetalFX ×2";
+"Crée une image intermédiaire entre deux images rendues. Nécessite les données temporelles du jeu ; l’interface du jeu peut présenter des déformations. Les FPS rendus et affichés sont distingués." = "Crée une image intermédiaire entre deux images rendues. Nécessite les données temporelles du jeu ; l’interface du jeu peut présenter des déformations. Les FPS rendus et affichés sont distingués.";
+"Ces fonctions s’activent au prochain lancement dans les jeux compatibles avec le pont AMD. Une capacité disponible ne garantit pas que le jeu fournit les données nécessaires." = "Ces fonctions s’activent au prochain lancement dans les jeux compatibles avec le pont AMD. Une capacité disponible ne garantit pas que le jeu fournit les données nécessaires.";
+"Rendu {0} FPS · affichage {1} FPS" = "Rendu {0} FPS · affichage {1} FPS";
+"Interpolation en attente de données du jeu" = "Interpolation en attente de données du jeu";
+"FSR4 natif actif" = "FSR4 natif actif";
+"Repli MetalFX Temporal" = "Repli MetalFX Temporal";
+"La limite concerne les FPS rendus, plafonnés à la moitié du rafraîchissement de l’écran. L’interpolation utilise du GPU et peut réduire les FPS rendus." = "La limite concerne les FPS rendus, plafonnés à la moitié du rafraîchissement de l’écran. L’interpolation utilise du GPU et peut réduire les FPS rendus.";
+"MetalFX Temporal · DLSS/FSR" = "MetalFX Temporal · DLSS/FSR";
+"MetalFX Temporal · entrée AMD" = "MetalFX Temporal · entrée AMD";
+"MetalFX Temporal · entrée DLSS/NGX" = "MetalFX Temporal · entrée DLSS/NGX";
+"En attente des données temporelles du jeu" = "En attente des données temporelles du jeu";
+"Compatibilité DLSS/NGX → MetalFX" = "Compatibilité DLSS/NGX → MetalFX";
+"DLSS NVIDIA natif" = "DLSS NVIDIA natif";
+"Les appels DLSS/NGX ou AMD compatibles sont reconstruits par MetalFX sur le GPU Apple. Le modèle NVIDIA n’est pas exécuté. Activez DLSS dans les jeux compatibles ; le profil automatique de Control utilise son entrée AMD. La source réellement reçue apparaît dans les statistiques." = "Les appels DLSS/NGX ou AMD compatibles sont reconstruits par MetalFX sur le GPU Apple. Le modèle NVIDIA n’est pas exécuté. Activez DLSS dans les jeux compatibles ; le profil automatique de Control utilise son entrée AMD. La source réellement reçue apparaît dans les statistiques.";
+"La génération MetalFX ×2 utilise les données AMD ou DLSS/NGX Direct3D 12 compatibles. Le jeu doit fournir profondeur et mouvements ; la génération reste en attente sans ces données. Les modèles NVIDIA ne sont pas exécutés." = "La génération MetalFX ×2 utilise les données AMD ou DLSS/NGX Direct3D 12 compatibles. Le jeu doit fournir profondeur et mouvements ; la génération reste en attente sans ces données. Les modèles NVIDIA ne sont pas exécutés.";
+"Affichage de {0}" = "Affichage de {0}";
+"Comprendre les options graphiques" = "Comprendre les options graphiques";
+"Indisponible sur cet appareil" = "Indisponible sur cet appareil";
+"Choix du programme" = "Choix du programme";
+
+// Mini player
+"Mini-fenêtre (PiP)" = "Mini-fenêtre (PiP)";
+"Redimensionner la mini-fenêtre" = "Redimensionner la mini-fenêtre";
+"Revenir au programme" = "Revenir au programme";
+"Fermez le programme en cours avant d’en ouvrir un autre." = "Fermez le programme en cours avant d’en ouvrir un autre.";
+"Le programme reste visible pendant la navigation dans Mast. Glissez son en-tête pour le déplacer, pincez pour le redimensionner. Ce mode reste dans Mast." = "Le programme reste visible pendant la navigation dans Mast. Glissez son en-tête pour le déplacer, pincez pour le redimensionner. Ce mode reste dans Mast.";
+
+// Modern library, quality and adaptive refresh
+"Ajouter" = "Ajouter";
+"Vos applications et jeux Windows" = "Vos applications et jeux Windows";
+"Reconstruction de l’image" = "Reconstruction de l’image";
+"Choisissez votre moteur et votre équilibre entre qualité et fluidité." = "Choisissez votre moteur et votre équilibre entre qualité et fluidité.";
+"Reconstruction AMD" = "Reconstruction AMD";
+"Reconstruction Apple" = "Reconstruction Apple";
+"Performance" = "Performance";
+"Équilibré" = "Équilibré";
+"Qualité" = "Qualité";
+"Qualité de reconstruction" = "Qualité de reconstruction";
+"Échelle personnalisée" = "Échelle personnalisée";
+"Fluidité" = "Fluidité";
+"Rafraîchissement adaptatif · ProMotion" = "Rafraîchissement adaptatif · ProMotion";
+"iOS ajuste la cadence dans la plage autorisée par l’écran. Ce mode demande un écran ProMotion ; le système garde le contrôle du rafraîchissement." = "iOS ajuste la cadence dans la plage autorisée par l’écran. Ce mode demande un écran ProMotion ; le système garde le contrôle du rafraîchissement.";
+"Sans limite est le choix par défaut. La cadence maximale reste liée à l’écran, au jeu et à la génération d’images." = "Sans limite est le choix par défaut. La cadence maximale reste liée à l’écran, au jeu et à la génération d’images.";
+"Ces profils règlent la résolution interne de Control et les demandes de qualité AMD compatibles. Les autres jeux peuvent aussi demander un réglage dans leurs propres options. La limite de FPS reste indépendante." = "Ces profils règlent la résolution interne de Control et les demandes de qualité AMD compatibles. Les autres jeux peuvent aussi demander un réglage dans leurs propres options. La limite de FPS reste indépendante.";
+"Détails du jeu" = "Détails du jeu";
+"Options avancées" = "Options avancées";
+"La qualité de reconstruction ne change pas la limite de FPS." = "La qualité de reconstruction ne change pas la limite de FPS.";
+"Mini-fenêtre" = "Mini-fenêtre";
+"Génération d’images gérée par le jeu" = "Génération d’images gérée par le jeu";
+"Réduire les effets de mouvement" = "Réduire les effets de mouvement";
+"Désactive le flou de mouvement, la profondeur de champ, le grain et la distorsion. S’applique au prochain lancement avec le profil automatique." = "Désactive le flou de mouvement, la profondeur de champ, le grain et la distorsion. S’applique au prochain lancement avec le profil automatique.";
+
+"Launchers et boutiques" = "Launchers et boutiques";
+
+"Les sept launchers du Mast d’origine. Téléchargez leur installateur Windows officiel ou importez un dossier déjà installé." = "Les sept launchers du Mast d’origine. Téléchargez leur installateur Windows officiel ou importez un dossier déjà installé.";
+
+"Compatibilité iOS non validée : seuls les exécutables x64 peuvent être ajoutés. Les installateurs 32 bits et MSI sont conservés dans Fichiers, sans être lancés." = "Compatibilité iOS non validée : seuls les exécutables x64 peuvent être ajoutés. Les installateurs 32 bits et MSI sont conservés dans Fichiers, sans être lancés.";
+
+"Ouvrir {0}" = "Ouvrir {0}";
+
+"Téléchargement…" = "Téléchargement…";
+
+"Télécharger l’installateur officiel" = "Télécharger l’installateur officiel";
+
+"Adresse officielle du téléchargement" = "Adresse officielle du téléchargement";
+
+"Le serveur n’a pas fourni l’installateur. Réessayez plus tard." = "Le serveur n’a pas fourni l’installateur. Réessayez plus tard.";
+
+"Installateur ajouté à la bibliothèque. Ouvrez-le pour commencer l’installation. Aucun programme n’a été lancé automatiquement." = "Installateur ajouté à la bibliothèque. Ouvrez-le pour commencer l’installation. Aucun programme n’a été lancé automatiquement.";
+
+"Installateur conservé dans Fichiers → Mast iOS → Launchers. Son format n’est pas exécutable par l’interface iOS actuelle (32 bits, MSI ou fichier non reconnu)." = "Installateur conservé dans Fichiers → Mast iOS → Launchers. Son format n’est pas exécutable par l’interface iOS actuelle (32 bits, MSI ou fichier non reconnu).";
+
+"Téléchargement annulé." = "Téléchargement annulé.";
+
+"Aide pour les launchers" = "Aide pour les launchers";
+
+"Ajout à la bibliothèque…" = "Ajout à la bibliothèque…";
+
+"Ajouter le launcher" = "Ajouter le launcher";
+
+"Ajouter l’installateur" = "Ajouter l’installateur";
+
+"Ajouter un jeu installé" = "Ajouter un jeu installé";
+
+"Ajoutez le dossier d’un jeu déjà installé. La synchronisation automatique des bibliothèques n’est pas disponible." = "Ajoutez le dossier d’un jeu déjà installé. La synchronisation automatique des bibliothèques n’est pas disponible.";
+
+"Aucune boutique trouvée" = "Aucune boutique trouvée";
+
+"Boutiques" = "Boutiques";
+
+"Client Windows non testé sur iOS. Un fichier détecté ne garantit pas son fonctionnement." = "Client Windows non testé sur iOS. Un fichier détecté ne garantit pas son fonctionnement.";
+
+"Client détecté" = "Client détecté";
+
+"Clients Windows : compatibilité à vérifier" = "Clients Windows : compatibilité à vérifier";
+
+"Confort sur iPhone et Duo" = "Confort sur iPhone et Duo";
+
+"Connectez-vous dans Galaxy, ou importez un jeu GOG x64 déjà installé depuis vos installateurs hors ligne." = "Connectez-vous dans Galaxy, ou importez un jeu GOG x64 déjà installé depuis vos installateurs hors ligne.";
+
+"Connectez-vous dans Steam et validez Steam Guard si nécessaire." = "Connectez-vous dans Steam et validez Steam Guard si nécessaire.";
+
+"Connectez-vous dans le client Epic Games. L’installateur MSI ne s’ouvre pas encore dans Mast iOS." = "Connectez-vous dans le client Epic Games. L’installateur MSI ne s’ouvre pas encore dans Mast iOS.";
+
+"Connectez-vous dans le client officiel et validez la double authentification si nécessaire." = "Connectez-vous dans le client officiel et validez la double authentification si nécessaire.";
+
+"Détectés" = "Détectés";
+
+"EXE · format vérifié après téléchargement" = "EXE · format vérifié après téléchargement";
+
+"Fichier conservé. L’interface iOS actuelle ne peut pas exécuter ce format." = "Fichier conservé. L’interface iOS actuelle ne peut pas exécuter ce format.";
+
+"Fichier enregistré dans Fichiers → Mast iOS → Launchers. Importez un client x64 déjà installé pour poursuivre." = "Fichier enregistré dans Fichiers → Mast iOS → Launchers. Importez un client x64 déjà installé pour poursuivre.";
+
+"Filtrer les boutiques" = "Filtrer les boutiques";
+
+"Format non pris en charge" = "Format non pris en charge";
+
+"Format non reconnu" = "Format non reconnu";
+
+"Importer un client installé" = "Importer un client installé";
+
+"Installateur 32 bits" = "Installateur 32 bits";
+
+"Installateur MSI" = "Installateur MSI";
+
+"Installateur prêt" = "Installateur prêt";
+
+"Installateur prêt. Ouvrez-le quand vous le souhaitez ; rien n’a été lancé automatiquement." = "Installateur prêt. Ouvrez-le quand vous le souhaitez ; rien n’a été lancé automatiquement.";
+
+"Installateur x64" = "Installateur x64";
+
+"Installer vos jeux" = "Installer vos jeux";
+
+"Installer {0}" = "Installer {0}";
+
+"MSI : téléchargement possible, installation directe indisponible. Importez un client x64 déjà installé." = "MSI : téléchargement possible, installation directe indisponible. Importez un client x64 déjà installé.";
+
+"MSI · installation directe indisponible" = "MSI · installation directe indisponible";
+
+"Modifiez la recherche ou le filtre. Aucun fichier n’a été supprimé." = "Modifiez la recherche ou le filtre. Aucun fichier n’a été supprimé.";
+
+"Ouvrir la boutique web" = "Ouvrir la boutique web";
+
+"Ouvrir l’installateur" = "Ouvrir l’installateur";
+
+"Partager le fichier" = "Partager le fichier";
+
+"Pavé tactile, clic droit, clavier et orientation restent accessibles pendant l’exécution. Réglez l’affichage avant d’ouvrir le client." = "Pavé tactile, clic droit, clavier et orientation restent accessibles pendant l’exécution. Réglez l’affichage avant d’ouvrir le client.";
+
+"Rechercher une boutique" = "Rechercher une boutique";
+
+"Réessayer" = "Réessayer";
+
+"Réglages" = "Réglages";
+
+"Se connecter" = "Se connecter";
+
+"Si le client fonctionne, utilisez sa bibliothèque pour installer vos jeux, puis ajoutez leurs dossiers dans Mast." = "Si le client fonctionne, utilisez sa bibliothèque pour installer vos jeux, puis ajoutez leurs dossiers dans Mast.";
+
+"Sur cet iPhone" = "Sur cet iPhone";
+
+"Tous vos launchers, un même espace." = "Tous vos launchers, un même espace.";
+
+"Téléchargement annulé. Les fichiers déjà enregistrés sont conservés." = "Téléchargement annulé. Les fichiers déjà enregistrés sont conservés.";
+
+"Télécharger à nouveau" = "Télécharger à nouveau";
+
+"Téléchargez le client officiel ou importez son dossier complet. Seuls les exécutables x64 peuvent être ouverts." = "Téléchargez le client officiel ou importez son dossier complet. Seuls les exécutables x64 peuvent être ouverts.";
+
+"Vos boutiques" = "Vos boutiques";
+
+"Vos identifiants se saisissent dans le client officiel. Mast ne propose pas de connexion native à ces comptes." = "Vos identifiants se saisissent dans le client officiel. Mast ne propose pas de connexion native à ces comptes.";
+
+"Vos jeux" = "Vos jeux";
+
+"Votre parcours" = "Votre parcours";
+
+"À ajouter" = "À ajouter";

@@ -2,6 +2,20 @@
 import Foundation
 import CoreGraphics
 
+enum UpscalingProfile: String, CaseIterable, Identifiable {
+    case performance, balanced, quality
+    var id: String { rawValue }
+    var ratio: Double { switch self { case .performance: return 2; case .balanced: return 1.7; case .quality: return 1.5 } }
+    var scale: Double { 1 / ratio }
+    var title: String { switch self { case .performance: return L10n.text("Performance"); case .balanced: return L10n.text("Équilibré"); case .quality: return L10n.text("Qualité") } }
+    var icon: String { switch self { case .performance: return "speedometer"; case .balanced: return "scale.3d"; case .quality: return "sparkles" } }
+    static func matching(_ scale: Double) -> Self? { allCases.first { abs($0.scale - scale) < 0.0005 } }
+    static func dimension(_ output: Int, scale: Double) -> Int {
+        let bounded = scale.isFinite ? min(1, max(0.5, scale)) : 2.0 / 3
+        return max(2, Int((Double(output) * bounded).rounded(.toNearestOrEven)) & ~1)
+    }
+}
+
 enum ProgramKind: String, CaseIterable, Identifiable {
     case application, game, installer
     var id: String { rawValue }
@@ -12,6 +26,129 @@ enum ProgramKind: String, CaseIterable, Identifiable {
         if name == "controlresonant" { return .game }
         if name.hasPrefix("setup") || name.hasPrefix("install") { return .installer }
         return .application
+    }
+}
+
+// Catalogue and official installer URLs from MastKit/Launchers.swift (Mast v1.0.40).
+enum IOSLauncher: String, Sendable, Codable, CaseIterable, Identifiable {
+    case steam, ubisoft, ea, epic, battlenet, rockstar, gog
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .steam: "Steam"
+        case .ubisoft: "Ubisoft Connect"
+        case .ea: "EA app"
+        case .epic: "Epic Games"
+        case .battlenet: "Battle.net"
+        case .rockstar: "Rockstar Games"
+        case .gog: "GOG Galaxy"
+        }
+    }
+
+    /// For a tab.
+    var shortName: String {
+        switch self { case .steam: "Steam"; case .ubisoft: "Ubisoft"; case .ea: "EA"; case .epic: "Epic"; case .battlenet: "Battle.net"; case .rockstar: "Rockstar"; case .gog: "GOG" }
+    }
+
+    /// The store's own address for its Windows installer. A page of theirs would offer a Mac the program for Macs.
+    var installer: URL {
+        let address = switch self {
+        case .steam: "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe"
+        case .ubisoft: "https://static3.cdn.ubi.com/orbit/launcher_installer/UbisoftConnectInstaller.exe"
+        case .ea: "https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe"
+        case .epic: "https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/installer/download/EpicGamesLauncherInstaller.msi"
+        case .battlenet: "https://us.battle.net/download/getInstaller?os=win&installer=Battle.net-Setup.exe"
+        case .rockstar: "https://gamedownloads.rockstargames.com/public/installer/Rockstar-Games-Launcher.exe"
+        case .gog: "https://webinstallers.gog-statics.com/download/GOG_Galaxy_2.0.exe"
+        }
+        return URL(string: address)!
+    }
+
+    var installerFilename: String {
+        switch self {
+        case .steam: return "SteamSetup.exe"
+        case .ubisoft: return "UbisoftConnectInstaller.exe"
+        case .ea: return "EAappInstaller.exe"
+        case .epic: return "EpicGamesLauncherInstaller.msi"
+        case .battlenet: return "Battle.net-Setup.exe"
+        case .rockstar: return "Rockstar-Games-Launcher.exe"
+        case .gog: return "GOG_Galaxy_2.0.exe"
+        }
+    }
+    func isClient(_ path: String, kind: ProgramKind) -> Bool { kind != .installer && matches(path) }
+    func isInstaller(_ path: String, kind: ProgramKind) -> Bool {
+        guard kind == .installer else { return false }
+        let name = URL(fileURLWithPath: path).lastPathComponent.lowercased()
+        // The first iOS catalogue used <store>.exe for its downloaded installers.
+        return name == installerFilename.lowercased() || name == rawValue + ".exe"
+    }
+    var installedSuffixes: [String] {
+        switch self {
+        case .steam: return ["/steam.exe"]
+        case .ubisoft: return ["/ubisoftconnect.exe", "/upc.exe"]
+        case .ea: return ["/ealauncher.exe", "/eadesktop.exe"]
+        case .epic: return ["/epicgameslauncher.exe"]
+        case .battlenet: return ["/battle.net launcher.exe", "/battle.net.exe"]
+        case .rockstar: return ["/rockstar games/launcher/launcher.exe"]
+        case .gog: return ["/galaxyclient.exe"]
+        }
+    }
+    func matches(_ path: String) -> Bool {
+        let path = "/" + path.replacingOccurrences(of: "\\", with: "/").lowercased()
+        return installedSuffixes.contains { path.hasSuffix($0) }
+    }
+}
+
+enum LauncherLayout {
+    static func usesSplit(width: Double, largeText: Bool) -> Bool { width >= 760 && !largeText }
+    static func columns(width: Double, largeText: Bool, sidebar: Bool) -> Int {
+        sidebar || largeText || width < 370 ? 1 : 2
+    }
+}
+
+enum LauncherInstallerFormat: String, Sendable {
+    case x64, x86, msi, unknown
+    var canImport: Bool { self == .x64 }
+    var title: String {
+        switch self {
+        case .x64: return L10n.text("Installateur x64")
+        case .x86: return L10n.text("Installateur 32 bits")
+        case .msi: return L10n.text("Installateur MSI")
+        case .unknown: return L10n.text("Format non reconnu")
+        }
+    }
+    static func inspect(_ file: URL) -> Self {
+        if let machine = ProgramImport.peMachine(file) {
+            return machine == 0x8664 ? .x64 : machine == 0x14c ? .x86 : .unknown
+        }
+        if file.pathExtension.lowercased() == "msi", let handle = try? FileHandle(forReadingFrom: file) {
+            defer { try? handle.close() }
+            if let bytes = try? handle.read(upToCount: 8), Array(bytes) == [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1] { return .msi }
+        }
+        return .unknown
+    }
+}
+
+struct LauncherSavedDownload: Equatable {
+    let file: URL
+    let format: LauncherInstallerFormat
+    static func latest(for launcher: IOSLauncher, documents: URL) -> Self? {
+        let root = documents.appendingPathComponent("Launchers/" + launcher.rawValue, isDirectory: true)
+        let fm = FileManager.default
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        let folders = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isSymbolicLinkKey], options: [.skipsHiddenFiles])) ?? []
+        var files: [(URL, Date)] = []
+        for folder in folders {
+            guard (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true else { continue }
+            for file in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys))) ?? [] {
+                guard ["exe", "msi"].contains(file.pathExtension.lowercased()),
+                      let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true,
+                      values.isSymbolicLink != true else { continue }
+                files.append((file, values.contentModificationDate ?? .distantPast))
+            }
+        }
+        return files.max { $0.1 < $1.1 }.map { Self(file: $0.0, format: .inspect($0.0)) }
     }
 }
 
@@ -57,18 +194,20 @@ struct ProgramImportProgress: Sendable {
 
 enum ProgramImport {
     private struct Item { let url: URL; let relative: String; let directory: Bool; let size: Int64 }
-    static func isX64(_ url: URL) -> Bool {
-        guard let file = try? FileHandle(forReadingFrom: url) else { return false }
+    static func isX64(_ url: URL) -> Bool { peMachine(url) == 0x8664 }
+    static func peMachine(_ url: URL) -> UInt16? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         guard let header = try? file.read(upToCount: 64), header.count == 64,
-              header[0] == 0x4d, header[1] == 0x5a else { return false }
+              header[0] == 0x4d, header[1] == 0x5a else { return nil }
         let offset = header[60..<64].enumerated().reduce(UInt64(0)) { $0 | UInt64($1.element) << ($1.offset * 8) }
-        guard offset >= 64, offset < 16 * 1024 * 1024 else { return false }
+        guard offset >= 64, offset < 16 * 1024 * 1024 else { return nil }
         do {
             try file.seek(toOffset: offset)
-            guard let pe = try file.read(upToCount: 6), pe.count == 6 else { return false }
-            return Array(pe) == [0x50, 0x45, 0, 0, 0x64, 0x86]
-        } catch { return false }
+            guard let pe = try file.read(upToCount: 6), pe.count == 6,
+                  Array(pe.prefix(4)) == [0x50, 0x45, 0, 0] else { return nil }
+            return UInt16(pe[4]) | UInt16(pe[5]) << 8
+        } catch { return nil }
     }
     static func relativeID(_ url: URL, documents: URL) -> String? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path

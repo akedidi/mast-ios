@@ -29,10 +29,12 @@ typedef NSInteger UITextSpellCheckingType;
 #import "Frontend.h"
 #import "Statistics.h"
 #import "Graphics.h"
+#import "MiniPlayer.h"
 #import "LaunchDiagnostics.h"
 #import "Haptics.h"
 extern void *MastCreateLibraryController(void);
 static void frontend_apply(NSString *program);
+static void frontend_refresh_policy(void);
 static NSString *frontend_localized(NSString *key);
 #endif
 static BOOL launch_cancelled;
@@ -146,6 +148,8 @@ static NSDictionary *active_settings;
 static NSArray<NSString *> *launch_arguments;
 static UIViewController *shell_controller;
 static CADisplayLink *graphics_display_link;
+static int host_link_observed_hz = 60;
+static MastMiniPlayerHost *mini_player_host;
 #endif
 static int is_program(const char *path) {
     unsigned char head[64], signature[6] = "";
@@ -469,6 +473,13 @@ static CGImageRef image_of(const uint32_t *pixels, int width, int height, uint32
 // A mouse. While a program is on the screen the app asks for the system's pointer: that one hides then and stays where it is, the mouse
 // tells how far it went, and the program's pointer is drawn here.
 static BOOL playing, has_mouse;
+static BOOL playing_fullscreen(void) {
+#ifdef MAST_APPLE_SDK
+    return playing && !mini_player_host.active;
+#else
+    return playing;
+#endif
+}
 static CALayer *pointer;
 static BOOL is_locked(void) { return desktop.window.windowScene.pointerLockState.locked; }
 // The parts of a movement that are less than one stay for the next.
@@ -545,7 +556,7 @@ static void show_pointer(void) {
         available.origin.y += bar;
         available.size.height = fmax(1, available.size.height - 2 * bar);
     }
-    desktop.frame = available;
+    if (desktop.superview == self.view) desktop.frame = available;
     // The Duo can change its available size without changing orientation.
     // Keep the guest resolution stable while its window is running.
     if (!running && !CGRectEqualToRect(previous, available)) {
@@ -557,18 +568,23 @@ static void show_pointer(void) {
     }
 }
 #endif
-- (BOOL)prefersPointerLocked { return playing && has_mouse; }
-- (BOOL)prefersStatusBarHidden { return playing; }
-- (BOOL)prefersHomeIndicatorAutoHidden { return playing; }
+- (BOOL)prefersPointerLocked {
+#ifdef MAST_APPLE_SDK
+    if (mini_player_host.active) return NO;
+#endif
+    return playing && has_mouse;
+}
+- (BOOL)prefersStatusBarHidden { return playing_fullscreen(); }
+- (BOOL)prefersHomeIndicatorAutoHidden { return playing_fullscreen(); }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
 #ifdef MAST_APPLE_SDK
     BOOL game = [active_settings[@"kind"] isEqualToString:@"game"];
-    return (playing && game) || (!running && shell_console_mode) ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
+    return (playing_fullscreen() && game) || (!running && shell_console_mode) ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
 #else
     return playing ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskAll;
 #endif
 }
-- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return playing ? UIRectEdgeAll : 0; }
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return playing_fullscreen() ? UIRectEdgeAll : 0; }
 @end
 
 // What the display has for programs. One of 120 Hz changes between that and less as it likes, and programs count on a rate.
@@ -650,13 +666,22 @@ enum { REFRESHES = 60 };
         double seconds = fmax(1.0, fmin(30.0, [command[@"seconds"] doubleValue]));
         int usage = [command[@"usage"] intValue];
         uint16_t character = (uint16_t)[command[@"character"] unsignedIntValue];
+        NSMutableArray *axes = [NSMutableArray array];
+        if ([command[@"axes"] isKindOfClass:NSArray.class]) for (id pair in command[@"axes"]) {
+            if (![pair isKindOfClass:NSArray.class] || [pair count] != 2) continue;
+            int index = [pair[0] intValue]; float value = [pair[1] floatValue];
+            if (index >= 0 && index <= 5 && isfinite(value) && value >= -1 && value <= 1)
+                [axes addObject:@[@(index), @(value)]];
+        }
         PresentedFrames before = frame_sample();
         double begun = CACurrentMediaTime();
         if (usage >= 4 && usage <= 0xe7) mast_ios_key(usage, 1, 0, character, 0);
         if (command[@"axis"]) [MastFrontend axis:[command[@"axis"] intValue] value:[command[@"value"] floatValue]];
+        for (NSArray *pair in axes) [MastFrontend axis:[pair[0] intValue] value:[pair[1] floatValue]];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (usage >= 4 && usage <= 0xe7) mast_ios_key(usage, 0, 0, character, 0);
             if (command[@"axis"]) [MastFrontend axis:[command[@"axis"] intValue] value:0];
+            for (NSArray *pair in axes) [MastFrontend axis:[pair[0] intValue] value:0];
             PresentedFrames after = frame_sample();
             double elapsed = after.time - before.time;
             answer[@"presentedFrames"] = @(after.count - before.count);
@@ -665,6 +690,7 @@ enum { REFRESHES = 60 };
             answer[@"fps"] = @(elapsed > 0 ? (after.count - before.count) / elapsed : 0);
             answer[@"source"] = @"CAMetalDrawable.addPresentedHandler / presentedTime";
             answer[@"keyUsage"] = @(usage);
+            answer[@"axes"] = axes;
             done();
         });
     } else if ([action isEqualToString:@"key"]) {
@@ -728,13 +754,16 @@ enum { REFRESHES = 60 };
     if (link.timestamp - display_checked >= 1) {
         display_checked = link.timestamp;
         mast_graphics_update_screen(self.window.screen);
+        frontend_refresh_policy();
     }
 #endif
     BOOL shown = mast_ios_windows() > 0;
     if (!shown && _times++ % 10 == 0) show_text();
     [self ask];
 #ifdef MAST_APPLE_SDK
-    mast_ios_refreshed(mach_absolute_time(), (int)(graphics_display_link.preferredFrameRateRange.preferred ?: REFRESHES));
+    CAFrameRateRange range = graphics_display_link.preferredFrameRateRange;
+    host_link_observed_hz = mast_graphics_link_rate(link.timestamp, link.targetTimestamp, (int)(range.maximum ?: REFRESHES), (int)(range.preferred ?: REFRESHES));
+    mast_ios_refreshed(mach_absolute_time(), host_link_observed_hz);
 #else
     mast_ios_refreshed(mach_absolute_time(), REFRESHES);
 #endif
@@ -1054,6 +1083,9 @@ static void show_menu(void) {
     screen.hidden = YES;
     screen.layer.magnificationFilter = @"nearest";
     [back addSubview:screen];
+#ifdef MAST_APPLE_SDK
+    mini_player_host = [[MastMiniPlayerHost alloc] initWithContent:screen parent:back];
+#endif
     UIButton *keyboard = [UIButton buttonWithType:0];
     keyboard.frame = CGRectMake(all.size.width - 110, all.size.height - 40, 100, 36);
     keyboard.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
@@ -1139,6 +1171,11 @@ int main(int count, char **arguments) {
         mkdir(documents.fileSystemRepresentation, 0700);
         mkdir(folder.fileSystemRepresentation, 0700);
         mkdir([documents stringByAppendingPathComponent:@"Windows"].fileSystemRepresentation, 0700);
+        if (getenv("MAST_IOS_TEST_TOKEN") && getenv("MULLION_D3D12_DUMP_FRAMES")) {
+            NSString *captures = [documents stringByAppendingPathComponent:@"FrameCaptures"];
+            mkdir(captures.fileSystemRepresentation, 0700);
+            setenv("MULLION_LOG_PATH", captures.fileSystemRepresentation, 1);
+        }
         // Retain five process logs, including crashes, rather than replacing
         // the only previous log after a second relaunch.
         for (int i = 4; i >= 1; i--) {

@@ -28,6 +28,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)touchHaptic;
 + (void)testHaptics;
 + (void)interfaceHidden:(BOOL)hidden;
++ (BOOL)setMiniPlayer:(BOOL)enabled;
++ (void)attachMiniPlayerToView:(UIView *)view NS_SWIFT_NAME(attachMiniPlayer(to:));
++ (void)detachMiniPlayerFromView:(UIView *)view NS_SWIFT_NAME(detachMiniPlayer(from:));
 + (NSString *)consoleText;
 @end
 // UIWindow forwards completed/cancelled touches even if a system recognizer
