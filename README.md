@@ -6,17 +6,17 @@ A community port of [Mast](https://github.com/metalsharp/mast) for **iPhone**, w
 
 ## On-device screenshots
 
-### Control Resonant with performance statistics
-
-![Control Resonant on the Duo: 32 rendered FPS and 64 displayed FPS](assets/ios/control-build23-fps.png)
-
-An actual **build 23** capture at the checkpoint: the HUD shows **32 rendered FPS / 64 displayed FPS**, using MetalFX Temporal, AMD input and ×2 frame generation. This is an instantaneous reading, not an average or a guarantee of 64 FPS while moving. Controlled movement comparisons for build 23 remain unfinished.
-
 ### Mast iOS home screen
 
 ![Mast iOS library on the Duo](assets/ios/mast-home-build21.png)
 
 The library installed on the Duo, captured with build 21: search, categories, game artwork, launch button, Display shortcut and JIT status. These screenshots come from actual tests; game artwork belongs to its respective rights holders.
+
+### Control Resonant with performance statistics
+
+![Control Resonant on the Duo: 32 rendered FPS and 64 displayed FPS](assets/ios/control-build23-fps.png)
+
+An actual **build 23** capture at the checkpoint: the HUD shows **32 rendered FPS / 64 displayed FPS**, using MetalFX Temporal, AMD input and ×2 frame generation. This is an instantaneous reading, not an average or a guarantee of 64 FPS while moving. Controlled movement comparisons for build 23 remain unfinished.
 
 ## Changes from upstream Mast
 
