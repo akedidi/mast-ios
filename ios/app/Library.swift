@@ -313,6 +313,7 @@ struct GameSettings: Codable, Equatable {
     }
     func toggleTouchControls() { setTouchControls(!profile.touchControls) }
     func hideChrome() {
+        dragLocked = false
         MastFrontend.releaseControls(); chromeHidden = true; chromeHint = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.chromeHint = false }
     }
@@ -676,8 +677,10 @@ struct PlayerOverlay: View {
                         })
                     }
                     Spacer()
-                    if model.profile.programKind != .game { DesktopKeyBar(model: model) }
-                }.padding(.top, max(8, geometry.safeAreaInsets.top)).padding(.bottom, max(8, geometry.safeAreaInsets.bottom)).padding(.horizontal, max(8, geometry.safeAreaInsets.leading)) }
+                }.padding(.top, max(8, geometry.safeAreaInsets.top))
+                    .padding(.bottom, max(8, geometry.safeAreaInsets.bottom))
+                    .padding(.leading, max(8, geometry.safeAreaInsets.leading))
+                    .padding(.trailing, max(8, geometry.safeAreaInsets.trailing)) }
                 ChromeRevealGesture { model.revealChrome() }.frame(width: 0, height: 0).allowsHitTesting(false)
                 if model.chromeHidden && model.chromeHint {
                     Text(L10n.text("Touchez deux fois avec deux doigts pour réafficher les menus.")).font(.caption).padding(12)
@@ -752,8 +755,18 @@ struct InGameMenu: View {
             List {
                 Section {
                     HStack {
-                        Image(systemName: "gamecontroller.fill").foregroundStyle(accent).font(.title)
-                        VStack(alignment: .leading, spacing: 5) { Text(model.currentGame?.name ?? L10n.text("Programme en cours")).font(.headline); Text(String(format: "%.1f FPS · %d × %d", locale: L10n.locale, model.fps, model.guestWidth, model.guestHeight)).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+                        Image(systemName: model.profile.programKind == .game ? "gamecontroller.fill" : "macwindow")
+                            .foregroundStyle(accent).font(.title)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(model.currentGame?.name ?? L10n.text("Programme en cours")).font(.headline)
+                            if model.profile.programKind == .game {
+                                Text(String(format: "%.1f FPS · %d × %d", locale: L10n.locale, model.fps, model.guestWidth, model.guestHeight))
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            } else if model.hasWindow {
+                                Text("\(model.guestWidth) × \(model.guestHeight)")
+                                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                        }
                     }.padding(.vertical, 10)
                     HStack(spacing: 8) {
                         shortcut(L10n.text("Reprendre"), "play.fill", id: "resumeFromMenu") { model.resume() }
