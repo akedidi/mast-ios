@@ -38,6 +38,26 @@ public struct Places: Sendable {
     public init(containers: URL, volumes: URL) { self.containers = containers; self.volumes = volumes }
 }
 
+// Original declaration from MastKit/GameFolder.swift
+public struct GameProgram: Sendable, Equatable, Codable, Identifiable {
+    /// From the game's folder on.
+    public var path: String
+    /// The folder that it starts in, from the game's folder on: `.` is that one itself, and nil the program's own.
+    public var work: String?
+    /// As a person types them, see `Start.words`.
+    public var arguments: String?
+    public var id: String { path }
+
+    public init(path: String, work: String? = nil, arguments: String? = nil) { self.path = path; self.work = work; self.arguments = arguments }
+}
+
+// Original declaration from MastKit/GameFolder.swift
+public struct SharedFolder: Sendable, Equatable, Codable {
+    public var container: String
+    public var programs: [GameProgram]
+    public init(container: String, programs: [GameProgram]) { self.container = container; self.programs = programs }
+}
+
 // Original declaration from MastKit/Preferences.swift
 public struct OwnGame: Sendable, Equatable, Codable, Identifiable {
     public var id: String
@@ -47,8 +67,10 @@ public struct OwnGame: Sendable, Equatable, Codable, Identifiable {
     public var program: String?
     public var store: Launcher?
     public var number = ""
-    public init(id: String = "own-\(UUID().uuidString.lowercased())", name: String, folder: String, program: String? = nil, store: Launcher? = nil, number: String = "") {
-        self.id = id; self.name = name; self.folder = folder; self.program = program; self.store = store; self.number = number
+    /// The programs of a folder that has several, and their container. Nil for a game that is one program.
+    public var shared: SharedFolder?
+    public init(id: String = "own-\(UUID().uuidString.lowercased())", name: String, folder: String, program: String? = nil, store: Launcher? = nil, number: String = "", shared: SharedFolder? = nil) {
+        self.id = id; self.name = name; self.folder = folder; self.program = program; self.store = store; self.number = number; self.shared = shared
     }
 
     /// It is no game only without its id, name or folder. A store that this version doesn't know is none.
@@ -60,6 +82,7 @@ public struct OwnGame: Sendable, Equatable, Codable, Identifiable {
         program = try? c.decodeIfPresent(String.self, forKey: .program)
         store = try? c.decodeIfPresent(Launcher.self, forKey: .store)
         number = (try? c.decodeIfPresent(String.self, forKey: .number)) ?? ""
+        shared = try? c.decodeIfPresent(SharedFolder.self, forKey: .shared)
     }
 }
 
@@ -510,7 +533,9 @@ public struct Game: Sendable, Identifiable, Equatable {
     public var program: String?
     /// A launcher in Mast installed it, so that launcher knows it.
     public var byLauncher = false
-    public var id: String { folder.path }
+    /// The person's own entry for it: two of them may lie in one folder, as in Downloads.
+    public var own: OwnGame?
+    public var id: String { own?.id ?? folder.path }
     public var isSteams: Bool { store == .steam }
 }
 
@@ -523,7 +548,7 @@ extension Game {
     /// One that the person added or took over.
     public init(_ own: OwnGame) {
         let folder = URL(filePath: own.folder)
-        self.init(app: own.id, name: own.name, folder: folder, size: 0, state: Files.isFolder(folder) ? .installed : .missing, store: own.store, number: own.number, program: own.program)
+        self.init(app: own.id, name: own.name, folder: folder, size: 0, state: Files.isFolder(folder) ? .installed : .missing, store: own.store, number: own.number, program: own.program, own: own)
     }
 }
 
@@ -838,13 +863,15 @@ public enum Stores {
 
     /// All that could start it, the largest first.
     static func programs(in folder: URL) -> [String] {
-        let helpers = ["setup", "install", "unins", "crash", "report", "redist", "vcredist", "dxsetup", "dotnet", "easyanticheat", "battleye", "beservice", "helper", "updater", "webhelper", "cefprocess"]
-        let all = GameFiles(in: folder).programs.filter { path in
-            let path = path.lowercased()
-            return GameFiles.canStart(path) && !helpers.contains { path.contains($0) }
-        }
+        let all = GameFiles(in: folder).programs.filter { GameFiles.canStart($0) && !isHelper($0) }
         func size(_ path: String) -> Int { (try? folder.appending(path: path).resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 }
         return all.map { ($0, size($0)) }.sorted { $0.1 > $1.1 }.map(\.0)
+    }
+
+    /// Whether a program is a setup or a helper by its name, or by that of a folder that it is in.
+    static func isHelper(_ path: String) -> Bool {
+        let path = path.lowercased()
+        return ["setup", "install", "unins", "crash", "report", "redist", "vcredist", "dxsetup", "dotnet", "easyanticheat", "battleye", "beservice", "helper", "updater", "webhelper", "cefprocess"].contains { path.contains($0) }
     }
 
     /// Programs that keep a game fair and refuse to run where they can't look into the system. By the names of what they install.
@@ -864,7 +891,7 @@ public struct GameChoice: Sendable {
     public init(start: String? = nil, arguments: String? = nil) { self.start = start; self.arguments = arguments }
 }
 
-// Original launch selection and Windows argument parser from MastKit/Play.swift
+// Launch selection and Windows argument parser adapted from MastKit/Play.swift
 public struct Start: Sendable, Equatable {
     public var program: URL
     /// `nil` is the container that the core has for this program.

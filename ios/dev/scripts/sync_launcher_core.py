@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Assemble the unmodified portable MastKit store readers for the iOS frontend."""
-from pathlib import Path
-import argparse,json
-ROOT=Path(__file__).resolve().parents[1]
-SOURCE=ROOT/'upstream/mast/app/Sources/MastKit'
-DEST=ROOT/'upstream/mast/ios/app/MastStoreCore.swift'
+import argparse
+from project_paths import MAST
+
+SOURCE=MAST/'app/Sources/MastKit'
+DEST=MAST/'ios/app/MastStoreCore.swift'
 
 def declaration(text, marker):
     start=text.index(marker);at=text.index('{',start);depth=1;end=at+1
@@ -23,10 +23,33 @@ public struct Places: Sendable {
     public let volumes: URL
     public init(containers: URL, volumes: URL) { self.containers = containers; self.volumes = volumes }
 }''']
-    for filename,marker in [('Preferences.swift','public struct OwnGame:'),('Options.swift','public struct GameFiles:')]:
+    declarations = [
+        ('GameFolder.swift', 'public struct GameProgram:'),
+        ('GameFolder.swift', 'public struct SharedFolder:'),
+        ('Preferences.swift', 'public struct OwnGame:'),
+        ('Options.swift', 'public struct GameFiles:'),
+    ]
+    for filename, marker in declarations:
         blocks+=['// Original declaration from MastKit/'+filename+'\n'+declaration((SOURCE/filename).read_text(),marker)]
     for filename in ['LineFile.swift','Registry.swift','VDF.swift','Launchers.swift','Steam.swift','Stores.swift']:
         blocks+=['// BEGIN unchanged MastKit/'+filename+'\n'+(SOURCE/filename).read_text()+'\n// END MastKit/'+filename]
+    blocks += ['''// Platform adapter: only the two launch choices used by the original Start.
+public struct GameChoice: Sendable {
+    public var start: String?
+    public var arguments: String?
+    public init(start: String? = nil, arguments: String? = nil) { self.start = start; self.arguments = arguments }
+}''']
+    start = declaration((SOURCE/'Play.swift').read_text(), 'public struct Start:')
+    # iOS still uses one container per program. Keep launch choices for these
+    # entries until the iOS host can resolve the desktop shared-folder config.
+    shared = "if game.own?.shared != nil"
+    if shared in start:
+        comment = "        // The core knows the container and the arguments of each program of a folder that has several."
+        block = declaration(start, shared)
+        start = start.replace(comment + "\n        " + block + "\n", "", 1)
+        if shared in start:
+            raise ValueError("Review MastKit's shared-folder launch changes")
+    blocks += ['// Launch selection and Windows argument parser adapted from MastKit/Play.swift\n' + start]
     return '\n\n'.join(blocks)+'\n'
 
 if __name__=='__main__':

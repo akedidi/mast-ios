@@ -159,6 +159,7 @@ def main():
     replacements = {
         "web.m": "NativeServices.m : WebKit et événements DOM, validation partielle",
         "print.m": "NativeServices.m : sortie PDF et UI d’impression iOS, couverture partielle",
+        "voice.m": "NativeServices.m : éléments Windows et actions exposés à UIKit, arbre partiel",
         "changes.c": "ios/changes.c : notifications par échantillonnage, limites de charge et nettoyage par slot ; événements brefs entre deux relevés non garantis",
         "bridge-ui.m": "ios/layers.c et ios/desktop.c : surfaces et objets natifs adaptés",
         "entry.s": "ios/entry.c : exécution sur threads et remise à zéro, pas un processus macOS",
@@ -182,15 +183,13 @@ def main():
         "bundles.m": "création d’apps macOS pour les programmes non transposée ; bibliothèque iOS distincte",
         "calls.c": "optimisations des appels Direct3D 11 désactivées par MAST_IOS dans host/calls.h",
         "dock.m": "intégration Dock macOS absente",
+        "folders.c": "conteneur et options partagés entre exécutables dans un dossier : mast_folder_* sont des stubs iOS",
         "events.c": "mast_events_start échoue ; API publique d’événements macOS non équivalente aux diagnostics locaux iOS",
         "locale.m": "mast_locale vide : pas de parité des services hôtes NLS macOS",
         "mast.s": "exécutable CLI macOS absent ; scripts et API iOS distincts",
-        "print.m": "mast_print vide : impression non portée",
         "signer.c": "mast_signer vide : vérification de signataire non portée",
         "tls.c": "mast_tls vide : Schannel/GnuTLS absent, distinct de WinHTTP/WinINet sur les API Apple",
-        "translations.c": "cache persistant du code traduit non porté ; MAST_TRANSLATIONS=/dev/null dans ios/entry.c",
         "tray.m": "zone de notification Windows vers la barre de menus macOS non portée",
-        "voice.m": "passerelle d’accessibilité du contenu Windows vers VoiceOver macOS non portée ; distincte de l’accessibilité SwiftUI",
     }
     host_units = []
     for path in sorted((MAST / "host").iterdir()):
