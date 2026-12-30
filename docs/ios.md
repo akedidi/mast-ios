@@ -30,6 +30,7 @@ and no SDK of Apple's. There is no finished app to download.
 | `FFMPEG_BUILT` | Where `ios/media/ffmpeg.sh` puts FFmpeg and dav1d for iOS |
 
 ```sh
+python3 ios/tools/resources.py --download           # pinned Windows Mono/SDL image and its notices, no macOS installation
 ios/build.sh core readers host resources copies   # Mast itself: seconds
 ios/build.sh test                                 # on Linux: programs in the app's process, interpreted and translated
 
@@ -88,7 +89,8 @@ It is asked for once each time the app is opened, before the first program that 
 ## What is missing
 
 - **32-bit programs.** The menu leaves them out.
-- **OpenGL, Vulkan, OpenCL, Direct3D 3–8, .NET, printing and web views.** These are not available in this iOS build. Native experimental iOS cores of MetalVulkan/MetalCL alone do not provide Mast Windows bridges.
+- **OpenGL, Vulkan, OpenCL, Direct3D 3–8, printing and web views.** These are not available in this iOS build. Native experimental iOS cores of MetalVulkan/MetalCL alone do not provide Mast Windows bridges.
+- **Validated .NET/SDL application execution.** This branch packages the official Windows Mono image and SDL2/SDL3 DLLs, with pinned per-file checksums and notices. Their presence is not proof of successful execution on iOS; the launcher still accepts x64 PE executables only, including for .NET.
 - **Windows' own TLS** (Schannel), **keys that are kept by a name**, the lists of sockets and of the network's settings, and being told of changes in a folder.
 - **A microphone, MIDI music without an instrument attached, writing films, and videos decoded by the graphics chip.**
 - **More than eight programs at a time**: the first and seven that it starts.
@@ -98,6 +100,10 @@ Targeted offscreen pixel, font and WMI tests pass on the physical Duo. This is n
 The four bridges have four independent copies each, retained after exit until a safe resource cleanup is implemented;
 after four uses, reopen the app (and re-enable JIT). Objective-C implementations in copies have distinct names.
 Advanced WIC color-space conversion requires iOS 18; older systems return an unsupported-operation error.
+
+With the Apple SDK, the host now shares `host/locale.m` for region, preferred languages and locale facts, using each program's environment overrides. Carbon keyboard layouts remain macOS-only; iOS keeps its existing runtime/UIKit input path. The SDK-free build still uses the previous locale stub.
+
+`ios/tools/resources.py` assembles the pinned Windows image and generates `games.conf` from complete upstream sections. Rules requiring missing engines, 32-bit selectors or unavailable per-program offline isolation are deferred, not rewritten to different settings. The complete upstream catalogue and feature list remain under `upstream-reference/`; `ios-components.json` records the included and deferred rules. This is a prerequisite inventory, not a game compatibility list. Prepare the Windows image before rebuilding `resources`; a missing or changed dependency fails the build rather than producing a silently reduced package.
 
 ---
 

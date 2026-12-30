@@ -283,10 +283,5 @@ void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *);
 void NSLog(NSString *, ...);
 __END_DECLS
 
-// Foundation singleton used by the pipeline cache as its pending marker.
-@interface NSNull : NSObject
-+ (instancetype)null;
-@end
-
 // Metal library compilation errors are identified by this public error domain.
 extern NSString * const MTLLibraryErrorDomain;

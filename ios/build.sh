@@ -20,7 +20,7 @@ out=build/ios
 mkdir -p "$out"
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?the folder with any-darwin-any and libSystem.tbd}"
 compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 ${IOS_SDK:+-isysroot "$IOS_SDK"} "$@"; }
-c() { compile -DMAST_IOS -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
+c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
 
 # The last step of Rattle's writes LLVM's language for the Mac, build/NAME/arm64.ll, and the same makes iOS's object.
 core() {
@@ -57,7 +57,7 @@ readers() {
     --emit-header "$here/build/readers/readers.h" -o "$here/$out/libreaders.a")
 }
 host() {
-  local part own=() mac=() held=() asks=()
+  local part own=() mac=() held=() asks=() locale=()
   # What a program gets from the system is given back at its end, see ios/held.c, and its threads are stopped. Its environment is its own.
   for part in open openat fcntl ioctl mmap munmap getenv; do held+=("-D_$part=_mast_ios_$part"); done
   held+=(-D_pthread_create=_mast_ios_thread -D__exit=_mast_ios_exit)
@@ -84,11 +84,18 @@ host() {
   # iOS doesn't tell which roots it trusts, so mast_trusted is one of ios/stubs.c's.
   c -Dmast_trusted=mast_mac_trusted -fblocks -c host/secure.c -o "$out/secure.o"
   for part in memory entry jit stubs held threads processes broker sockets bridges faces desktop layers drawing; do c -fblocks -c "ios/$part.c" -o "$out/ios-$part.o"; done
+  if [ -n "${IOS_SDK:-}" ]; then
+    compile -DMAST_IOS -Dgetenv=mast_ios_getenv -Wall -Werror -Wno-deprecated-declarations -fblocks -I . -c host/locale.m -o "$out/locale.o"
+    locale+=("$out/locale.o")
+  fi
   rm -f "$out/libmast.a"
-  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o
+  "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,draw,secure,cpu}.o "${locale[@]}"
 }
 resources() {
-  rm -rf "$out/resources"
+  # Bridge descriptors belong to the separately built native libraries. Keep
+  # them when rebuilding the system image, or a resources-only update silently
+  # removes graphics, audio and input from the next app package.
+  rm -rf "$out/resources/system" "$out/resources/upstream-reference"
   mkdir -p "$out/resources"
   python3 tools/hive.py resources/registry.txt build/resources/system.hive
   python3 tools/hive.py resources/zones.txt build/resources/zones.hive
@@ -96,6 +103,7 @@ resources() {
   cp -R resources/files/. "$out/resources/system/"
   # Tools that sign an app leave its empty folders out, so ios/entry.c makes them again from this list.
   grep -v '^#' resources/folders > "$out/resources/folders"
+  python3 ios/tools/resources.py --assemble --out "$out"
 }
 
 # A library in name alone, with those of Apple's functions that the program needs.
@@ -109,7 +117,7 @@ link() { # link TO [OBJECT OR OPTION OF THE LINKER]...
   shift
   if [ -n "${IOS_SDK:-}" ]; then
     "$LLVM/ld64.lld" -arch arm64 -platform_version ios 17.4 27.3 -syslibroot "$IOS_SDK" -adhoc_codesign -dead_strip -no_fixup_chains -o "$to" \
-      "$@" "${parts[@]}" -lSystem -lcompression -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
+      "$@" "${parts[@]}" -lSystem -lobjc -lcompression -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework ImageIO -framework Security
     return
   fi
   for part; do case $part in *.o) own+=("$part");; esac; done
