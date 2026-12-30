@@ -61,7 +61,7 @@ rules = f'''cc = {tools}/clang
 base = {base}
 inc = {inc}
 rule objc
-  command = $cc $base -fobjc-runtime=ios-17.0 -x objective-c $inc {defines} {quiet} -MD -MF $out.d -c $in -o $out
+  command = $cc $base -fobjc-runtime=ios-17.0 -Werror=objc-method-access -x objective-c $inc {defines} {quiet} -MD -MF $out.d -c $in -o $out
   depfile = $out.d
   deps = gcc
 rule cpp
