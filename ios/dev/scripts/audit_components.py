@@ -296,7 +296,8 @@ def main():
     gaps += ["Windows x86 32 bits, ARM64 et ARM64EC non pris en charge par le lanceur iOS",
              "Notifications de fichiers iOS par échantillonnage : changements brefs non garantis, limites de charge, validation complète dans un programme Windows sur appareil non établie",
              "Mono et SDL Windows : présence de l’image distincte d’une validation d’exécution sur iOS ; dispositions clavier Carbon non portées",
-             "Microphone porté avec accès par programme, validation physique en attente ; synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets/absents",
+             "Microphone porté avec accès par programme et validation physique en attente",
+             "Synthèse MIDI logicielle, USB/HID générique, vidéo GPU et encodage vidéo incomplets ou absents",
              "GStreamer/plugins et gestion macOS des composants additionnels remplacés partiellement ou absents",
              "Isolation, sous-processus, UI, notifications d’hôte et durée de vie des ponts adaptés à iOS, sans parité générale établie"]
     full_port = not issues and not gaps

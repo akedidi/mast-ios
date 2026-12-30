@@ -81,11 +81,11 @@ shutil.copy2(MAST / "build/ios/Mast.ipa", OUT / "Mast-iOS-development.ipa")
 guide = OUT / "MastRuntime-README.md"
 guide.write_text('''# MastRuntime iOS — essais locaux
 
-Compilation de développement, pour appareil iOS arm64 uniquement (minimum 17.4 ; validation physique sur Duo, iOS 27.3). Aucun simulateur n’est fourni. Le cœur rapide de Mast est réservé aux essais locaux ; une distribution exige le cœur Rattle et le respect des licences.
+Compilation de développement pour appareil iOS arm64 à partir d’iOS 17.4. Le cœur rapide de Mast sert aux essais locaux. Une distribution exige le cœur Rattle et le respect des licences.
 
 1. Lier `MastRuntime.xcframework` à l’application.
 2. Copier `MastRuntimeSupport/MastResources` dans ses ressources, sous le nom `MastResources`.
-3. Si FSR4 est fourni, copier aussi `MastRuntimeSupport/MastFSR4` à la racine des ressources. Embarquer les bibliothèques de `MastRuntimeSupport/Frameworks` dans `Frameworks` et les signer avec l’application. Conserver les licences du dossier de support.
+3. Si FSR4 est fourni, copier aussi `MastRuntimeSupport/MastFSR4` à la racine des ressources. Embarquer les bibliothèques de `MastRuntimeSupport/Frameworks` dans `Frameworks` et les signer avec l’application. Pour OpenCL, conserver le dossier `MetalCLCompiler.framework` à côté de `libmetalcl.dylib` et signer le framework lui aussi. Conserver les licences du dossier de support.
 4. Définir la taille invitée avec `mast_ios_screen`. Exécuter `mast_ios_run` sur un thread de travail avec un conteneur accessible en écriture, le chemin de `MastResources` et celui du programme Windows complet. Appeler `mast_ios_run_in_folder` pour définir explicitement son lecteur D: avec un dossier parent validé.
 5. Afficher les images obtenues par `mast_ios_frame` et relayer les entrées. Pour Direct3D, fournir les fonctions `MastLayerKind` de `layers.h`, puis présenter les couches Metal sur le thread principal.
    Pour exposer le microphone Windows, ajouter `NSMicrophoneUsageDescription` au plist de l’app hôte, demander l’autorisation iOS et appeler `mast_ios_microphone(1)` avant la session autorisée. Appeler `mast_ios_microphone(0)` après la fin de la session et de ses enfants. La capture est désactivée par défaut. L’hôte peut rétablir sa catégorie audio après la session.
