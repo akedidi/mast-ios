@@ -267,6 +267,16 @@ void *mast_ios_calloc(size_t count, size_t size) {
     return piece(0, all, 1);
 }
 int mast_ios_posix_memalign(void **to, size_t whole, size_t size) { return (*to = piece(whole, size, 0)) ? 0 : ENOMEM; }
+// A returned host API object must survive the cleanup of subsequent guests.
+void mast_ios_keep_host_allocation(void *at) {
+    if (!at) return;
+    Piece *p = (Piece *)at - 1;
+    enter();
+    p->next->before = p->before;
+    p->before->next = p->next;
+    p->next = p->before = p;
+    leave();
+}
 void mast_ios_free(void *at) {
     if (!at) return;
     Piece *p = (Piece *)at - 1;

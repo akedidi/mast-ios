@@ -22,6 +22,7 @@ for name in ("ios.h", "jit.h", "desktop.h", "layers.h"):
     shutil.copy2(MAST / "ios" / name, framework / "Headers" / name)
 shutil.copy2(MAST / "ios/app/NativeServices.h", framework / "Headers/NativeServices.h")
 shutil.copy2(MAST / "include/mbi.h", framework / "Headers/include/mbi.h")
+shutil.copy2(MAST / "include/mast-types.h", framework / "Headers/include/mast-types.h")
 graphics_header = (MAST / "ios/app/Graphics.h").read_text().replace('../../include/mbi.h', 'include/mbi.h')
 (framework / "Headers/Graphics.h").write_text(graphics_header)
 (framework / "Headers/MastRuntime.h").write_text('''#pragma once
@@ -87,6 +88,8 @@ Compilation de développement pour appareil iOS arm64 à partir d’iOS 17.4. Le
 2. Copier `MastRuntimeSupport/MastResources` dans ses ressources, sous le nom `MastResources`.
 3. Si FSR4 est fourni, copier aussi `MastRuntimeSupport/MastFSR4` à la racine des ressources. Embarquer les bibliothèques de `MastRuntimeSupport/Frameworks` dans `Frameworks` et les signer avec l’application. Pour OpenCL, conserver le dossier `MetalCLCompiler.framework` à côté de `libmetalcl.dylib` et signer le framework lui aussi. Conserver les licences du dossier de support.
 4. Définir la taille invitée avec `mast_ios_screen`. Exécuter `mast_ios_run` sur un thread de travail avec un conteneur accessible en écriture, le chemin de `MastResources` et celui du programme Windows complet. Appeler `mast_ios_run_in_folder` pour définir explicitement son lecteur D: avec un dossier parent validé.
+
+Un hôte peut écrire un catalogue `folders.conf` au format Mast à côté du dossier indiqué par `MAST_CONTAINERS`. Configurer cette variable au démarrage de l’hôte. Interroger `mast_folder_container` pendant que le moteur est inactif, passer `mast_container_path` à `mast_ios_run`, puis libérer la référence avec `mast_container_free`. Le catalogue fournit le lecteur D:, le dossier de travail et les arguments propres à l’exécutable. L’hôte doit conserver le dossier du jeu dans l’espace de l’application.
 5. Afficher les images obtenues par `mast_ios_frame` et relayer les entrées. Pour Direct3D, fournir les fonctions `MastLayerKind` de `layers.h`, puis présenter les couches Metal sur le thread principal.
    Pour exposer le microphone Windows, ajouter `NSMicrophoneUsageDescription` au plist de l’app hôte, demander l’autorisation iOS et appeler `mast_ios_microphone(1)` avant la session autorisée. Appeler `mast_ios_microphone(0)` après la fin de la session et de ses enfants. La capture est désactivée par défaut. L’hôte peut rétablir sa catégorie audio après la session.
 6. Pour le traitement graphique natif, `Graphics.h` fournit les capacités MetalFX/HDR et la configuration par programme. Appeler `mast_graphics_update_screen` sur le thread principal avant le lancement, `mast_graphics_begin` avant `mast_ios_run`, utiliser `mast_graphics_display` pour le callback optionnel `MastLayerKind.display`, puis `mast_graphics_configure` après les propriétés et l’espace couleur du CAMetalLayer. La configuration est figée pour la session ; les valeurs HDR d’écran sont actualisées sur le thread principal. Appeler `mast_graphics_end` après la fin des queues GPU. Conserver les symboles hôtes pour les callbacks des ponts avec `-Wl,-export_dynamic`, comme dans l’application de référence, qui implémente cet ordre.

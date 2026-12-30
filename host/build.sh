@@ -100,7 +100,7 @@ bash bridges/build.sh "$version/Bridges"
 
 bash third_party/bundle.sh "$third" "$version"
 
-cp include/mast.h include/mbi.h include/mbi.hpp "$version/Headers/"
+cp include/mast.h include/mast-types.h include/mbi.h include/mbi.hpp "$version/Headers/"
 cp resources/Info.plist resources/features resources/games.conf LICENSE "$version/Resources/"
 [ -z "${MAST_VERSION:-}" ] || plutil -replace CFBundleShortVersionString -string "$MAST_VERSION" "$version/Resources/Info.plist"
 bash third_party/licences.sh "$version/Resources/Licenses"

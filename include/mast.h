@@ -17,30 +17,17 @@
 #include <dispatch/dispatch.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "mast-types.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-typedef enum mast_status {
-    MAST_OK = 0,
-    MAST_INVALID_ARGUMENT = 1,
-    MAST_NOT_FOUND = 2,
-    MAST_ACCESS_DENIED = 3,
-    MAST_NOT_A_PROGRAM = 4,      /* not a Windows program, or damaged */
-    MAST_IS_A_LIBRARY = 5,
-    MAST_UNSUPPORTED = 6,        /* a Windows program of a kind that this version doesn't run */
-    MAST_BROKEN_INSTALLATION = 7,
-    MAST_CONTAINER_IN_USE = 8,
-    MAST_SYSTEM_ERROR = 9,
-} mast_status;
 
 /* A stable English sentence for a status. */
 const char *mast_strerror(mast_status status);
 const char *mast_version(void);
 
 typedef struct mast_process mast_process;
-typedef struct mast_container mast_container;
 
 typedef enum mast_stdio {
     MAST_STDIO_INHERIT = 0,

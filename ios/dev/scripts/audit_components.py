@@ -216,6 +216,8 @@ def main():
             continue
         if path.name == "changes.c" and "ios-changes.o" in members:
             status, note = "adapted-partial", replacements[path.name]
+        elif path.name == "folders.c" and "folders.o" in members:
+            status, note = "adapted-partial", "Catalogue folders.conf et options de lancement dans le framework ; gestion du catalogue dans l’app iOS ouverte"
         elif path.name == "locale.m" and "locale.o" in members:
             status, note = "adapted-partial", "Foundation : région, langues et faits NLS ; dispositions Carbon non portées, repli clavier existant"
         elif path.stem + ".o" in members:

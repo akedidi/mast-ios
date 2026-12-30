@@ -16,7 +16,11 @@
 #include "changes.h"
 #include "services.h"
 #include "cache-policy.h"
+#include "host/folders.h"
 #include "host/tls.h"
+#ifdef MAST_IOS_FOLDER_CATALOG
+#include "include/mast.h"
+#endif
 
 #include <errno.h>
 #include <limits.h>
@@ -139,7 +143,15 @@ static const char *value(char *const *list, const char *name) {
     for (; list && *list; list++) if (!strncmp(*list, name, n) && (*list)[n] == '=') return *list + n + 1;
     return 0;
 }
-char *mast_ios_getenv(const char *name) { return (char *)value(surroundings, name); }
+#ifdef MAST_IOS_FOLDER_CATALOG
+static _Thread_local int reading_host_container;
+#endif
+char *mast_ios_getenv(const char *name) {
+#ifdef MAST_IOS_FOLDER_CATALOG
+    if (reading_host_container) return getenv(name);
+#endif
+    return (char *)value(surroundings, name);
+}
 // A copy of the list that is given back with the program. It has `more` first, and none of the same names again.
 static char **copied(char *const *list, char *const *more) {
     size_t n = 0, most = 1;
@@ -162,7 +174,7 @@ static char **copied(char *const *list, char *const *more) {
 }
 
 // What has to be there before the program. 0, or an error number.
-static int prepare(char *const *given, char *const *environment, const int *descriptors, char *game_folder) {
+static int prepare(char *const *given, char *const *environment, const int *descriptors, char *game_folder, char *start_in) {
     // The app may ask again as soon as it has the exit code. Threads that the last program left may be gone by now.
     if (!mast_ios_no_threads(!left)) return EBUSY;
     if (left) {
@@ -190,23 +202,24 @@ static int prepare(char *const *given, char *const *environment, const int *desc
         if (mast_ios_translation_path(path, sizeof path, (unsigned)x86_address_bits)) snprintf(cache, sizeof cache, "MAST_TRANSLATIONS=%s", path);
     }
 #endif
-    char *extra[4] = {budget ? size : "MAST_INTERPRET=1"}, *none[] = {0};
+    char *extra[5] = {budget ? size : "MAST_INTERPRET=1"}, *none[] = {0};
     size_t n = 1;
     if (budget && cache[0]) extra[n++] = cache;
     if (game_folder) extra[n++] = game_folder;
+    if (start_in) extra[n] = start_in;
     arguments = copied(given, none);
     surroundings = copied(environment, extra);
     if (!arguments || !surroundings) { tidy(); return ENOMEM; }
     if (descriptors) mast_ios_hand(descriptors);
     return 0;
 }
-static int begin_guest(int id, char *const *given, char *const *environment, const int *descriptors, char *game_folder) {
+static int begin_guest(int id, char *const *given, char *const *environment, const int *descriptors, char *game_folder, char *start_in) {
     pthread_mutex_lock(&lock);
     int no = running;
     if (!no) running = 1;
     pthread_mutex_unlock(&lock);
     if (no) return EBUSY;
-    int error = prepare(given, environment, descriptors, game_folder);
+    int error = prepare(given, environment, descriptors, game_folder, start_in);
     pthread_attr_t a;
     pthread_t thread;
     pthread_attr_init(&a);
@@ -250,7 +263,7 @@ static void end(int id, int signal) {
 }
 static void hear(uint32_t kind, uint32_t code, uint32_t down, int32_t x, int32_t y) { mast_ios_own_hear(kind, code, down, x, y); }
 static int begin(int id, char *const *given, char *const *environment, const int *descriptors) {
-    return begin_guest(id, given, environment, descriptors, NULL);
+    return begin_guest(id, given, environment, descriptors, NULL, NULL);
 }
 const MastCopy mast_ios_own = {begin, end, mast_ios_take_event, mast_ios_own_layers, mast_ios_own_refreshed, hear, mast_ios_own_kept, mast_ios_take_native_event, mast_ios_socket_rows};
 
@@ -263,10 +276,39 @@ void mast_ios_stop_all(void) {
     }
 }
 
+#ifdef MAST_IOS_FOLDER_CATALOG
+mast_status mast_folder_container(const char *exe_path, mast_container **out) {
+    if (!exe_path || !out) return MAST_INVALID_ARGUMENT;
+    *out = NULL;
+    char program[PATH_MAX];
+    if (!realpath(exe_path, program) || !mast_folder_find(program, NULL, 0)) return MAST_NOT_FOUND;
+
+    mast_ios_threads();
+    pthread_mutex_lock(&lock);
+    mast_status status = MAST_CONTAINER_IN_USE;
+    if (!running && !left) {
+        reading_host_container = 1;
+        status = mast_container_for(program, out);
+        reading_host_container = 0;
+        if (status == MAST_OK) {
+            mast_ios_keep_host_allocation((void *)mast_container_id(*out));
+            mast_ios_keep_host_allocation((void *)mast_container_name(*out));
+            mast_ios_keep_host_allocation((void *)mast_container_path(*out));
+            mast_ios_keep_host_allocation(*out);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return status;
+}
+#endif
+
 int mast_ios_run_in_folder(const char *container, const char *resources, const char *program, const char *folder,
                            int more, const char *const *others, int *status) {
-    if (more < 0 || more > 57) return EINVAL;
+    if (!program || more < 0 || more > 57 || (more && !others)) return EINVAL;
     char canonical_program[PATH_MAX], canonical_folder[PATH_MAX], game_folder[PATH_MAX + sizeof "MAST_FOLDER="] = "MAST_FOLDER=";
+    char *start_in = NULL;
+    const char *given[6 + MAST_FOLDER_ARGUMENTS + 57 + 1] = {"mast-host", container, resources, program, "", "-"};
+    size_t next = 6;
     struct stat st;
     if (folder) {
         if (!realpath(folder, canonical_folder) || !realpath(program, canonical_program) ||
@@ -276,19 +318,35 @@ int mast_ios_run_in_folder(const char *container, const char *resources, const c
         snprintf(game_folder, sizeof game_folder, "MAST_FOLDER=%s", canonical_folder);
         program = canonical_program;
     }
+#ifdef MAST_IOS_FOLDER_CATALOG
+    uint64_t options[0x10000 / sizeof(uint64_t)];
+    char work[PATH_MAX + sizeof "MAST_START_IN=D:\\"];
+    if (!folder && realpath(program, canonical_program)) {
+        size_t length = mast_folder_find(canonical_program, options, sizeof options);
+        if (length) {
+            snprintf(game_folder, sizeof game_folder, "MAST_FOLDER=%.*s", (int)length, canonical_program);
+            program = canonical_program;
+            if (options[1] && !getenv("MAST_START_IN")) {
+                snprintf(work, sizeof work, "MAST_START_IN=%s", (char *)(uintptr_t)options[1]);
+                start_in = work;
+            }
+            for (size_t i = 2; options[i]; i++) given[next++] = (const char *)(uintptr_t)options[i];
+        }
+    }
+#endif
+    given[3] = program;
+    for (int i = 0; i < more; i++) given[next++] = others[i];
     mast_ios_threads();
     int id, error = mast_ios_first(&id);
     if (error) return error;
-    // The folder that it starts in is the program's own, and there is no pipe for the exit code.
-    const char *given[64] = {"mast-host", container, resources, program, "", "-"};
-    for (int i = 0; i < more; i++) given[6 + i] = others[i];
+    // There is no pipe for the exit code.
     make_folders(container, resources);
     unsetenv("MAST_INTERPRET");
     char bridges[1024];
     snprintf(bridges, sizeof bridges, "%s/bridges", resources);
     setenv("MAST_BRIDGE_FOLDER", bridges, 0);
     if (translating) mast_ios_get_jit();
-    error = begin_guest(id, (char *const *)given, environ, NULL, game_folder);
+    error = begin_guest(id, (char *const *)given, environ, NULL, game_folder, start_in);
     if (!error) {
         pthread_mutex_lock(&lock);
         while (running) pthread_cond_wait(&changed, &lock);

@@ -4,6 +4,7 @@
 // What the runtime can ask of the Mac's host and iOS has no answer to yet, such as a network. Each says no, so that a program is told of an error.
 
 #include "ios/held.h"
+#include "ios/ios.h"
 
 #include <dlfcn.h>
 #include <errno.h>
@@ -55,8 +56,14 @@ NO(mast_offline)
 int64_t mast_interfaces(struct ifaddrs **list) { return getifaddrs(list); }
 // Whoever starts a program names its container, so its folder says nothing: each is by itself.
 int64_t mast_is_loose(const char *program) { return 1; }
-// host/folders.c: folders are added in the Mac's app.
+#ifndef MAST_IOS_FOLDER_CATALOG
 NO(mast_folder_find) NO(mast_folder_fits) NO(mast_folders_tell)
+mast_status mast_folder_container(const char *exe_path, mast_container **out) {
+    if (!exe_path || !out) return MAST_INVALID_ARGUMENT;
+    *out = NULL;
+    return MAST_UNSUPPORTED;
+}
+#endif
 
 // host/addons.m, for packages that a program lacks, and host/sockets.c's settings of the network.
 NO(mast_lacks_say)

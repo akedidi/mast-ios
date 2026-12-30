@@ -21,12 +21,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "include/mast.h"
+#include "folders.h"
 
 // host/confine.c: whether a folder, with its slash, may be a single program's, and how much of a program's path is D: in a folder that was added.
+#ifndef MAST_IOS
 extern size_t mast_folder_of_one(const char *path, size_t size);
 extern size_t mast_folder_drive(const char *program, size_t size);
+#endif
 
-enum { MOST = 0x40000, ARGUMENTS = 64 };
+enum { MOST = 0x40000 };
 enum { FITS = 0, NO_FOLDER = 1, TOO_WIDE = 2, IN_CONTAINER = 3 };
 
 static const char *home(void) {
@@ -98,8 +101,13 @@ static int64_t fits(const char *real) {
     if (size + 2 > sizeof at) return TOO_WIDE;
     if (containers(at) && realpath(at, other)) { if (within(real, other)) return IN_CONTAINER; if (within(other, real)) return TOO_WIDE; }
     if (within(real, "/System")) return TOO_WIDE;
+#ifdef MAST_IOS
+    const char *app_home = home();
+    if (!app_home || !realpath(app_home, other) || !within(real, other)) return TOO_WIDE;
+#else
     snprintf(at, sizeof at, "%s/", real);
     if (!mast_folder_of_one(at, size + 1)) return TOO_WIDE;
+#endif
     // The person's folders may be links to another disk, and nothing above one of them is a game's either.
     static const char *const shared[] = { "", "/Desktop", "/Documents", "/Downloads", "/Movies", "/Music", "/Pictures", "/Public", "/Library", "/Applications",
         "/Library/Mobile Documents/com~apple~CloudDocs", "/Library/Mobile Documents/com~apple~CloudDocs/Desktop", "/Library/Mobile Documents/com~apple~CloudDocs/Documents",
@@ -127,6 +135,7 @@ static int is_same(const struct stat *a, const struct stat *b) { return a->st_de
 // without links. `to`, which may be NULL, has `size` bytes and gets the address of the container's id, that of the folder to start in as the
 // program sees it, or 0, and those of its arguments up to a 0. The texts are behind them.
 uint64_t mast_folder_find(const char *program, uint64_t *to, uint64_t size) {
+    if (to && size < MAST_FOLDER_SLOTS * sizeof *to + 33) return 0;
     char *text = program ? read_records() : NULL, *at = text, *word, *value;
     if (!text) return 0;
     // `next_line` cuts what it reads, and the lines of the folder that counts are read once more.
@@ -154,7 +163,7 @@ uint64_t mast_folder_find(const char *program, uint64_t *to, uint64_t size) {
     }
     if (!found) { free(text); free(whole); return 0; }
 
-    char *id = NULL, *work = NULL, *arguments[ARGUMENTS];
+    char *id = NULL, *work = NULL, *arguments[MAST_FOLDER_ARGUMENTS];
     int count = 0, own = 0;
     struct stat it, listed;
     int there = !stat(program, &it);
@@ -164,18 +173,21 @@ uint64_t mast_folder_find(const char *program, uint64_t *to, uint64_t size) {
         if (!strcmp(word, "container")) { if (!id) id = value; }
         else if (!strcmp(word, "program")) own = there && stays_in(value) && found + strlen(value) + 2 < sizeof path && (snprintf(path + found, sizeof path - found, "/%s", value), !stat(path, &listed)) && is_same(&it, &listed);
         else if (own && !strcmp(word, "work") && stays_in(value)) work = value;
-        else if (own && !strcmp(word, "argument") && count < ARGUMENTS) arguments[count++] = value;
+        else if (own && !strcmp(word, "argument") && count < MAST_FOLDER_ARGUMENTS) arguments[count++] = value;
     }
     if (!id || !made_id(id)) found = 0;
     if (found && to) {
         uint64_t *slot = to;
-        char *into = (char *)(to + ARGUMENTS + 3), *end = (char *)to + size;
+        char *into = (char *)(to + MAST_FOLDER_SLOTS), *end = (char *)to + size;
         #define PUT(...) ({ int n_ = snprintf(into, (size_t)(end - into), __VA_ARGS__); char *was_ = into; int whole_ = n_ >= 0 && n_ < end - into; if (whole_) into += n_ + 1; whole_ ? (uint64_t)(uintptr_t)was_ : 0; })
-        memset(to, 0, (ARGUMENTS + 3) * sizeof *to);
+        memset(to, 0, MAST_FOLDER_SLOTS * sizeof *to);
         *slot++ = PUT("%s", id);
         if (work) {
             // D: may begin above the folder, and then has its name.
-            size_t top = mast_folder_drive(program, found + 1);
+            size_t top = found + 1;
+#ifndef MAST_IOS
+            top = mast_folder_drive(program, top);
+#endif
             uint64_t seen = PUT("D:\\%.*s%s", top <= found ? (int)(found + 1 - top) : 0, program + top, strcmp(work, ".") ? work : "");
             for (char *c = seen ? (char *)(uintptr_t)seen : ""; *c; c++) if (*c == '/') *c = '\\';
             *slot = seen;
@@ -189,12 +201,14 @@ uint64_t mast_folder_find(const char *program, uint64_t *to, uint64_t size) {
     return found;
 }
 
+#ifndef MAST_IOS
 mast_status mast_folder_container(const char *exe_path, mast_container **out) {
     char real[PATH_MAX];
     if (!exe_path || !out) return MAST_INVALID_ARGUMENT;
     *out = NULL;
     return realpath(exe_path, real) && mast_folder_find(real, NULL, 0) ? mast_container_for(real, out) : MAST_NOT_FOUND;
 }
+#endif
 
 // `mast folders`: a line for each, with its container, its place, and why it doesn't count, if so.
 int64_t mast_folders_tell(void) {

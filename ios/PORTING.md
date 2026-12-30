@@ -105,8 +105,10 @@ a count of individual Windows APIs.
 - [ ] Shared game folders: new imports can opt into one C: container and a
   common D: root for selected executables. The interpreted simulator test
   verified a child launch with access to both drives and the following launch
-  with its normal D: root. The macOS `folders.conf` catalogue, custom per-child
-  working folders and full game-folder UI are separate work.
+  with its normal D: root. The SDK build also reads `folders.conf` for
+  framework clients. The simulator verifies shared container lookup, nested
+  folders and the working directory and arguments at direct launch.
+  Management of that catalogue in the iOS app remains open.
 - [ ] All seven official launchers: real installer, sign-in, library discovery,
   game install/start, argument routing, isolated C: drive and save preservation.
   Simulator SwiftUI fixtures validate only the iOS interface.

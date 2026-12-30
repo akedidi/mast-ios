@@ -113,7 +113,7 @@ fi
 if [ -d "$root/build/licences" ] || { [ -e "$root/src/mast-rattle/LICENSE" ] && [ -d "$root/src/wine-mono" ]; }; then bash "$root/third_party/licences.sh" "$version/Resources/Licenses"
 else echo "host/build-intel.sh: without Resources/Licenses, as src/mast-rattle or src/wine-mono isn't there: for tests only, not to be given to others"; fi
 
-cp include/mast.h include/mbi.h include/mbi.hpp "$version/Headers/"
+cp include/mast.h include/mast-types.h include/mbi.h include/mbi.hpp "$version/Headers/"
 cp resources/Info.plist resources/features resources/games.conf LICENSE "$version/Resources/"
 [ -z "${MAST_VERSION:-}" ] || plutil -replace CFBundleShortVersionString -string "$MAST_VERSION" "$version/Resources/Info.plist"
 plutil -replace LSMinimumSystemVersion -string 15.0 "$version/Resources/Info.plist"
