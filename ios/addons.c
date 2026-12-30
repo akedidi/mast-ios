@@ -9,6 +9,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef MAST_IOS_SIGNER
+#include "ios/held.h"
+#endif
+
 static int leaf(const char *name) {
     return name && *name && !strchr(name, '/') && !strchr(name, '\\') && strcmp(name, ".") && strcmp(name, "..");
 }
@@ -46,3 +50,15 @@ int64_t mast_dll_at(const char *folder, const char *place, const char *dll, int6
     to[0] = 0;
     return 0;
 }
+
+#ifdef MAST_IOS_SIGNER
+int mast_verify_pe_signer(const char *path, char *name, size_t space);
+
+int mast_signer(const char *path, char *name, size_t space) {
+    if (!path || !name || !space) return 0;
+    mast_ios_busy();
+    int found = mast_verify_pe_signer(path, name, space);
+    mast_ios_free_to_stop();
+    return found;
+}
+#endif

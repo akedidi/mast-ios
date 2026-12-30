@@ -60,9 +60,10 @@ a count of individual Windows APIs.
 - [ ] Graphics engine coverage: integrate Windows bridges for Vulkan, OpenGL,
   OpenCL and Direct3D 3–8; validate rendered output. Native engine libraries by
   themselves do not supply the missing Mast Windows bridge.
-- [ ] Schannel TLS, certificate-store integration, named key persistence and
-  signer validation: preserve certificate and hostname verification and test
-  actual Windows consumers, including rejection of invalid certificates.
+- [ ] Schannel TLS, certificate-store integration and named key persistence
+  remain open. The Apple SDK build shares the Authenticode signer with macOS.
+  The simulator probe recognised a trusted signed PE, distinguished an
+  unsigned PE and rejected a corrupt copy of the signed file.
 - [ ] Network configuration: the SDK build supplies DNS facts through the iOS resolver.
   Routes, DHCP and full per-interface parity remain open. TCP and UDP owner
   tables use only guest-owned descriptors. IPv4, IPv6, TCP state and UDP were

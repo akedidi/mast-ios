@@ -20,7 +20,7 @@ out=build/ios
 mkdir -p "$out"
 : "${LLVM:=/usr/lib/llvm-18/bin}" "${DARWIN:?the folder with any-darwin-any and libSystem.tbd}"
 compile() { "$LLVM/clang" -target arm64-apple-ios17.4 -mcpu=apple-a12 -O2 ${IOS_SDK:+-isysroot "$IOS_SDK"} "$@"; }
-c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} ${IOS_SDK:+-DMAST_IOS_CHANGES} ${IOS_SDK:+-DMAST_IOS_NETWORK} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
+c() { compile -DMAST_IOS ${IOS_SDK:+-DMAST_IOS_LOCALE} ${IOS_SDK:+-DMAST_IOS_CHANGES} ${IOS_SDK:+-DMAST_IOS_NETWORK} ${IOS_SDK:+-DMAST_IOS_SIGNER} -Wall -Werror -Wno-nullability-completeness -Wno-deprecated-declarations -I ios/include -isystem "$DARWIN/any-darwin-any" -I . "$@"; }
 
 # The last step of Rattle's writes LLVM's language for the Mac, build/NAME/arm64.ll, and the same makes iOS's object.
 core() {
@@ -91,7 +91,8 @@ host() {
     compile -Wall -Werror -Wno-deprecated-declarations -c ios/cache-key.c -o "$out/cache-key.o"
     c -c ios/changes.c -o "$out/ios-changes.o"
     c -c ios/network.c -o "$out/ios-network.o"
-    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o" "$out/ios-network.o")
+    compile -Wall -Werror -Dmast_signer=mast_verify_pe_signer -c host/signer.c -o "$out/signer.o"
+    locale+=("$out/cache-policy.o" "$out/locale.o" "$out/cache-key.o" "$out/ios-changes.o" "$out/ios-network.o" "$out/signer.o")
   fi
   rm -f "$out/libmast.a"
   "$LLVM/llvm-ar" --format=darwin rcs "$out/libmast.a" "$out"/{dispatch,shims,threads,launch,keychain,narrow,native,thunks,tables,text,cpu-host,tape,lock,priority,logs,translations,share,readers,bridge,bridge-structures,bridge-narrow,ios-memory,ios-entry,ios-jit,ios-stubs,ios-held,ios-threads,ios-processes,ios-broker,ios-sockets,ios-bridges,ios-faces,ios-desktop,ios-layers,ios-drawing,ios-services,ios-addons,draw,secure,cpu}.o "${locale[@]}"
